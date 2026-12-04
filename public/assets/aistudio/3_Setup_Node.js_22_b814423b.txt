@@ -1,0 +1,19 @@
+﻿2026-11-20T12:31:49.4101504Z ##[group]Run actions/setup-node@v4
+2026-11-20T12:31:49.4101804Z with:
+2026-11-20T12:31:49.4101967Z   node-version: 22
+2026-11-20T12:31:49.4102131Z   cache: npm
+2026-11-20T12:31:49.4102286Z   always-auth: false
+2026-11-20T12:31:49.4102463Z   check-latest: false
+2026-11-20T12:31:49.4104072Z   token: ***
+2026-11-20T12:31:49.4104229Z ##[endgroup]
+2026-11-20T12:31:49.5230383Z (node:2089) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-20T12:31:49.5232241Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-20T12:31:49.5232923Z Found in cache @ /opt/hostedtoolcache/node/22.23.5/x64
+2026-11-20T12:31:49.5233892Z ##[group]Environment details
+2026-11-20T12:31:49.9690388Z node: v22.23.5
+2026-11-20T12:31:49.9715570Z npm: 10.9.9
+2026-11-20T12:31:49.9716177Z yarn: 1.22.22
+2026-11-20T12:31:49.9717288Z ##[endgroup]
+2026-11-20T12:31:49.9732397Z [command]/opt/hostedtoolcache/node/22.23.5/x64/bin/npm config get cache
+2026-11-20T12:31:50.0656736Z /home/runner/.npm
+2026-11-20T12:31:50.2475590Z npm cache is not found

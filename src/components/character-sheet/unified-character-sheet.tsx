@@ -1,0 +1,3667 @@
+'use client';
+
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Button } from '@/components/ui/button';
+import {
+  RangerSheetData,
+  SheetFeatureItem,
+  getDefaultRangerSheetData,
+  calcStatMod,
+  calcProficiencyBonus,
+} from '@/lib/ranger-sheet-types';
+import {
+  CLASS_TEMPLATES,
+  applyClassTemplateToSheet,
+  materializeClassFeatures,
+  syncRangerFeaturesFromList,
+} from '@/lib/class-templates';
+import { loadAndSeedSheetManualRules } from '@/lib/sheet-help-rules';
+import type { SystemRule } from '@/components/manuale-db';
+import {
+  SheetInfoModal,
+  SheetInfoTrigger,
+  type SheetCompendiaProp,
+  type SheetHelpTarget,
+} from '@/components/character-sheet/sheet-info-modal';
+import type { CharacterBackpackItem, PlayerCharacter } from '@/lib/types';
+import * as actions from '@/lib/platform/client-actions';
+import { useLiveSession } from '@/lib/live-sync/live-session-context';
+import { isPlayerMode } from '@/lib/pin-storage';
+import { useToast } from '@/hooks/use-toast';
+import { BackpackPickerModal } from '@/components/character-sheet/backpack-picker-modal';
+import {
+  Save,
+  Plus,
+  Minus,
+  Trash2,
+  Compass,
+  PawPrint,
+  Loader2,
+  Star,
+  Upload,
+  User,
+  Check,
+  Package,
+  ArrowLeft,
+  RefreshCw,
+  Shield,
+  Heart,
+  Sparkles,
+  BookOpen,
+  Info,
+  Pencil,
+  Unlock,
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
+
+function decrementChargeString(raw?: string | null): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  const m = trimmed.match(/(\d+)/);
+  if (!m) return trimmed;
+  const curr = parseInt(m[1], 10);
+  const next = Math.max(0, curr - 1);
+  return trimmed.replace(m[1], String(next));
+}
+
+async function compressPortraitToDataUri(file: File, maxDim = 640): Promise<string> {
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || ''));
+    r.onerror = () => reject(new Error('Errore lettura file immagine'));
+    r.readAsDataURL(file);
+  });
+  if (typeof window === 'undefined' || typeof Image === 'undefined') return rawDataUrl;
+  return await new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(rawDataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL('image/jpeg', 0.84));
+    };
+    img.onerror = () => resolve(rawDataUrl);
+    img.src = rawDataUrl;
+  });
+}
+
+function buildSheetDataFromCharacter(
+  character?: PlayerCharacter | null,
+  fallbackName?: string
+): RangerSheetData {
+  if (character?.sheetData) {
+    try {
+      const parsed = JSON.parse(character.sheetData);
+      if (parsed && parsed.header && parsed.rangerFeatures) {
+        return {
+          ...getDefaultRangerSheetData(character),
+          ...parsed,
+          header: {
+            ...getDefaultRangerSheetData(character).header,
+            ...parsed.header,
+            characterName: parsed.header.characterName || character.name || fallbackName || '',
+            species: parsed.header.species || character.race || '',
+            specialization: parsed.header.specialization || character.archetype || '',
+            background: parsed.header.background || character.background || '',
+            level: Number(parsed.header.level ?? character.level ?? 1) || 1,
+            xp:
+              parsed.header.xp !== undefined && parsed.header.xp !== ''
+                ? String(parsed.header.xp)
+                : String(character.experiencePoints ?? 0),
+          },
+          appearance: {
+            ...getDefaultRangerSheetData(character).appearance,
+            ...(parsed.appearance || {}),
+            portraitUrl: parsed.appearance?.portraitUrl || character.imageUrl || '',
+          },
+        } as RangerSheetData;
+      }
+    } catch (e) {
+      console.warn('Errore parsing sheetData, uso template base 5e:', e);
+    }
+  }
+  return getDefaultRangerSheetData(
+    character || (fallbackName ? { name: fallbackName } : undefined)
+  );
+}
+
+interface UnifiedCharacterSheetProps {
+  character?: PlayerCharacter | null;
+  campaignId: string;
+  defaultCharacterName?: string;
+  onCharacterUpdated?: (updated: PlayerCharacter) => void;
+  onBackToParty?: () => void;
+  partyCharacters?: PlayerCharacter[];
+  onSelectCharacter?: (pc: PlayerCharacter) => void;
+  compendia?: SheetCompendiaProp;
+  onNavigateToSection?: (view: string) => void;
+  onCompendiaUpdated?: () => void;
+}
+
+export function UnifiedCharacterSheet({
+  character,
+  campaignId,
+  defaultCharacterName,
+  onCharacterUpdated,
+  onBackToParty,
+  partyCharacters,
+  onSelectCharacter,
+  compendia,
+  onNavigateToSection,
+  onCompendiaUpdated,
+}: UnifiedCharacterSheetProps) {
+  const { toast } = useToast();
+  const {
+    isClientConnected,
+    isWebRtcHostActive,
+    isNearbyHostActive,
+    submitPlayerCharacterToMaster,
+    upsertBackpackItemToMaster,
+    broadcastSnapshotToAll,
+    remoteSnapshot,
+    localDeviceId,
+  } = useLiveSession();
+
+  const [playerMode, setPlayerMode] = useState<boolean>(() => isPlayerMode());
+  const [isMasterStructureMode, setIsMasterStructureMode] = useState(false);
+  const [helpTarget, setHelpTarget] = useState<SheetHelpTarget | null>(null);
+  const [manualRules, setManualRules] = useState<SystemRule[]>([]);
+
+  const [activeTab, setActiveTab] = useState<'page1' | 'page2' | 'page3' | 'page4'>('page1');
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveSuccess, setSaveSuccess] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
+  const [hasExternalUpdate, setHasExternalUpdate] = useState(false);
+  const [isUploadingImg, setIsUploadingImg] = useState(false);
+  const [pickerContext, setPickerContext] = useState<{
+    target: 'attack' | 'backpack' | 'consumable' | 'armor' | 'worn';
+    wornKey?: string;
+    wornLabel?: string;
+  } | null>(null);
+
+  const zainoItemsRef = useRef<CharacterBackpackItem[]>([]);
+  const syncTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const pendingSyncPayloadsRef = useRef<
+    Record<string, { item: CharacterBackpackItem; patch: { quantity?: number; charges?: string | null } }>
+  >({});
+  const ignoreExternalZainoUntilRef = useRef<number>(0);
+  const lastCharacterKeyRef = useRef<string>(character?.id || '__new__');
+  const lastCharacterStampRef = useRef<string>(
+    `${character?.id || ''}:${character?.updatedAt || ''}:${character?.sheetData || ''}:${character?.hitPoints ?? ''}:${character?.armorClass ?? ''}:${character?.level ?? ''}:${character?.experiencePoints ?? ''}:${character?.imageUrl ?? ''}`
+  );
+  const isDirtyRef = useRef(false);
+
+  const [data, setData] = useState<RangerSheetData>(() =>
+    buildSheetDataFromCharacter(character, defaultCharacterName)
+  );
+
+  useEffect(() => {
+    isDirtyRef.current = isDirty;
+  }, [isDirty]);
+
+  useEffect(() => {
+    const syncMode = () => {
+      const next = isPlayerMode();
+      setPlayerMode(next);
+      if (next) setIsMasterStructureMode(false);
+    };
+    syncMode();
+    window.addEventListener('dnd-player-mode-changed', syncMode);
+    return () => window.removeEventListener('dnd-player-mode-changed', syncMode);
+  }, []);
+
+  const refreshManualRules = useCallback(async () => {
+    if (isClientConnected && Array.isArray(remoteSnapshot?.systemRules)) {
+      setManualRules(remoteSnapshot.systemRules as SystemRule[]);
+      return;
+    }
+    const rules = await loadAndSeedSheetManualRules();
+    setManualRules(rules);
+  }, [isClientConnected, remoteSnapshot?.systemRules]);
+
+  useEffect(() => {
+    void refreshManualRules();
+    const onManualUpdated = () => {
+      void refreshManualRules();
+    };
+    window.addEventListener('dnd-manual-updated', onManualUpdated);
+    return () => window.removeEventListener('dnd-manual-updated', onManualUpdated);
+  }, [refreshManualRules]);
+
+  // Fast sync polling notification while character sheet section is mounted
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(new CustomEvent('dnd-fast-pc-sync', { detail: { active: true } }));
+    return () => {
+      window.dispatchEvent(new CustomEvent('dnd-fast-pc-sync', { detail: { active: false } }));
+    };
+  }, []);
+
+  // Sincronizzazione intelligente su cambio personaggio o aggiornamento in tempo reale
+  useEffect(() => {
+    const nextId = character?.id || '__new__';
+    const nextStamp = `${character?.id || ''}:${character?.updatedAt || ''}:${character?.sheetData || ''}:${character?.hitPoints ?? ''}:${character?.armorClass ?? ''}:${character?.level ?? ''}:${character?.experiencePoints ?? ''}:${character?.imageUrl ?? ''}`;
+
+    if (nextId !== lastCharacterKeyRef.current) {
+      lastCharacterKeyRef.current = nextId;
+      lastCharacterStampRef.current = nextStamp;
+      setData(buildSheetDataFromCharacter(character, defaultCharacterName));
+      setIsDirty(false);
+      setHasExternalUpdate(false);
+      return;
+    }
+
+    if (nextStamp !== lastCharacterStampRef.current) {
+      lastCharacterStampRef.current = nextStamp;
+      if (!isDirtyRef.current) {
+        setData(buildSheetDataFromCharacter(character, defaultCharacterName));
+        setHasExternalUpdate(false);
+      } else {
+        setHasExternalUpdate(true);
+      }
+    }
+  }, [character, defaultCharacterName]);
+
+  const applyExternalRefresh = () => {
+    setData(buildSheetDataFromCharacter(character, defaultCharacterName));
+    setIsDirty(false);
+    setHasExternalUpdate(false);
+    toast({ title: 'Scheda allineata agli ultimi aggiornamenti' });
+  };
+
+  const reconcileSheetWithZaino = useCallback((bpList: CharacterBackpackItem[]) => {
+    zainoItemsRef.current = bpList;
+    if (Date.now() < ignoreExternalZainoUntilRef.current || bpList.length === 0) return;
+
+    const byId = new Map<string, CharacterBackpackItem>();
+    const byNormName = new Map<string, CharacterBackpackItem[]>();
+    for (const bp of bpList) {
+      if (bp.id) byId.set(bp.id, bp);
+      const norm = (bp.name || '').trim().toLowerCase();
+      if (norm) {
+        const arr = byNormName.get(norm) || [];
+        arr.push(bp);
+        byNormName.set(norm, arr);
+      }
+    }
+
+    const resolveMatch = (backpackItemId?: string, name?: string) => {
+      if (backpackItemId && byId.has(backpackItemId)) return byId.get(backpackItemId)!;
+      const norm = (name || '').trim().toLowerCase();
+      if (!norm) return undefined;
+      const exactMatches = byNormName.get(norm);
+      if (exactMatches && exactMatches.length === 1) return exactMatches[0];
+      return undefined;
+    };
+
+    setData((prev) => {
+      let changed = false;
+
+      const nextBackpack = (prev.backpack || []).map((row) => {
+        const match = resolveMatch(row.backpackItemId, row.name);
+        if (!match) return row;
+        const nextQty = typeof match.quantity === 'number' ? match.quantity : row.quantity;
+        if (row.backpackItemId !== match.id || row.quantity !== nextQty) {
+          changed = true;
+          return { ...row, backpackItemId: match.id, quantity: nextQty };
+        }
+        return row;
+      });
+
+      const nextConsumables = (prev.consumables || []).map((c) => {
+        const match = resolveMatch(c.backpackItemId, c.name);
+        if (!match) return c;
+        const currQty =
+          typeof c.quantity === 'number'
+            ? c.quantity
+            : parseInt(String(c.qty ?? '0'), 10) || 0;
+        const targetQty = typeof match.quantity === 'number' ? match.quantity : currQty;
+        const targetCharges =
+          match.charges !== undefined && match.charges !== null ? match.charges : c.charges;
+        if (
+          c.backpackItemId !== match.id ||
+          currQty !== targetQty ||
+          String(c.qty ?? '') !== String(targetQty) ||
+          (targetCharges ?? '') !== (c.charges ?? '')
+        ) {
+          changed = true;
+          return {
+            ...c,
+            backpackItemId: match.id,
+            quantity: targetQty,
+            qty: String(targetQty),
+            charges: targetCharges || '',
+          };
+        }
+        return c;
+      });
+
+      if (!changed) return prev;
+      return {
+        ...prev,
+        backpack: nextBackpack,
+        consumables: nextConsumables,
+      };
+    });
+  }, []);
+
+  const loadAndReconcileZaino = useCallback(async () => {
+    if (!character?.id) return;
+    if (isClientConnected) {
+      const snapItems = Array.isArray(remoteSnapshot?.backpackItems)
+        ? remoteSnapshot.backpackItems.filter((b) => b.characterId === character.id)
+        : [];
+      reconcileSheetWithZaino(snapItems);
+      return;
+    }
+    try {
+      const res = await actions.getCharacterBackpackItems(character.id);
+      if (res.success && Array.isArray(res.data)) {
+        reconcileSheetWithZaino(res.data);
+      }
+    } catch {}
+  }, [character?.id, isClientConnected, remoteSnapshot?.backpackItems, reconcileSheetWithZaino]);
+
+  useEffect(() => {
+    void loadAndReconcileZaino();
+  }, [loadAndReconcileZaino]);
+
+  useEffect(() => {
+    const handleExternalUpdate = () => {
+      void loadAndReconcileZaino();
+    };
+    window.addEventListener('dnd-data-updated', handleExternalUpdate);
+    return () => window.removeEventListener('dnd-data-updated', handleExternalUpdate);
+  }, [loadAndReconcileZaino]);
+
+  useEffect(() => {
+    const timers = syncTimersRef.current;
+    return () => {
+      Object.values(timers).forEach((t) => clearTimeout(t));
+    };
+  }, []);
+
+  const openPicker = useCallback(
+    (ctx: {
+      target: 'attack' | 'backpack' | 'consumable' | 'armor' | 'worn';
+      wornKey?: string;
+      wornLabel?: string;
+    }) => {
+      if (!character?.id) {
+        toast({
+          title: 'Salva prima la scheda',
+          description: 'Salva la scheda almeno una volta per collegare gli oggetti dal tuo Zaino.',
+        });
+        return;
+      }
+      setPickerContext(ctx);
+    },
+    [character?.id, toast]
+  );
+
+  const persistBackpackPatch = useCallback(
+    async (
+      targetItem: CharacterBackpackItem,
+      patch: { quantity?: number; charges?: string | null }
+    ) => {
+      const updatedItem: CharacterBackpackItem = {
+        ...targetItem,
+        ...(typeof patch.quantity === 'number' ? { quantity: Math.max(0, patch.quantity) } : {}),
+        ...(patch.charges !== undefined ? { charges: patch.charges } : {}),
+      };
+      zainoItemsRef.current = zainoItemsRef.current.map((b) =>
+        b.id === updatedItem.id ? updatedItem : b
+      );
+      ignoreExternalZainoUntilRef.current = Date.now() + 900;
+      try {
+        const res = isClientConnected
+          ? await upsertBackpackItemToMaster(updatedItem)
+          : await actions.saveCharacterBackpackItem(updatedItem);
+        if (res?.success) {
+          window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+        }
+      } catch (e) {
+        console.error('Errore sync scheda -> zaino:', e);
+      }
+    },
+    [isClientConnected, upsertBackpackItemToMaster]
+  );
+
+  const findLinkedZainoItem = useCallback(
+    (backpackItemId?: string, name?: string): CharacterBackpackItem | undefined => {
+      const list = zainoItemsRef.current;
+      if (backpackItemId) {
+        const byId = list.find((b) => b.id === backpackItemId);
+        if (byId) return byId;
+      }
+      const norm = (name || '').trim().toLowerCase();
+      if (!norm) return undefined;
+      const matches = list.filter((b) => (b.name || '').trim().toLowerCase() === norm);
+      return matches.length === 1 ? matches[0] : undefined;
+    },
+    []
+  );
+
+  const scheduleSheetToZainoSync = useCallback(
+    (
+      key: string,
+      backpackItemId: string | undefined,
+      name: string,
+      patch: { quantity?: number; charges?: string | null },
+      immediate = false
+    ) => {
+      const target = findLinkedZainoItem(backpackItemId, name);
+      if (!target) return;
+
+      if (syncTimersRef.current[key]) {
+        clearTimeout(syncTimersRef.current[key]);
+        delete syncTimersRef.current[key];
+      }
+
+      if (immediate) {
+        delete pendingSyncPayloadsRef.current[key];
+        void persistBackpackPatch(target, patch);
+      } else {
+        pendingSyncPayloadsRef.current[key] = { item: target, patch };
+        syncTimersRef.current[key] = setTimeout(() => {
+          delete syncTimersRef.current[key];
+          const pending = pendingSyncPayloadsRef.current[key];
+          delete pendingSyncPayloadsRef.current[key];
+          if (pending) {
+            void persistBackpackPatch(pending.item, pending.patch);
+          }
+        }, 420);
+      }
+    },
+    [findLinkedZainoItem, persistBackpackPatch]
+  );
+
+  const level = Number(data.header.level) || 1;
+  const pb = data.proficiencyBonus || calcProficiencyBonus(level);
+
+  const strMod = calcStatMod(data.stats.strength);
+  const dexMod = calcStatMod(data.stats.dexterity);
+  const conMod = calcStatMod(data.stats.constitution);
+  const intMod = calcStatMod(data.stats.intelligence);
+  const wisMod = calcStatMod(data.stats.wisdom);
+  const chaMod = calcStatMod(data.stats.charisma);
+
+  const formatMod = (val: number) => (val >= 0 ? `+${val}` : `${val}`);
+
+  const getSkillBonus = (
+    baseMod: number,
+    skillState: { prof: boolean; mastery: boolean }
+  ) => {
+    let bonus = baseMod;
+    if (skillState?.mastery) bonus += pb * 2;
+    else if (skillState?.prof) bonus += pb;
+    return formatMod(bonus);
+  };
+
+  const getSaveBonus = (baseMod: number, isProf: boolean) =>
+    formatMod(baseMod + (isProf ? pb : 0));
+
+  const spellAbilityRaw = (data.spellcasting.ability || 'SAGGEZZA').toUpperCase();
+  const { spellMod, spellAbilityShort } = (() => {
+    if (spellAbilityRaw.startsWith('FOR')) return { spellMod: strMod, spellAbilityShort: 'For' };
+    if (spellAbilityRaw.startsWith('DES')) return { spellMod: dexMod, spellAbilityShort: 'Des' };
+    if (spellAbilityRaw.startsWith('COS')) return { spellMod: conMod, spellAbilityShort: 'Cos' };
+    if (spellAbilityRaw.startsWith('INT')) return { spellMod: intMod, spellAbilityShort: 'Int' };
+    if (spellAbilityRaw.startsWith('CAR')) return { spellMod: chaMod, spellAbilityShort: 'Car' };
+    return { spellMod: wisMod, spellAbilityShort: 'Sag' };
+  })();
+
+  const spellDC = data.spellcasting.spellSaveDCOverride
+    ? data.spellcasting.spellSaveDCOverride
+    : 8 + pb + spellMod;
+  const spellAtkBonus = data.spellcasting.spellAttackBonusOverride
+    ? data.spellcasting.spellAttackBonusOverride
+    : formatMod(pb + spellMod);
+
+  const featuresList = materializeClassFeatures(data);
+
+  const updateFeaturesList = (nextFeatures: SheetFeatureItem[]) => {
+    setIsDirty(true);
+    setData((prev) => syncRangerFeaturesFromList(prev, nextFeatures));
+  };
+
+  const handleApplyClassTemplate = (templateId: string) => {
+    setIsDirty(true);
+    setData((prev) => applyClassTemplateToSheet(prev, templateId));
+    const tpl = CLASS_TEMPLATES.find((t) => t.id === templateId);
+    if (tpl) {
+      toast({
+        title: `Modello ${tpl.label} applicato`,
+        description: 'Ricordati di salvare la scheda per confermare le modifiche.',
+      });
+    }
+  };
+
+  const updateField = (path: string, val: any) => {
+    setIsDirty(true);
+    setData((prev) => {
+      const copy = JSON.parse(JSON.stringify(prev));
+      const parts = path.split('.');
+      let current = copy;
+      for (let i = 0; i < parts.length - 1; i++) {
+        if (!current[parts[i]]) current[parts[i]] = {};
+        current = current[parts[i]];
+      }
+      current[parts[parts.length - 1]] = val;
+      return copy;
+    });
+  };
+
+  const handleSave = async () => {
+    const resolvedName = (data.header.characterName || character?.name || defaultCharacterName || '').trim();
+    if (!resolvedName) {
+      toast({
+        variant: 'destructive',
+        title: 'Inserisci il Nome del Personaggio',
+        description: 'Compila il nome del personaggio prima di salvare la scheda.',
+      });
+      return;
+    }
+
+    setIsSaving(true);
+    setSaveSuccess(false);
+    try {
+      Object.values(syncTimersRef.current).forEach((t) => clearTimeout(t));
+      syncTimersRef.current = {};
+      const pendingList = Object.values(pendingSyncPayloadsRef.current);
+      pendingSyncPayloadsRef.current = {};
+      for (const p of pendingList) {
+        await persistBackpackPatch(p.item, p.patch);
+      }
+      for (const row of data.backpack || []) {
+        const linked = findLinkedZainoItem(row.backpackItemId, row.name);
+        if (linked && typeof row.quantity === 'number' && linked.quantity !== row.quantity) {
+          await persistBackpackPatch(linked, { quantity: row.quantity });
+        }
+      }
+      for (const c of data.consumables || []) {
+        const linked = findLinkedZainoItem(c.backpackItemId, c.name);
+        const qtyNum = parseInt(String(c.qty ?? c.quantity ?? ''), 10);
+        if (linked) {
+          const nextQty = Number.isNaN(qtyNum) ? linked.quantity : qtyNum;
+          const nextCharges = c.charges ?? null;
+          if (linked.quantity !== nextQty || (linked.charges ?? null) !== nextCharges) {
+            await persistBackpackPatch(linked, { quantity: nextQty, charges: nextCharges });
+          }
+        }
+      }
+
+      const devId =
+        localDeviceId ||
+        (typeof window !== 'undefined' ? localStorage.getItem('dnd_device_id') || undefined : undefined);
+      const isPlayer = isPlayerMode();
+      const serializedSheet = JSON.stringify({
+        ...data,
+        header: {
+          ...data.header,
+          characterName: resolvedName,
+        },
+      });
+
+      const payload: Partial<PlayerCharacter> & { name: string } = {
+        ...(character || {}),
+        campaignId,
+        ...(character?.id ? { id: character.id } : {}),
+        name: resolvedName,
+        race: data.header.species || character?.race || null,
+        class: data.header.className || character?.class || 'Ranger',
+        archetype: data.header.specialization || character?.archetype || null,
+        level: Number(data.header.level) || character?.level || 1,
+        hitPoints: Number(data.hp.max) || character?.hitPoints || 10,
+        armorClass: Number(data.armorClass) || character?.armorClass || 10,
+        strength: Number(data.stats.strength),
+        dexterity: Number(data.stats.dexterity),
+        constitution: Number(data.stats.constitution),
+        intelligence: Number(data.stats.intelligence),
+        wisdom: Number(data.stats.wisdom),
+        charisma: Number(data.stats.charisma),
+        background: data.header.background || character?.background || null,
+        traits: data.personality?.traits || data.traitsNotes || character?.traits || null,
+        imageUrl: data.appearance?.portraitUrl || character?.imageUrl || null,
+        experiencePoints: parseInt(data.header.xp, 10) || character?.experiencePoints || 0,
+        sheetData: serializedSheet,
+        ...(isPlayer || isClientConnected
+          ? { ownerDeviceId: character?.ownerDeviceId || devId }
+          : {}),
+      };
+
+      const res = isClientConnected
+        ? await submitPlayerCharacterToMaster(payload)
+        : await actions.savePlayerCharacter(payload);
+
+      if (res && res.success) {
+        const savedId = (res as any)?.data?.id || character?.id;
+        setSaveSuccess(true);
+        setIsDirty(false);
+        setHasExternalUpdate(false);
+
+        if (typeof window !== 'undefined' && (isPlayer || isClientConnected)) {
+          localStorage.setItem('dnd_player_character_name', resolvedName);
+          window.dispatchEvent(
+            new CustomEvent('dnd-player-character-name-changed', {
+              detail: { characterName: resolvedName },
+            })
+          );
+        }
+
+        if (!isClientConnected && (isWebRtcHostActive || isNearbyHostActive)) {
+          setTimeout(() => {
+            void broadcastSnapshotToAll();
+          }, 150);
+        }
+
+        if (!isClientConnected) {
+          window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+        }
+
+        toast({
+          title: isClientConnected ? 'Scheda inviata al Master!' : 'Scheda salvata!',
+          description: isClientConnected
+            ? `I dati di ${resolvedName} sono stati aggiornati sul tavolo del Master.`
+            : `Tutti i dati di ${resolvedName} sono stati aggiornati in tempo reale.`,
+        });
+
+        if (onCharacterUpdated) {
+          onCharacterUpdated({
+            ...(character || ({} as PlayerCharacter)),
+            ...payload,
+            id: savedId || character?.id || '',
+            sheetData: serializedSheet,
+          } as PlayerCharacter);
+        }
+        setTimeout(() => setSaveSuccess(false), 2500);
+      } else {
+        toast({
+          title: 'Errore durante il salvataggio',
+          description: res?.error || 'Impossibile salvare la scheda.',
+          variant: 'destructive',
+        });
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Errore imprevisto',
+        description: err.message,
+        variant: 'destructive',
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploadingImg(true);
+    try {
+      const compressed = await compressPortraitToDataUri(file, isClientConnected ? 512 : 800);
+      if (isClientConnected) {
+        updateField('appearance.portraitUrl', compressed);
+        toast({ title: "Ritratto pronto per l'invio al Master!" });
+      } else {
+        const res = await actions.uploadGenericImage(
+          compressed,
+          data.header.characterName || 'eroe'
+        );
+        if (res.success && res.data) {
+          updateField('appearance.portraitUrl', res.data.url);
+          toast({ title: 'Ritratto caricato!' });
+        } else {
+          updateField('appearance.portraitUrl', compressed);
+          toast({ title: 'Ritratto allegato!' });
+        }
+      }
+    } catch (err: any) {
+      toast({ title: 'Errore upload', description: err?.message, variant: 'destructive' });
+    } finally {
+      setIsUploadingImg(false);
+    }
+  };
+
+  const inputClass =
+    'w-full bg-background/70 border border-border/80 rounded-md px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-primary/70 transition-colors';
+  const sectionCardClass =
+    'rounded-xl border border-border/80 bg-card/75 backdrop-blur-md p-3 sm:p-4 shadow-lg';
+  const subPanelClass =
+    'rounded-lg border border-border/60 bg-background/50 p-2 sm:p-2.5';
+
+  return (
+    <div className="w-full max-w-full overflow-x-hidden space-y-3 sm:space-y-4">
+      {/* Barra Superiore Compatta della Scheda: Navigazione Pagine + Salvataggio + Ritorno Master */}
+      <div className="rounded-xl border border-border/80 bg-card/85 backdrop-blur-md p-2.5 sm:p-3 shadow-lg flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            {onBackToParty && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onBackToParty}
+                className="h-8 px-2.5 text-xs gap-1.5 border-border/80 bg-background/60 hover:bg-muted shrink-0"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Riepilogo PG</span>
+              </Button>
+            )}
+
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="px-2 py-0.5 rounded bg-primary/15 border border-primary/40 text-primary text-[11px] font-bold uppercase tracking-wider shrink-0">
+                5e
+              </span>
+              <h2 className="font-headline text-base sm:text-xl font-bold text-foreground truncate">
+                {data.header.characterName || defaultCharacterName || 'Nuovo Personaggio'}
+              </h2>
+              {isDirty && (
+                <span className="text-[11px] text-amber-400 font-medium shrink-0 hidden md:inline">
+                  • Modifiche non salvate
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+
+            {partyCharacters && partyCharacters.length > 1 && onSelectCharacter && (
+              <select
+                aria-label="Seleziona Personaggio"
+                value={character?.id || ''}
+                onChange={(e) => {
+                  const found = partyCharacters.find((p) => p.id === e.target.value);
+                  if (found) onSelectCharacter(found);
+                }}
+                className="h-8 max-w-[150px] sm:max-w-[200px] rounded-md border border-border bg-background/80 px-2 text-xs text-foreground focus:outline-none focus:border-primary"
+              >
+                {partyCharacters.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <Button
+              type="button"
+              onClick={handleSave}
+              disabled={isSaving}
+              size="sm"
+              className={cn(
+                'h-8 px-3 font-semibold text-xs gap-1.5 shadow transition-all',
+                saveSuccess
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                  : isDirty
+                    ? 'bg-primary text-primary-foreground hover:bg-primary/90 ring-2 ring-primary/30'
+                    : 'bg-primary/90 hover:bg-primary text-primary-foreground'
+              )}
+            >
+              {isSaving ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : saveSuccess ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <Save className="h-3.5 w-3.5" />
+              )}
+              <span>{saveSuccess ? 'Salvato!' : 'Salva Scheda'}</span>
+            </Button>
+          </div>
+        </div>
+
+        {/* Barra selezione Classe / Template (Nuova scheda o Modifica Struttura Master) */}
+        {(!character?.id || isMasterStructureMode) && (
+          <div className="rounded-lg border border-amber-500/35 bg-amber-950/20 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <Compass className="h-4 w-4 text-amber-400 shrink-0" />
+              <span className="font-semibold text-amber-200">
+                {isMasterStructureMode
+                  ? 'Modalità Master attiva: puoi modificare classe, dado vita e privilegi di questa scheda.'
+                  : 'Scegli il Modello di Classe 5e per questa scheda:'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Modello di Classe"
+                value={data.classTemplateId || 'ranger'}
+                onChange={(e) => handleApplyClassTemplate(e.target.value)}
+                className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground focus:outline-none focus:border-primary"
+              >
+                {CLASS_TEMPLATES.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>
+                    {tpl.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+
+        {/* Notifica aggiornamento esterno in tempo reale se ci sono modifiche non salvate */}
+        {hasExternalUpdate && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-950/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-amber-200">
+              La scheda è stata aggiornata dal tavolo mentre stai modificando dei campi.
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={applyExternalRefresh}
+              className="h-7 text-xs gap-1 border-amber-500/50 text-amber-200 hover:bg-amber-900/50"
+            >
+              <RefreshCw className="h-3 w-3" /> Carica ultima versione
+            </Button>
+          </div>
+        )}
+
+        {/* 4 Tabs dirette e sempre visibili su Smartphone e Desktop */}
+        <div className="grid grid-cols-4 gap-1.5 w-full">
+          {[
+            { id: 'page1', num: '1', short: 'Core', label: '1. Core & Privilegi' },
+            { id: 'page2', num: '2', short: 'Equip', label: '2. Equipaggiamento' },
+            { id: 'page3', num: '3', short: 'Magie', label: '3. Incantesimi' },
+            { id: 'page4', num: '4', short: 'Bestia & BG', label: '4. Compagno & BG' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id as any)}
+              className={cn(
+                'py-2 px-1.5 rounded-lg text-center text-[11px] sm:text-xs font-semibold transition-all truncate border cursor-pointer',
+                activeTab === tab.id
+                  ? 'bg-primary text-primary-foreground border-primary shadow-md'
+                  : 'bg-background/50 text-muted-foreground border-border/70 hover:bg-muted/60 hover:text-foreground'
+              )}
+            >
+              <span className="sm:hidden">
+                {tab.num}. {tab.short}
+              </span>
+              <span className="hidden sm:inline">{tab.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* ========================================================================= */}
+      {/* PAGINA 1: CORE & PRIVILEGI RANGER 5e */}
+      {/* ========================================================================= */}
+      {activeTab === 'page1' && (
+        <div className="space-y-3 sm:space-y-4">
+          {/* TESTATA PERSONAGGIO */}
+          <div className={sectionCardClass}>
+            <div className="flex flex-wrap items-center justify-between border-b border-border/70 pb-2 mb-3 gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-base sm:text-xl font-bold tracking-wide text-primary font-headline">
+                  DUNGEONS & DRAGONS
+                </span>
+                <span className="text-[10px] sm:text-xs font-bold text-primary border border-primary/40 bg-primary/10 px-1.5 py-0.5 rounded">
+                  5e
+                </span>
+              </div>
+              <span className="text-[11px] font-serif italic text-muted-foreground">
+                Scheda Personaggio • D&D 5e
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
+              {/* Anagrafica */}
+              <div className="lg:col-span-5 grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div>
+                  <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
+                    Giocatore
+                  </span>
+                  <input
+                    value={data.header.playerName}
+                    onChange={(e) => updateField('header.playerName', e.target.value)}
+                    className={inputClass}
+                    placeholder="Nome"
+                  />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
+                    Allineamento
+                  </span>
+                  <input
+                    value={data.header.alignment}
+                    onChange={(e) => updateField('header.alignment', e.target.value)}
+                    className={inputClass}
+                    placeholder="NB"
+                  />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
+                    Background
+                  </span>
+                  <input
+                    value={data.header.background}
+                    onChange={(e) => updateField('header.background', e.target.value)}
+                    className={inputClass}
+                    placeholder="Guida"
+                  />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
+                    Specie
+                  </span>
+                  <input
+                    value={data.header.species}
+                    onChange={(e) => updateField('header.species', e.target.value)}
+                    className={inputClass}
+                    placeholder="Elfo"
+                  />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
+                    Taglia
+                  </span>
+                  <input
+                    value={data.header.size}
+                    onChange={(e) => updateField('header.size', e.target.value)}
+                    className={inputClass}
+                    placeholder="Media"
+                  />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
+                    PX
+                  </span>
+                  <input
+                    value={data.header.xp}
+                    onChange={(e) => updateField('header.xp', e.target.value)}
+                    className={cn(inputClass, 'font-mono tabular-nums')}
+                    placeholder="0"
+                  />
+                </div>
+              </div>
+
+              {/* Nome Personaggio */}
+              <div className="lg:col-span-4 rounded-xl border border-primary/30 bg-background/60 p-3 text-center">
+                <span className="block text-[10px] font-bold uppercase text-primary/80 tracking-widest mb-1">
+                  Nome del Personaggio
+                </span>
+                <input
+                  value={data.header.characterName}
+                  onChange={(e) => updateField('header.characterName', e.target.value)}
+                  className="w-full bg-transparent text-center font-headline font-bold text-lg sm:text-xl border-b border-border/80 focus:border-primary focus:outline-none text-foreground pb-1"
+                  placeholder="Nome del Personaggio..."
+                />
+              </div>
+
+              {/* Classe & Livello */}
+              <div className="lg:col-span-3 flex items-center justify-between lg:justify-end gap-3 border-t lg:border-t-0 lg:border-l border-border/60 pt-2.5 lg:pt-0 lg:pl-3">
+                <div className="text-left lg:text-right flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5 justify-start lg:justify-end">
+                    <Compass className="h-4 w-4 text-emerald-400 shrink-0" />
+                    {isMasterStructureMode ? (
+                      <input
+                        value={data.header.className || 'RANGER'}
+                        onChange={(e) => updateField('header.className', e.target.value)}
+                        className={cn(inputClass, 'font-bold uppercase tracking-wider text-sm max-w-[140px] lg:text-right')}
+                        placeholder="Classe..."
+                      />
+                    ) : (
+                      <span className="text-base sm:text-lg font-bold tracking-widest font-headline text-foreground leading-none uppercase truncate">
+                        {data.header.className || 'RANGER'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1.5">
+                    <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
+                      Specializzazione
+                    </span>
+                    <input
+                      value={data.header.specialization}
+                      onChange={(e) => updateField('header.specialization', e.target.value)}
+                      className={cn(inputClass, 'lg:text-right')}
+                      placeholder="Sottoclasse..."
+                    />
+                  </div>
+                </div>
+
+                <div className="border border-primary/40 bg-primary/10 rounded-xl p-2 text-center min-w-[64px] shrink-0">
+                  <span className="block text-[9px] font-bold uppercase tracking-wider text-primary">
+                    Livello
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={data.header.level}
+                    onChange={(e) => updateField('header.level', parseInt(e.target.value, 10) || 1)}
+                    className="w-full text-center text-xl font-black font-mono tabular-nums bg-transparent border-0 focus:outline-none p-0 text-foreground"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* RIGA 2: ISPIRAZIONE / COMPETENZE + 6 CARATTERISTICHE */}
+          <div className="grid grid-cols-3 lg:grid-cols-7 gap-1.5 sm:gap-2.5">
+            {/* COLONNA ISPIRAZIONE / COMPETENZA / PERCEZIONE / VELOCITÀ / COMPETENZE */}
+            <div className={cn(sectionCardClass, 'col-span-3 lg:col-span-1 p-2 sm:p-2.5 flex flex-col justify-between gap-2')}>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-1 gap-2">
+                {/* Ispirazione Eroica */}
+                <div className={cn(subPanelClass, 'text-center flex flex-col items-center justify-center gap-1 relative')}>
+                  <div className="flex items-center justify-center gap-1">
+                    <span className="text-[10px] font-bold uppercase text-muted-foreground">Ispirazione</span>
+                    <SheetInfoTrigger
+                      size="xs"
+                      title="Cos'è l'Ispirazione Eroica"
+                      onClick={() =>
+                        setHelpTarget({
+                          kind: 'manual',
+                          ruleId: 'sheet-heroic-inspiration',
+                          ruleTitle: 'Ispirazione Eroica',
+                        })
+                      }
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => updateField('heroicInspiration', !data.heroicInspiration)}
+                    className={cn(
+                      'h-7 w-7 border rounded-md flex items-center justify-center cursor-pointer transition-colors',
+                      data.heroicInspiration
+                        ? 'border-primary bg-primary/20 text-primary'
+                        : 'border-border bg-background/70 text-muted-foreground hover:border-primary/50'
+                    )}
+                  >
+                    {data.heroicInspiration && <Star className="h-4 w-4 fill-primary text-primary" />}
+                  </button>
+                </div>
+
+                {/* Competenza */}
+                <div className={cn(subPanelClass, 'text-center flex flex-col items-center justify-center')}>
+                  <div className="flex items-center justify-center gap-1">
+                    <span className="text-[10px] font-bold uppercase text-muted-foreground">Competenza</span>
+                    <SheetInfoTrigger
+                      size="xs"
+                      title="Bonus di Competenza e Maestria"
+                      onClick={() =>
+                        setHelpTarget({
+                          kind: 'manual',
+                          ruleId: 'sheet-proficiency-mastery',
+                          ruleTitle: 'Competenza, Maestria e Percezione Passiva',
+                        })
+                      }
+                    />
+                  </div>
+                  <span className="text-base font-black font-mono tabular-nums text-primary mt-0.5">+{pb}</span>
+                </div>
+
+                {/* Percezione Passiva */}
+                <div className={cn(subPanelClass, 'text-center flex flex-col items-center justify-center')}>
+                  <div className="flex items-center justify-center gap-1">
+                    <span className="text-[10px] font-bold uppercase text-muted-foreground">Perc. Passiva</span>
+                    <SheetInfoTrigger
+                      size="xs"
+                      title="Percezione Passiva"
+                      onClick={() =>
+                        setHelpTarget({
+                          kind: 'manual',
+                          ruleId: 'sheet-proficiency-mastery',
+                          ruleTitle: 'Competenza, Maestria e Percezione Passiva',
+                        })
+                      }
+                    />
+                  </div>
+                  <span className="text-base font-black font-mono tabular-nums text-foreground mt-0.5">
+                    {10 +
+                      wisMod +
+                      (data.skills.perception.prof ? pb : 0) +
+                      (data.skills.perception.mastery ? pb : 0)}
+                  </span>
+                </div>
+
+                {/* Velocità */}
+                <div className={cn(subPanelClass, 'text-center flex flex-col items-center justify-center')}>
+                  <span className="text-[10px] font-bold uppercase text-muted-foreground">Velocità</span>
+                  <input
+                    value={data.speed}
+                    onChange={(e) => updateField('speed', e.target.value)}
+                    className="w-full text-center text-sm font-bold font-mono bg-transparent border-0 focus:outline-none p-0 text-foreground mt-0.5"
+                    placeholder="9m"
+                  />
+                </div>
+              </div>
+
+              {/* Competenze */}
+              <div className={cn(subPanelClass, 'space-y-1.5 text-[11px]')}>
+                <span className="block font-bold uppercase text-[10px] border-b border-border/60 pb-1 text-center text-primary">
+                  Competenze
+                </span>
+                <div className="grid grid-cols-4 lg:grid-cols-2 gap-1">
+                  {[
+                    { key: 'light', label: 'Leg.' },
+                    { key: 'medium', label: 'Med.' },
+                    { key: 'heavy', label: 'Pes.' },
+                    { key: 'shields', label: 'Scudi' },
+                  ].map(({ key, label }) => (
+                    <label key={key} className="flex items-center gap-1 cursor-pointer text-foreground/90">
+                      <input
+                        type="checkbox"
+                        checked={Boolean((data.proficiencies.armor as any)[key])}
+                        onChange={(e) => updateField(`proficiencies.armor.${key}`, e.target.checked)}
+                        className="h-3.5 w-3.5 accent-amber-500 rounded"
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+
+                <div className="pt-1 border-t border-border/50">
+                  <span className="block font-semibold text-[10px] text-muted-foreground mb-1">Armi:</span>
+                  <div className="flex gap-3 lg:gap-2">
+                    <label className="flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={data.proficiencies.weapons.simple}
+                        onChange={(e) => updateField('proficiencies.weapons.simple', e.target.checked)}
+                        className="h-3.5 w-3.5 accent-amber-500 rounded"
+                      />
+                      <span>Sempl.</span>
+                    </label>
+                    <label className="flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={data.proficiencies.weapons.martial}
+                        onChange={(e) => updateField('proficiencies.weapons.martial', e.target.checked)}
+                        className="h-3.5 w-3.5 accent-amber-500 rounded"
+                      />
+                      <span>Marz.</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="pt-1 border-t border-border/50">
+                  <span className="block font-semibold text-[10px] text-muted-foreground mb-0.5">Strumenti:</span>
+                  <input
+                    value={data.proficiencies.tools}
+                    onChange={(e) => updateField('proficiencies.tools', e.target.value)}
+                    className="w-full text-[11px] bg-transparent border-b border-border/60 focus:border-primary focus:outline-none py-0.5 text-foreground"
+                    placeholder="Navigatore..."
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 6 CARATTERISTICHE */}
+            {[
+              {
+                key: 'strength',
+                label: 'FORZA',
+                mod: strMod,
+                saveKey: 'str',
+                skills: [{ key: 'athletics', label: 'Atletica' }],
+              },
+              {
+                key: 'dexterity',
+                label: 'DESTREZZA',
+                mod: dexMod,
+                saveKey: 'dex',
+                skills: [
+                  { key: 'acrobatics', label: 'Acrobazia' },
+                  { key: 'stealth', label: 'Furtività' },
+                  { key: 'sleightOfHand', label: 'Rapidità' },
+                ],
+              },
+              {
+                key: 'constitution',
+                label: 'COSTITUZIONE',
+                mod: conMod,
+                saveKey: 'con',
+                skills: [],
+              },
+              {
+                key: 'intelligence',
+                label: 'INTELLIGENZA',
+                mod: intMod,
+                saveKey: 'int',
+                skills: [
+                  { key: 'arcana', label: 'Arcano' },
+                  { key: 'investigation', label: 'Indagare' },
+                  { key: 'nature', label: 'Natura' },
+                  { key: 'religion', label: 'Religione' },
+                  { key: 'history', label: 'Storia' },
+                ],
+              },
+              {
+                key: 'wisdom',
+                label: 'SAGGEZZA',
+                mod: wisMod,
+                saveKey: 'wis',
+                skills: [
+                  { key: 'animalHandling', label: 'Addestrare' },
+                  { key: 'insight', label: 'Intuizione' },
+                  { key: 'medicine', label: 'Medicina' },
+                  { key: 'perception', label: 'Percezione' },
+                  { key: 'survival', label: 'Sopravv.' },
+                ],
+              },
+              {
+                key: 'charisma',
+                label: 'CARISMA',
+                mod: chaMod,
+                saveKey: 'cha',
+                skills: [
+                  { key: 'deception', label: 'Inganno' },
+                  { key: 'intimidation', label: 'Intimidire' },
+                  { key: 'performance', label: 'Intratt.' },
+                  { key: 'persuasion', label: 'Persuasione' },
+                ],
+              },
+            ].map(({ key, label, mod, saveKey, skills }) => {
+              const statVal = (data.stats as any)[key];
+              const isSaveProf = (data.savingThrows as any)[saveKey];
+              const statRuleId = `sheet-stat-${key}`;
+
+              return (
+                <div
+                  key={key}
+                  className="rounded-xl border border-border/80 bg-card/75 backdrop-blur-md p-1.5 sm:p-2.5 flex flex-col justify-between gap-1.5 sm:gap-2 shadow-md min-w-0"
+                >
+                  <div className="text-center border-b border-border/60 pb-1.5 sm:pb-2">
+                    <div className="flex items-center justify-center gap-0.5 sm:gap-1 min-w-0">
+                      <span className="font-bold text-[9px] sm:text-[11px] tracking-tight sm:tracking-wider uppercase text-primary font-headline leading-none truncate">
+                        {label}
+                      </span>
+                      <SheetInfoTrigger
+                        size="xs"
+                        title={`Spiegazione ${label}`}
+                        onClick={() =>
+                          setHelpTarget({
+                            kind: 'manual',
+                            ruleId: statRuleId,
+                            ruleTitle: label,
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="my-1 sm:my-2 flex justify-center">
+                      <div className="h-8 w-8 sm:h-11 sm:w-11 rounded-full border-2 border-primary/50 bg-background/80 flex items-center justify-center text-sm sm:text-base font-black font-mono tabular-nums shadow-inner text-foreground">
+                        {formatMod(mod)}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-center gap-1 sm:gap-1.5 text-[10px] sm:text-xs font-semibold">
+                      <span className="text-[9px] sm:text-[10px] text-muted-foreground">Punt.</span>
+                      <input
+                        type="number"
+                        value={statVal}
+                        onChange={(e) =>
+                          updateField(`stats.${key}`, parseInt(e.target.value, 10) || 10)
+                        }
+                        className="w-9 sm:w-11 text-center font-bold font-mono tabular-nums bg-background/80 border border-border rounded h-5 sm:h-6 text-[11px] sm:text-xs text-foreground focus:outline-none focus:border-primary px-0.5"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-0.5 sm:space-y-1 text-[10px] sm:text-xs flex-1 min-w-0">
+                    <label className="flex items-center justify-between border-b border-border/60 pb-0.5 sm:pb-1 cursor-pointer gap-1">
+                      <div className="flex items-center gap-1 sm:gap-1.5">
+                        <input
+                          type="checkbox"
+                          checked={isSaveProf}
+                          onChange={(e) =>
+                            updateField(`savingThrows.${saveKey}`, e.target.checked)
+                          }
+                          className="h-3 w-3 sm:h-3.5 sm:w-3.5 accent-amber-500 rounded shrink-0"
+                        />
+                        <span className="font-bold uppercase text-[9px] sm:text-[10px] text-primary/90">TS</span>
+                      </div>
+                      <span className="font-mono tabular-nums font-bold text-[10px] sm:text-xs text-foreground shrink-0">
+                        {getSaveBonus(mod, isSaveProf)}
+                      </span>
+                    </label>
+
+                    {skills.map(({ key: skillKey, label: skillLabel }) => {
+                      const s = (data.skills as any)[skillKey] || { prof: false, mastery: false };
+                      const bonusStr = getSkillBonus(mod, s);
+                      return (
+                        <div
+                          key={skillKey}
+                          className="flex items-center justify-between py-0.5 border-b border-border/30 last:border-b-0 gap-1 min-w-0"
+                        >
+                          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!s.prof && !s.mastery)
+                                  updateField(`skills.${skillKey}`, { prof: true, mastery: false });
+                                else if (s.prof && !s.mastery)
+                                  updateField(`skills.${skillKey}`, { prof: true, mastery: true });
+                                else
+                                  updateField(`skills.${skillKey}`, { prof: false, mastery: false });
+                              }}
+                              className={cn(
+                                'h-3.5 w-3.5 sm:h-4 sm:w-4 rounded-full border flex items-center justify-center text-[8px] sm:text-[9px] font-bold shrink-0 cursor-pointer transition-colors',
+                                s.mastery
+                                  ? 'bg-primary border-primary text-primary-foreground'
+                                  : s.prof
+                                    ? 'bg-emerald-600/80 border-emerald-400 text-white'
+                                    : 'bg-background/80 border-border text-transparent'
+                              )}
+                              title="Clicca: Vuoto -> Competenza -> Maestria"
+                            >
+                              {s.mastery ? '★' : s.prof ? '✓' : ''}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setHelpTarget({
+                                  kind: 'skill',
+                                  skillName: skillLabel,
+                                  statLabel: label,
+                                  bonusText: bonusStr,
+                                })
+                              }
+                              title={`Spiegazione ${skillLabel} (Abilità)`}
+                              className="truncate text-[9.5px] sm:text-[11px] text-foreground/90 hover:text-sky-300 leading-tight text-left cursor-pointer inline-flex items-center gap-0.5 min-w-0"
+                            >
+                              <span className="truncate">{skillLabel}</span>
+                              <Info className="h-2.5 w-2.5 text-sky-400/75 shrink-0" />
+                            </button>
+                          </div>
+                          <span className="font-mono tabular-nums font-semibold text-[9.5px] sm:text-[11px] shrink-0 text-muted-foreground">
+                            {bonusStr}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* RIGA 3: COMBATTIMENTO */}
+          <div className={cn(sectionCardClass, 'grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-12 gap-2.5')}>
+            {/* Iniziativa */}
+            <div className={cn(subPanelClass, 'lg:col-span-2 text-center flex flex-col justify-between')}>
+              <div className="flex items-center justify-center gap-1">
+                <span className="text-[10px] font-bold uppercase text-muted-foreground">Iniziativa</span>
+                <SheetInfoTrigger
+                  size="xs"
+                  title="Spiegazione Iniziativa"
+                  onClick={() =>
+                    setHelpTarget({
+                      kind: 'manual',
+                      ruleId: 'sheet-combat-initiative',
+                      ruleTitle: 'Iniziativa e Turno',
+                    })
+                  }
+                />
+              </div>
+              <input
+                value={data.initiative || formatMod(dexMod)}
+                onChange={(e) => updateField('initiative', e.target.value)}
+                className="w-full text-center text-xl font-black font-mono tabular-nums bg-transparent border-0 focus:outline-none p-0 text-primary my-1"
+              />
+              <span className="text-[10px] text-muted-foreground font-mono">Des: {formatMod(dexMod)}</span>
+            </div>
+
+            {/* CA */}
+            <div className={cn(subPanelClass, 'lg:col-span-2 text-center flex flex-col justify-between')}>
+              <div className="flex items-center justify-center gap-1">
+                <span className="text-[10px] font-bold uppercase text-muted-foreground flex items-center justify-center gap-1">
+                  <Shield className="h-3 w-3 text-sky-400" /> CA
+                </span>
+                <SheetInfoTrigger
+                  size="xs"
+                  title="Spiegazione Classe Armatura"
+                  onClick={() =>
+                    setHelpTarget({
+                      kind: 'manual',
+                      ruleId: 'sheet-combat-ac',
+                      ruleTitle: 'Classe Armatura (CA)',
+                    })
+                  }
+                />
+              </div>
+              <input
+                type="number"
+                value={data.armorClass}
+                onChange={(e) => updateField('armorClass', parseInt(e.target.value, 10) || 10)}
+                className="w-full text-center text-xl font-black font-mono tabular-nums bg-transparent border-0 focus:outline-none p-0 text-sky-400 my-1"
+              />
+              <span className="text-[10px] text-muted-foreground">Classe Armatura</span>
+            </div>
+
+            {/* Punti Ferita */}
+            <div className={cn(subPanelClass, 'col-span-2 lg:col-span-4 flex flex-col justify-between gap-1.5')}>
+              <div className="flex items-center justify-center gap-1 border-b border-border/60 pb-1">
+                <span className="text-[10px] font-bold uppercase text-rose-400 flex items-center gap-1">
+                  <Heart className="h-3 w-3 fill-rose-500/20" /> Punti Ferita
+                </span>
+                <SheetInfoTrigger
+                  size="xs"
+                  title="Spiegazione Punti Ferita e Riposi"
+                  onClick={() =>
+                    setHelpTarget({
+                      kind: 'manual',
+                      ruleId: 'sheet-combat-hp',
+                      ruleTitle: 'Punti Ferita, PF Temporanei e Riposo',
+                    })
+                  }
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div>
+                  <span className="text-[10px] font-semibold uppercase block text-muted-foreground">Max</span>
+                  <input
+                    type="number"
+                    value={data.hp.max}
+                    onChange={(e) => updateField('hp.max', parseInt(e.target.value, 10) || 10)}
+                    className="w-full text-center font-bold font-mono tabular-nums text-sm border-b border-border/70 bg-transparent focus:border-primary focus:outline-none text-foreground py-0.5"
+                  />
+                </div>
+                <div>
+                  <span className="text-[10px] font-semibold uppercase block text-muted-foreground">Attuali</span>
+                  <input
+                    type="number"
+                    value={data.hp.current}
+                    onChange={(e) => updateField('hp.current', parseInt(e.target.value, 10) || 0)}
+                    className="w-full text-center font-black font-mono tabular-nums text-sm text-rose-400 border-b border-border/70 bg-transparent focus:border-rose-400 focus:outline-none py-0.5"
+                  />
+                </div>
+                <div>
+                  <span className="text-[10px] font-semibold uppercase block text-muted-foreground">Temp</span>
+                  <input
+                    type="number"
+                    value={data.hp.temp}
+                    onChange={(e) => updateField('hp.temp', parseInt(e.target.value, 10) || 0)}
+                    className="w-full text-center font-bold font-mono tabular-nums text-sm border-b border-border/70 bg-transparent focus:border-primary focus:outline-none text-emerald-400 py-0.5"
+                  />
+                </div>
+              </div>
+              <input
+                value={data.hp.conditions}
+                onChange={(e) => updateField('hp.conditions', e.target.value)}
+                className="w-full text-[11px] bg-background/60 border border-border/50 rounded px-2 py-1 focus:outline-none focus:border-primary text-foreground placeholder:text-muted-foreground/50"
+                placeholder="Condizioni & Pericoli..."
+              />
+            </div>
+
+            {/* Dadi Vita */}
+            <div className={cn(subPanelClass, 'lg:col-span-2 text-center flex flex-col justify-between')}>
+              <div className="flex items-center justify-center gap-1">
+                <span className="text-[10px] font-bold uppercase text-muted-foreground">Dadi Vita</span>
+                <SheetInfoTrigger
+                  size="xs"
+                  title="Spiegazione Dadi Vita"
+                  onClick={() =>
+                    setHelpTarget({
+                      kind: 'manual',
+                      ruleId: 'sheet-combat-hitdice',
+                      ruleTitle: 'Dadi Vita',
+                    })
+                  }
+                />
+              </div>
+              {isMasterStructureMode ? (
+                <select
+                  value={data.hitDice.dieType || 'd10'}
+                  onChange={(e) => updateField('hitDice.dieType', e.target.value)}
+                  className="mx-auto my-0.5 h-7 rounded border border-border bg-background px-2 text-sm font-black font-mono text-primary"
+                >
+                  {['d6', 'd8', 'd10', 'd12'].map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="text-base font-black font-mono text-primary my-0.5">
+                  {data.hitDice.dieType || 'd10'}
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-1.5 text-[10px] border-t border-border/50 pt-1">
+                <div>
+                  <span className="text-muted-foreground block">Tot</span>
+                  <input
+                    type="number"
+                    value={data.hitDice.total}
+                    onChange={(e) =>
+                      updateField('hitDice.total', parseInt(e.target.value, 10) || level)
+                    }
+                    className="w-full text-center font-bold font-mono bg-transparent border-0 text-foreground p-0 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <span className="text-muted-foreground block">Spesi</span>
+                  <input
+                    type="number"
+                    value={data.hitDice.spent}
+                    onChange={(e) =>
+                      updateField('hitDice.spent', parseInt(e.target.value, 10) || 0)
+                    }
+                    className="w-full text-center font-bold font-mono bg-transparent border-0 text-foreground p-0 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Indebolimento & TS Morte */}
+            <div className={cn(subPanelClass, 'lg:col-span-2 flex flex-col justify-between gap-2')}>
+              <div>
+                <div className="flex items-center justify-center gap-1 mb-1">
+                  <span className="text-[10px] font-bold uppercase text-muted-foreground">
+                    Indebolimento
+                  </span>
+                  <SheetInfoTrigger
+                    size="xs"
+                    title="Spiegazione Indebolimento"
+                    onClick={() =>
+                      setHelpTarget({
+                        kind: 'manual',
+                        ruleId: 'sheet-combat-exhaustion',
+                        ruleTitle: 'Indebolimento (Livelli 1-6)',
+                      })
+                    }
+                  />
+                </div>
+                <div className="flex justify-between gap-0.5">
+                  {[1, 2, 3, 4, 5, 6].map((num) => (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={() =>
+                        updateField(
+                          'exhaustionLevel',
+                          data.exhaustionLevel === num ? num - 1 : num
+                        )
+                      }
+                      className={cn(
+                        'h-5 w-5 rounded-full border text-[10px] font-bold font-mono flex items-center justify-center cursor-pointer transition-colors',
+                        data.exhaustionLevel >= num
+                          ? 'bg-rose-600 border-rose-400 text-white'
+                          : 'bg-background/80 border-border text-muted-foreground hover:border-primary/60'
+                      )}
+                    >
+                      {num}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="border-t border-border/50 pt-1.5">
+                <div className="flex items-center justify-center gap-1 mb-1">
+                  <span className="text-[10px] font-bold uppercase text-muted-foreground">
+                    TS Morte
+                  </span>
+                  <SheetInfoTrigger
+                    size="xs"
+                    title="Spiegazione Tiri Salvezza contro Morte"
+                    onClick={() =>
+                      setHelpTarget({
+                        kind: 'manual',
+                        ruleId: 'sheet-combat-deathsaves',
+                        ruleTitle: 'Tiri Salvezza contro Morte',
+                      })
+                    }
+                  />
+                </div>
+                <div className="flex justify-between items-center text-[10px] px-0.5">
+                  <span className="font-bold text-emerald-400">S</span>
+                  <div className="flex gap-1.5">
+                    {[0, 1, 2].map((idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          const curr = data.deathSaves.successes;
+                          updateField('deathSaves.successes', curr === idx + 1 ? idx : idx + 1);
+                        }}
+                        className={cn(
+                          'h-3 w-3 rotate-45 border cursor-pointer transition-colors',
+                          data.deathSaves.successes > idx
+                            ? 'bg-emerald-500 border-emerald-300'
+                            : 'bg-background border-border'
+                        )}
+                      />
+                    ))}
+                  </div>
+                  <span className="font-bold text-rose-400 ml-1">F</span>
+                  <div className="flex gap-1.5">
+                    {[0, 1, 2].map((idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          const curr = data.deathSaves.failures;
+                          updateField('deathSaves.failures', curr === idx + 1 ? idx : idx + 1);
+                        }}
+                        className={cn(
+                          'h-3 w-3 rotate-45 border cursor-pointer transition-colors',
+                          data.deathSaves.failures > idx
+                            ? 'bg-rose-500 border-rose-300'
+                            : 'bg-background border-border'
+                        )}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* RIGA 4: ATTACCHI */}
+          <div className={sectionCardClass}>
+            <div className="flex flex-wrap items-center justify-between border-b border-border/70 pb-2 mb-2.5 gap-2">
+              <span className="font-headline font-bold text-sm uppercase tracking-wider text-primary">
+                Attacchi & Armi
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openPicker({ target: 'attack' })}
+                  className="h-7 px-2 text-xs gap-1 border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/50"
+                >
+                  <Package className="h-3.5 w-3.5" /> Dallo Zaino
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    updateField('attacks', [
+                      ...data.attacks,
+                      { id: String(Date.now()), name: '', bonus: '+', damage: '', type: '', notes: '' },
+                    ]);
+                  }}
+                  className="h-7 px-2 text-xs gap-1"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Attacco
+                </Button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[540px] text-xs text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-border/70 font-semibold uppercase text-[10px] text-muted-foreground">
+                    <th className="py-1.5 px-1">Attacco</th>
+                    <th className="py-1.5 px-1 w-20 text-center">Bonus</th>
+                    <th className="py-1.5 px-1 w-24 text-center">Danni</th>
+                    <th className="py-1.5 px-1 w-24 text-center">Tipo</th>
+                    <th className="py-1.5 px-1">Note</th>
+                    <th className="py-1.5 px-1 w-8"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.attacks.map((atk, idx) => (
+                    <tr key={atk.id || idx} className="border-b border-border/40 last:border-b-0">
+                      <td className="py-1 px-1">
+                        <div className="flex items-center gap-1">
+                          <SheetInfoTrigger
+                            size="xs"
+                            title={`Dettagli arma: ${atk.name || 'Arma'}`}
+                            onClick={() =>
+                              setHelpTarget({
+                                kind: 'item',
+                                itemName: atk.name || 'Arma',
+                                preferredSection: 'equipaggiamento',
+                                fallbackNotes: [
+                                  atk.damage ? `Danno: ${atk.damage} ${atk.type || ''}` : '',
+                                  atk.notes || '',
+                                ]
+                                  .filter(Boolean)
+                                  .join('\n'),
+                              })
+                            }
+                          />
+                          <input
+                            value={atk.name}
+                            onChange={(e) => {
+                              const list = [...data.attacks];
+                              list[idx].name = e.target.value;
+                              updateField('attacks', list);
+                            }}
+                            className={cn(inputClass, 'font-semibold')}
+                            placeholder="Arco Lungo"
+                          />
+                        </div>
+                      </td>
+                      <td className="py-1 px-1">
+                        <input
+                          value={atk.bonus}
+                          onChange={(e) => {
+                            const list = [...data.attacks];
+                            list[idx].bonus = e.target.value;
+                            updateField('attacks', list);
+                          }}
+                          className={cn(inputClass, 'text-center font-bold font-mono')}
+                          placeholder="+7"
+                        />
+                      </td>
+                      <td className="py-1 px-1">
+                        <input
+                          value={atk.damage}
+                          onChange={(e) => {
+                            const list = [...data.attacks];
+                            list[idx].damage = e.target.value;
+                            updateField('attacks', list);
+                          }}
+                          className={cn(inputClass, 'text-center font-bold font-mono')}
+                          placeholder="1d8+4"
+                        />
+                      </td>
+                      <td className="py-1 px-1">
+                        <input
+                          value={atk.type}
+                          onChange={(e) => {
+                            const list = [...data.attacks];
+                            list[idx].type = e.target.value;
+                            updateField('attacks', list);
+                          }}
+                          className={cn(inputClass, 'text-center')}
+                          placeholder="Perf."
+                        />
+                      </td>
+                      <td className="py-1 px-1">
+                        <input
+                          value={atk.notes}
+                          onChange={(e) => {
+                            const list = [...data.attacks];
+                            list[idx].notes = e.target.value;
+                            updateField('attacks', list);
+                          }}
+                          className={inputClass}
+                          placeholder="Gittata 45/180m, Lenta..."
+                        />
+                      </td>
+                      <td className="py-1 px-1 text-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateField(
+                              'attacks',
+                              data.attacks.filter((_, i) => i !== idx)
+                            );
+                          }}
+                          className="text-rose-400 hover:text-rose-300 p-1 cursor-pointer"
+                          title="Rimuovi attacco"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* RIGA 5: PRIVILEGI DI CLASSE 5e (DINAMICO + EDITOR MASTER) */}
+          <div className={sectionCardClass}>
+            <div className="flex flex-wrap items-center justify-between border-b border-border/70 pb-2 mb-3 gap-2">
+              <div className="flex items-center gap-2 flex-1 min-w-0">
+                <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                  {isMasterStructureMode ? (
+                    <input
+                      value={data.classFeaturesTitle || `Privilegi di Classe ${data.header.className || ''}`}
+                      onChange={(e) => updateField('classFeaturesTitle', e.target.value)}
+                      className={cn(inputClass, 'font-headline font-bold text-sm uppercase tracking-wider text-primary max-w-sm')}
+                    />
+                  ) : (
+                    <span className="font-headline font-bold text-sm uppercase tracking-wider text-primary truncate">
+                      {data.classFeaturesTitle || 'Privilegi di Classe'}
+                    </span>
+                  )}
+                  {!playerMode && !isClientConnected && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={isMasterStructureMode ? 'default' : 'outline'}
+                      onClick={() => setIsMasterStructureMode((v) => !v)}
+                      className={cn(
+                        'h-6 px-2 text-[11px] gap-1 shrink-0',
+                        isMasterStructureMode
+                          ? 'bg-amber-600 text-white hover:bg-amber-500 border-amber-400'
+                          : 'border-amber-500/40 bg-amber-950/40 text-amber-200 hover:bg-amber-900/60'
+                      )}
+                      title="Modifica struttura e testi dei privilegi di classe (Master)"
+                    >
+                      {isMasterStructureMode ? <Unlock className="h-3 w-3" /> : <Pencil className="h-3 w-3" />}
+                      <span>{isMasterStructureMode ? 'Fine Modifica' : 'Modifica Struttura'}</span>
+                    </Button>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1 text-emerald-300 font-medium">
+                  <Check className="h-3 w-3 text-emerald-400" />
+                  <span>
+                    {featuresList.filter((f) => f.unlocked).length}/{featuresList.length} Ottenute
+                  </span>
+                </span>
+                <span>⬟ Azione</span>
+                <span>▲ Az. Bonus</span>
+                <span>🗲 Reazione</span>
+                {isMasterStructureMode && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      updateFeaturesList([
+                        ...featuresList,
+                        {
+                          id: `custom-feat-${Date.now()}`,
+                          column: 1,
+                          title: 'Nuovo Privilegio',
+                          badge: '5e',
+                          description: 'Descrivi effetto e regole del privilegio...',
+                          unlocked: false,
+                          hasUses: false,
+                          usesTotal: 1,
+                          usesCurrent: 1,
+                          hasField: false,
+                          fieldLabel: '',
+                          fieldValue: '',
+                          fieldPlaceholder: 'Note o scelta...',
+                        },
+                      ]);
+                    }}
+                    className="h-7 px-2 text-xs gap-1 border-amber-500/40 text-amber-200 hover:bg-amber-950/40"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Aggiungi Privilegio
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs leading-relaxed">
+              {([1, 2, 3] as const).map((colNum) => {
+                const colFeatures = featuresList.filter((f) => (f.column || 1) === colNum);
+                return (
+                  <div key={colNum} className="space-y-2.5">
+                    {colFeatures.map((feat) => {
+                      const featIndex = featuresList.findIndex((x) => x.id === feat.id);
+                      const patchFeature = (patch: Partial<SheetFeatureItem>) => {
+                        if (featIndex < 0) return;
+                        const next = [...featuresList];
+                        next[featIndex] = { ...next[featIndex], ...patch };
+                        updateFeaturesList(next);
+                      };
+
+                      return (
+                        <div
+                          key={feat.id}
+                          className={cn(
+                            subPanelClass,
+                            'space-y-1.5 transition-all',
+                            feat.unlocked
+                              ? 'border-emerald-500/75 bg-emerald-950/25 shadow-[0_0_12px_rgba(16,185,129,0.14)] ring-1 ring-emerald-500/30'
+                              : ''
+                          )}
+                        >
+                          {isMasterStructureMode ? (
+                            <div className="space-y-2">
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  value={feat.title}
+                                  onChange={(e) => patchFeature({ title: e.target.value })}
+                                  className={cn(inputClass, 'font-bold flex-1 min-w-0')}
+                                  placeholder="Titolo privilegio..."
+                                />
+                                <select
+                                  value={feat.column || 1}
+                                  onChange={(e) =>
+                                    patchFeature({ column: Number(e.target.value) as 1 | 2 | 3 })
+                                  }
+                                  className="h-7 rounded border border-border bg-background px-1 text-[10px] text-foreground"
+                                  title="Sposta in colonna"
+                                >
+                                  <option value={1}>Col 1</option>
+                                  <option value={2}>Col 2</option>
+                                  <option value={3}>Col 3</option>
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    updateFeaturesList(featuresList.filter((x) => x.id !== feat.id));
+                                  }}
+                                  className="text-rose-400 hover:text-rose-300 p-1 cursor-pointer shrink-0"
+                                  title="Elimina privilegio"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <input
+                                  value={feat.badge || ''}
+                                  onChange={(e) => patchFeature({ badge: e.target.value })}
+                                  className={cn(inputClass, 'text-[10px]')}
+                                  placeholder="Etichetta (es. 5e, Passivo)..."
+                                />
+                                <input
+                                  value={feat.manualRuleTitle || ''}
+                                  onChange={(e) => patchFeature({ manualRuleTitle: e.target.value })}
+                                  className={cn(inputClass, 'text-[10px]')}
+                                  placeholder="Voce Manuale collegata..."
+                                />
+                              </div>
+
+                              <textarea
+                                value={feat.description}
+                                onChange={(e) => patchFeature({ description: e.target.value })}
+                                className="w-full min-h-[58px] bg-background/70 border border-border/80 rounded-md px-2 py-1 text-[11px] text-foreground focus:outline-none focus:border-primary/70"
+                                placeholder="Descrizione precompilata visibile al PG..."
+                              />
+
+                              <div className="flex flex-wrap items-center gap-3 pt-1 border-t border-border/40 text-[10px]">
+                                <label className="flex items-center gap-1 cursor-pointer text-emerald-300">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(feat.unlocked)}
+                                    onChange={(e) => patchFeature({ unlocked: e.target.checked })}
+                                    className="accent-emerald-500"
+                                  />
+                                  <span>Ottenuta (Liv. raggiunto)</span>
+                                </label>
+                                <label className="flex items-center gap-1 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(feat.hasUses)}
+                                    onChange={(e) =>
+                                      patchFeature({
+                                        hasUses: e.target.checked,
+                                        usesTotal: feat.usesTotal ?? 2,
+                                        usesCurrent: feat.usesCurrent ?? 2,
+                                      })
+                                    }
+                                    className="accent-amber-500"
+                                  />
+                                  <span>Contatore Usi</span>
+                                </label>
+                                <label className="flex items-center gap-1 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(feat.hasField)}
+                                    onChange={(e) => patchFeature({ hasField: e.target.checked })}
+                                    className="accent-amber-500"
+                                  />
+                                  <span>Campo testo PG</span>
+                                </label>
+                              </div>
+
+                              {feat.hasUses && (
+                                <div className="flex items-center gap-2 text-[11px] bg-card/60 p-1.5 rounded border border-border/50">
+                                  <span>Tot Usi:</span>
+                                  <input
+                                    type="number"
+                                    value={feat.usesTotal ?? 1}
+                                    onChange={(e) =>
+                                      patchFeature({ usesTotal: parseInt(e.target.value, 10) || 1 })
+                                    }
+                                    className="w-12 text-center font-mono font-bold bg-background border border-border rounded h-6 text-xs"
+                                  />
+                                </div>
+                              )}
+
+                              {feat.hasField && (
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <input
+                                    value={feat.fieldLabel || ''}
+                                    onChange={(e) => patchFeature({ fieldLabel: e.target.value })}
+                                    className={cn(inputClass, 'text-[10px]')}
+                                    placeholder="Label campo 1 (opz.)"
+                                  />
+                                  <input
+                                    value={feat.secondaryFieldLabel || ''}
+                                    onChange={(e) =>
+                                      patchFeature({ secondaryFieldLabel: e.target.value })
+                                    }
+                                    className={cn(inputClass, 'text-[10px]')}
+                                    placeholder="Label campo 2 (opz.)"
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <>
+                              <div
+                                className={cn(
+                                  'font-bold border-b pb-1 flex justify-between items-center gap-1.5',
+                                  feat.unlocked ? 'border-emerald-500/40' : 'border-border/50'
+                                )}
+                              >
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => patchFeature({ unlocked: !feat.unlocked })}
+                                    aria-pressed={Boolean(feat.unlocked)}
+                                    title={
+                                      feat.unlocked
+                                        ? 'Livello raggiunto e abilità ottenuta (clicca per rimuovere)'
+                                        : 'Flagga per evidenziare livello raggiunto e abilità ottenuta'
+                                    }
+                                    className={cn(
+                                      'h-4 w-4 rounded border flex items-center justify-center shrink-0 cursor-pointer transition-all',
+                                      feat.unlocked
+                                        ? 'bg-emerald-500 border-emerald-300 text-slate-950 shadow-sm'
+                                        : 'bg-background/80 border-border hover:border-emerald-400/70 text-transparent'
+                                    )}
+                                  >
+                                    <Check className="h-3 w-3 stroke-[3]" />
+                                  </button>
+                                  <span
+                                    className={cn(
+                                      'truncate transition-colors',
+                                      feat.unlocked ? 'text-emerald-200' : 'text-foreground'
+                                    )}
+                                  >
+                                    {feat.title}
+                                  </span>
+                                  <SheetInfoTrigger
+                                    size="xs"
+                                    title={`Regola: ${feat.title}`}
+                                    onClick={() =>
+                                      setHelpTarget({
+                                        kind: 'manual',
+                                        ruleId: feat.manualRuleId,
+                                        ruleTitle: feat.manualRuleTitle || feat.title,
+                                        fallbackTitle: feat.title,
+                                        fallbackContent: feat.description,
+                                        defaultChapter: `Classi & Privilegi: ${data.header.className || '5e'}`,
+                                      })
+                                    }
+                                  />
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {feat.unlocked && (
+                                    <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-300">
+                                      Ottenuta
+                                    </span>
+                                  )}
+                                  {feat.badge && (
+                                    <span className="text-[10px] text-primary font-semibold">
+                                      {feat.badge}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {feat.description && (
+                                <p
+                                  className={cn(
+                                    'text-[11px] leading-snug',
+                                    feat.unlocked ? 'text-emerald-100/85' : 'text-muted-foreground'
+                                  )}
+                                >
+                                  {feat.description}
+                                </p>
+                              )}
+
+                              {feat.hasUses && (
+                                <div className="flex items-center gap-3 bg-card/60 p-1.5 border border-border/60 rounded-md">
+                                  <span className="font-semibold text-[11px] text-muted-foreground">
+                                    Usi:
+                                  </span>
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-[11px]">Tot:</span>
+                                    <input
+                                      type="number"
+                                      value={feat.usesTotal ?? 1}
+                                      onChange={(e) =>
+                                        patchFeature({
+                                          usesTotal: parseInt(e.target.value, 10) || 0,
+                                        })
+                                      }
+                                      className="w-10 text-center font-bold font-mono bg-background border border-border rounded h-6 text-xs text-foreground"
+                                    />
+                                  </div>
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-[11px]">Att:</span>
+                                    <input
+                                      type="number"
+                                      value={feat.usesCurrent ?? 0}
+                                      onChange={(e) =>
+                                        patchFeature({
+                                          usesCurrent: parseInt(e.target.value, 10) || 0,
+                                        })
+                                      }
+                                      className="w-10 text-center font-bold font-mono text-rose-400 bg-background border border-border rounded h-6 text-xs"
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
+                              {feat.hasField && (
+                                <div className="space-y-1.5 pt-0.5">
+                                  <div>
+                                    {feat.fieldLabel && (
+                                      <span className="text-[10px] font-semibold uppercase text-muted-foreground block mb-0.5">
+                                        {feat.fieldLabel}
+                                      </span>
+                                    )}
+                                    <input
+                                      value={feat.fieldValue || ''}
+                                      onChange={(e) => patchFeature({ fieldValue: e.target.value })}
+                                      className={inputClass}
+                                      placeholder={feat.fieldPlaceholder || 'Annota scelta...'}
+                                    />
+                                  </div>
+                                  {feat.secondaryFieldLabel && (
+                                    <div>
+                                      <span className="text-[10px] font-semibold uppercase text-muted-foreground block mb-0.5">
+                                        {feat.secondaryFieldLabel}
+                                      </span>
+                                      <input
+                                        value={feat.secondaryFieldValue || ''}
+                                        onChange={(e) =>
+                                          patchFeature({ secondaryFieldValue: e.target.value })
+                                        }
+                                        className={inputClass}
+                                        placeholder={
+                                          feat.secondaryFieldPlaceholder || 'Annota dettagli...'
+                                        }
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* PAGINA 2: EQUIPAGGIAMENTO */}
+      {/* ========================================================================= */}
+      {activeTab === 'page2' && (
+        <div className="space-y-3 sm:space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+            {/* SINISTRA: MONETE + ZAINO + SINTONIE */}
+            <div className="lg:col-span-5 space-y-3">
+              <div className={sectionCardClass}>
+                <span className="font-headline font-bold text-xs uppercase block text-center border-b border-border/70 pb-1.5 mb-2.5 text-primary">
+                  Soldi & Tesoro
+                </span>
+                <div className="grid grid-cols-5 gap-1.5 text-center">
+                  {[
+                    { key: 'cp', label: 'MR' },
+                    { key: 'sp', label: 'MA' },
+                    { key: 'ep', label: 'ME' },
+                    { key: 'gp', label: 'MO' },
+                    { key: 'pp', label: 'MP' },
+                  ].map(({ key, label }) => (
+                    <div key={key} className={cn(subPanelClass, 'p-1.5')}>
+                      <span className="block font-bold text-[10px] text-muted-foreground">{label}</span>
+                      <input
+                        type="number"
+                        value={(data.treasure as any)[key]}
+                        onChange={(e) =>
+                          updateField(`treasure.${key}`, parseInt(e.target.value, 10) || 0)
+                        }
+                        className="w-full text-center font-bold font-mono tabular-nums text-sm bg-transparent border-0 focus:outline-none p-0 text-foreground mt-0.5"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* ZAINO */}
+              <div className={cn(sectionCardClass, 'flex flex-col min-h-[340px]')}>
+                <div className="flex flex-wrap items-center justify-between border-b border-border/70 pb-2 mb-2.5 gap-2">
+                  <span className="font-headline font-bold text-xs uppercase text-primary">
+                    Zaino in Scheda
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openPicker({ target: 'backpack' })}
+                      className="h-7 px-2 text-xs gap-1 border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/50"
+                      title="Seleziona un oggetto dallo Zaino del PG"
+                    >
+                      <Package className="h-3 w-3" /> Dallo Zaino
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        updateField('backpack', [
+                          ...data.backpack,
+                          { id: String(Date.now()), name: '', quantity: 1 },
+                        ]);
+                      }}
+                      className="h-7 px-2 text-xs gap-1"
+                    >
+                      <Plus className="h-3 w-3" /> Aggiungi
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="flex-1 space-y-1.5 overflow-y-auto max-h-[420px] pr-0.5">
+                  {data.backpack.map((item, idx) => {
+                    const qtyVal = Number(item.quantity ?? 0);
+                    return (
+                      <div key={item.id || idx} className="flex items-center gap-1 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextQty = Math.max(0, qtyVal - 1);
+                            const list = [...data.backpack];
+                            list[idx] = { ...list[idx], quantity: nextQty };
+                            updateField('backpack', list);
+                            scheduleSheetToZainoSync(
+                              `bp_${item.id || idx}`,
+                              item.backpackItemId,
+                              item.name,
+                              { quantity: nextQty },
+                              true
+                            );
+                          }}
+                          className="h-7 w-6 rounded bg-background/80 border border-border hover:bg-muted text-foreground flex items-center justify-center shrink-0 cursor-pointer"
+                          title="Scala 1"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <input
+                          type="number"
+                          min={0}
+                          value={qtyVal}
+                          onChange={(e) => {
+                            const nextQty = Math.max(0, parseInt(e.target.value, 10) || 0);
+                            const list = [...data.backpack];
+                            list[idx] = { ...list[idx], quantity: nextQty };
+                            updateField('backpack', list);
+                            scheduleSheetToZainoSync(
+                              `bp_${item.id || idx}`,
+                              item.backpackItemId,
+                              item.name,
+                              { quantity: nextQty },
+                              false
+                            );
+                          }}
+                          className="w-11 text-center bg-background/80 border border-border rounded h-7 text-xs font-bold font-mono text-foreground shrink-0"
+                          placeholder="Qtà"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextQty = qtyVal + 1;
+                            const list = [...data.backpack];
+                            list[idx] = { ...list[idx], quantity: nextQty };
+                            updateField('backpack', list);
+                            scheduleSheetToZainoSync(
+                              `bp_${item.id || idx}`,
+                              item.backpackItemId,
+                              item.name,
+                              { quantity: nextQty },
+                              true
+                            );
+                          }}
+                          className="h-7 w-6 rounded bg-background/80 border border-border hover:bg-muted text-foreground flex items-center justify-center shrink-0 cursor-pointer"
+                          title="Aggiungi 1"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                        <SheetInfoTrigger
+                          size="xs"
+                          title={`Dettagli oggetto: ${item.name || 'Oggetto'}`}
+                          onClick={() =>
+                            setHelpTarget({
+                              kind: 'item',
+                              itemName: item.name || 'Oggetto',
+                              preferredSection: 'oggetti',
+                            })
+                          }
+                        />
+                        <input
+                          value={item.name}
+                          onChange={(e) => {
+                            const list = [...data.backpack];
+                            list[idx] = { ...list[idx], name: e.target.value };
+                            updateField('backpack', list);
+                          }}
+                          className={cn(inputClass, 'flex-1 min-w-0 h-7')}
+                          placeholder="Oggetto nello zaino..."
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateField(
+                              'backpack',
+                              data.backpack.filter((_, i) => i !== idx)
+                            );
+                          }}
+                          className="text-rose-400 hover:text-rose-300 cursor-pointer p-1 shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Sintonie */}
+                <div className="border-t border-border/60 pt-2.5 mt-3 flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-bold uppercase text-muted-foreground">
+                      Sintonie Attive (Max 3)
+                    </span>
+                    <SheetInfoTrigger
+                      size="xs"
+                      title="Regole Sintonia Oggetti Magici"
+                      onClick={() =>
+                        setHelpTarget({
+                          kind: 'manual',
+                          ruleId: 'sheet-equip-attunement',
+                          ruleTitle: 'Sintonie e Oggetti Magici',
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="flex gap-2.5 pr-1">
+                    {[0, 1, 2].map((idx) => {
+                      const isAttuned = Boolean(
+                        data.attunements && data.attunements[idx as 0 | 1 | 2]
+                      );
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            const list: [boolean, boolean, boolean] = data.attunements
+                              ? [...data.attunements]
+                              : [false, false, false];
+                            list[idx as 0 | 1 | 2] = !list[idx as 0 | 1 | 2];
+                            updateField('attunements', list);
+                          }}
+                          className={cn(
+                            'h-4 w-4 rotate-45 border-2 transition-all cursor-pointer',
+                            isAttuned
+                              ? 'bg-primary border-primary shadow-sm'
+                              : 'bg-background border-border hover:border-primary/60'
+                          )}
+                          title="Slot sintonia"
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* DESTRA: INDOSSATO + ARMATURA + CONSUMABILI */}
+            <div className="lg:col-span-7 space-y-3">
+              <div className={sectionCardClass}>
+                <span className="font-headline font-bold text-xs uppercase block border-b border-border/70 pb-1.5 mb-2.5 text-primary">
+                  Equipaggiamento Indossato
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  {[
+                    { key: 'face', label: 'Viso' },
+                    { key: 'head', label: 'Testa' },
+                    { key: 'neck', label: 'Collo' },
+                    { key: 'back', label: 'Schiena' },
+                    { key: 'body', label: 'Corpo' },
+                    { key: 'torso', label: 'Torso' },
+                    { key: 'arms', label: 'Braccia' },
+                    { key: 'hands', label: 'Mani' },
+                    { key: 'ring1', label: 'Anello (S)' },
+                    { key: 'ring2', label: 'Anello (D)' },
+                    { key: 'feet', label: 'Piedi' },
+                  ].map(({ key, label }) => {
+                    const fallbackKey =
+                      key === 'ring1' ? 'ringLeft' : key === 'ring2' ? 'ringRight' : key;
+                    const val = (data.wornEquipment as any)[key] ||
+                      (data.wornEquipment as any)[fallbackKey] || {
+                        name: '',
+                        desc: '',
+                        description: '',
+                      };
+                    const descText = val.desc ?? val.description ?? '';
+                    return (
+                      <div
+                        key={key}
+                        className={cn(subPanelClass, 'space-y-1 p-2')}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <div className="flex items-center gap-1 min-w-0">
+                            <span className="text-[10px] font-bold text-primary/90 uppercase truncate">
+                              {label}
+                            </span>
+                            {val.name && (
+                              <SheetInfoTrigger
+                                size="xs"
+                                title={`Dettagli ${val.name}`}
+                                onClick={() =>
+                                  setHelpTarget({
+                                    kind: 'item',
+                                    itemName: val.name,
+                                    preferredSection: 'oggetti',
+                                    fallbackNotes: descText,
+                                  })
+                                }
+                              />
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openPicker({ target: 'worn', wornKey: key, wornLabel: label })
+                            }
+                            className="h-6 px-1.5 rounded bg-amber-950/40 border border-amber-500/40 text-amber-200 flex items-center gap-1 text-[10px] shrink-0 cursor-pointer hover:bg-amber-900/50"
+                            title={`Scegli ${label} dallo Zaino`}
+                          >
+                            <Package className="h-3 w-3" />
+                            <span>Zaino</span>
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <input
+                            value={val.name || ''}
+                            onChange={(e) =>
+                              updateField(`wornEquipment.${key}`, {
+                                ...val,
+                                name: e.target.value,
+                                desc: descText,
+                                description: descText,
+                              })
+                            }
+                            className={cn(inputClass, 'font-semibold')}
+                            placeholder="Nome..."
+                          />
+                          <input
+                            value={descText}
+                            onChange={(e) =>
+                              updateField(`wornEquipment.${key}`, {
+                                ...val,
+                                desc: e.target.value,
+                                description: e.target.value,
+                              })
+                            }
+                            className={inputClass}
+                            placeholder="Effetto / Note..."
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* ARMATURA */}
+              <div className={sectionCardClass}>
+                <div className="flex items-center justify-between border-b border-border/70 pb-1.5 mb-2.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-headline font-bold text-xs uppercase text-primary">
+                      Armatura
+                    </span>
+                    <SheetInfoTrigger
+                      size="xs"
+                      title={`Dettagli armatura: ${data.armorDetails?.name || 'Armatura'}`}
+                      onClick={() =>
+                        setHelpTarget({
+                          kind: 'item',
+                          itemName: data.armorDetails?.name || 'Armatura',
+                          preferredSection: 'equipaggiamento',
+                          fallbackNotes: [
+                            data.armorDetails?.bonus ? `Bonus CA: ${data.armorDetails.bonus}` : '',
+                            data.armorDetails?.desc || '',
+                          ]
+                            .filter(Boolean)
+                            .join('\n'),
+                        })
+                      }
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openPicker({ target: 'armor' })}
+                    className="h-7 px-2 text-xs gap-1 border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/50"
+                  >
+                    <Package className="h-3 w-3" /> Dallo Zaino
+                  </Button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <input
+                    value={data.armorDetails?.name || ''}
+                    onChange={(e) => updateField('armorDetails.name', e.target.value)}
+                    className={cn(inputClass, 'sm:col-span-5 font-semibold')}
+                    placeholder="Nome Armatura..."
+                  />
+                  <input
+                    value={data.armorDetails?.bonus || ''}
+                    onChange={(e) => updateField('armorDetails.bonus', e.target.value)}
+                    className={cn(inputClass, 'sm:col-span-2 text-center font-bold font-mono')}
+                    placeholder="+CA"
+                  />
+                  <input
+                    value={data.armorDetails?.desc || ''}
+                    onChange={(e) => updateField('armorDetails.desc', e.target.value)}
+                    className={cn(inputClass, 'sm:col-span-5')}
+                    placeholder="Proprietà..."
+                  />
+                </div>
+              </div>
+
+              {/* CONSUMABILI */}
+              <div className={sectionCardClass}>
+                <div className="flex flex-wrap items-center justify-between border-b border-border/70 pb-1.5 mb-2.5 gap-2">
+                  <span className="font-headline font-bold text-xs uppercase text-primary">
+                    Oggetti Consumabili & Magici
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openPicker({ target: 'consumable' })}
+                      className="h-7 px-2 text-xs gap-1 border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/50"
+                    >
+                      <Package className="h-3 w-3" /> Dallo Zaino
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        updateField('consumables', [
+                          ...data.consumables,
+                          {
+                            id: String(Date.now()),
+                            qty: '1',
+                            quantity: 1,
+                            name: '',
+                            desc: '',
+                            charges: '',
+                          },
+                        ]);
+                      }}
+                      className="h-7 px-2 text-xs gap-1"
+                    >
+                      <Plus className="h-3 w-3" /> Aggiungi
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {data.consumables.map((c, idx) => {
+                    const qtyVal = Math.max(
+                      0,
+                      parseInt(String(c.qty ?? c.quantity ?? '0'), 10) || 0
+                    );
+                    return (
+                      <div
+                        key={c.id || idx}
+                        className={cn(
+                          subPanelClass,
+                          'flex flex-col sm:flex-row sm:items-center gap-1.5 text-xs'
+                        )}
+                      >
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextQty = Math.max(0, qtyVal - 1);
+                              const list = [...data.consumables];
+                              list[idx] = {
+                                ...list[idx],
+                                qty: String(nextQty),
+                                quantity: nextQty,
+                              };
+                              updateField('consumables', list);
+                              scheduleSheetToZainoSync(
+                                `cons_${c.id || idx}`,
+                                c.backpackItemId,
+                                c.name,
+                                { quantity: nextQty },
+                                true
+                              );
+                            }}
+                            className="h-7 w-6 rounded bg-background/80 border border-border hover:bg-muted text-foreground flex items-center justify-center shrink-0 cursor-pointer"
+                            title="Scala 1 quantità"
+                          >
+                            <Minus className="h-3 w-3" />
+                          </button>
+                          <input
+                            value={c.qty ?? c.quantity ?? ''}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              const list = [...data.consumables];
+                              const parsed = parseInt(raw, 10);
+                              list[idx] = {
+                                ...list[idx],
+                                qty: raw,
+                                ...(!Number.isNaN(parsed)
+                                  ? { quantity: Math.max(0, parsed) }
+                                  : {}),
+                              };
+                              updateField('consumables', list);
+                              if (!Number.isNaN(parsed)) {
+                                scheduleSheetToZainoSync(
+                                  `cons_${c.id || idx}`,
+                                  c.backpackItemId,
+                                  c.name,
+                                  { quantity: Math.max(0, parsed) },
+                                  false
+                                );
+                              }
+                            }}
+                            className="w-10 text-center bg-background/80 border border-border rounded h-7 font-bold font-mono text-foreground"
+                            placeholder="Qtà"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextQty = qtyVal + 1;
+                              const list = [...data.consumables];
+                              list[idx] = {
+                                ...list[idx],
+                                qty: String(nextQty),
+                                quantity: nextQty,
+                              };
+                              updateField('consumables', list);
+                              scheduleSheetToZainoSync(
+                                `cons_${c.id || idx}`,
+                                c.backpackItemId,
+                                c.name,
+                                { quantity: nextQty },
+                                true
+                              );
+                            }}
+                            className="h-7 w-6 rounded bg-background/80 border border-border hover:bg-muted text-foreground flex items-center justify-center shrink-0 cursor-pointer"
+                            title="Aggiungi 1 quantità"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        </div>
+
+                        <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          <div className="flex items-center gap-1">
+                            <SheetInfoTrigger
+                              size="xs"
+                              title={`Dettagli oggetto: ${c.name || 'Oggetto'}`}
+                              onClick={() =>
+                                setHelpTarget({
+                                  kind: 'item',
+                                  itemName: c.name || 'Oggetto',
+                                  preferredSection: 'oggetti',
+                                  fallbackNotes: c.desc ?? c.description ?? '',
+                                })
+                              }
+                            />
+                            <input
+                              value={c.name}
+                              onChange={(e) => {
+                                const list = [...data.consumables];
+                                list[idx].name = e.target.value;
+                                updateField('consumables', list);
+                              }}
+                              className={cn(inputClass, 'font-semibold h-7')}
+                              placeholder="Pozione / Pergamena..."
+                            />
+                          </div>
+                          <input
+                            value={c.desc ?? c.description ?? ''}
+                            onChange={(e) => {
+                              const list = [...data.consumables];
+                              list[idx].desc = e.target.value;
+                              list[idx].description = e.target.value;
+                              updateField('consumables', list);
+                            }}
+                            className={cn(inputClass, 'h-7')}
+                            placeholder="Effetto..."
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <input
+                            value={c.charges ?? ''}
+                            onChange={(e) => {
+                              const nextCharges = e.target.value;
+                              const list = [...data.consumables];
+                              list[idx].charges = nextCharges;
+                              updateField('consumables', list);
+                              scheduleSheetToZainoSync(
+                                `cons_ch_${c.id || idx}`,
+                                c.backpackItemId,
+                                c.name,
+                                { charges: nextCharges || null },
+                                false
+                              );
+                            }}
+                            className="w-20 text-center bg-background/80 border border-border rounded h-7 text-xs text-foreground"
+                            placeholder="Cariche"
+                          />
+                          {c.charges && /\d+/.test(c.charges) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextCharges = decrementChargeString(c.charges);
+                                const list = [...data.consumables];
+                                list[idx].charges = nextCharges;
+                                updateField('consumables', list);
+                                scheduleSheetToZainoSync(
+                                  `cons_ch_${c.id || idx}`,
+                                  c.backpackItemId,
+                                  c.name,
+                                  { charges: nextCharges || null },
+                                  true
+                                );
+                              }}
+                              className="h-7 px-2 rounded bg-amber-950/50 border border-amber-500/50 text-amber-200 font-bold text-xs shrink-0 cursor-pointer hover:bg-amber-900/60"
+                              title="Scala 1 carica"
+                            >
+                              -1
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateField(
+                                'consumables',
+                                data.consumables.filter((_, i) => i !== idx)
+                              );
+                            }}
+                            className="text-rose-400 hover:text-rose-300 cursor-pointer p-1 shrink-0 ml-auto"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* PAGINA 3: INCANTESIMI */}
+      {/* ========================================================================= */}
+      {activeTab === 'page3' && (
+        <div className="space-y-3 sm:space-y-4">
+          <div className={cn(sectionCardClass, 'grid grid-cols-1 lg:grid-cols-12 gap-3')}>
+            {/* SLOT INCANTESIMO */}
+            <div className={cn(subPanelClass, 'lg:col-span-5')}>
+              <div className="flex items-center justify-center gap-1.5 border-b border-border/60 pb-1.5 mb-2">
+                <span className="font-headline font-bold text-xs uppercase text-primary">
+                  Slot Incantesimo
+                </span>
+                <SheetInfoTrigger
+                  size="xs"
+                  title="Spiegazione Slot Incantesimo & CD"
+                  onClick={() =>
+                    setHelpTarget({
+                      kind: 'manual',
+                      ruleId: 'sheet-magic-slots',
+                      ruleTitle: 'Lancio di Incantesimi, Slot e CD',
+                    })
+                  }
+                />
+              </div>
+              <div className="space-y-1.5 text-xs">
+                {[
+                  { lvl: 1, label: '1°', maxDiamonds: 4 },
+                  { lvl: 2, label: '2°', maxDiamonds: 3 },
+                  { lvl: 3, label: '3°', maxDiamonds: 3 },
+                  { lvl: 4, label: '4°', maxDiamonds: 3 },
+                  { lvl: 5, label: '5°', maxDiamonds: 2 },
+                ].map(({ lvl, label, maxDiamonds }) => {
+                  const slotData = (data.spellSlots as any)?.[`level${lvl}`] || {
+                    total: 0,
+                    spent: 0,
+                  };
+                  return (
+                    <div
+                      key={lvl}
+                      className="flex items-center justify-between border-b border-border/40 pb-1 last:border-b-0"
+                    >
+                      <span className="font-bold text-xs w-8 text-primary">{label}</span>
+                      <div className="flex items-center gap-1">
+                        <span className="text-[11px] text-muted-foreground">Tot:</span>
+                        <input
+                          type="number"
+                          value={slotData.total}
+                          onChange={(e) =>
+                            updateField(
+                              `spellSlots.level${lvl}.total`,
+                              parseInt(e.target.value, 10) || 0
+                            )
+                          }
+                          className="w-10 text-center font-bold font-mono border border-border bg-background/80 rounded h-6 text-foreground p-0"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] text-muted-foreground">Spesi:</span>
+                        <div className="flex gap-1.5">
+                          {Array.from({ length: maxDiamonds }).map((_, dIdx) => (
+                            <button
+                              key={dIdx}
+                              type="button"
+                              onClick={() => {
+                                const curr = slotData.spent || 0;
+                                const next = curr === dIdx + 1 ? dIdx : dIdx + 1;
+                                updateField(`spellSlots.level${lvl}.spent`, next);
+                              }}
+                              className={cn(
+                                'h-3.5 w-3.5 rotate-45 border transition-all cursor-pointer',
+                                (slotData.spent || 0) > dIdx
+                                  ? 'bg-rose-500 border-rose-300'
+                                  : 'bg-background border-border hover:border-primary/60'
+                              )}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* CARATTERISTICA DA INCANTATORE & CD SALVEZZA */}
+            <div className={cn(subPanelClass, 'lg:col-span-7 flex flex-col justify-between gap-3')}>
+              <div className="text-center border-b border-border/60 pb-2">
+                <span className="block text-[10px] font-bold uppercase text-muted-foreground">
+                  Caratteristica da Incantatore
+                </span>
+                {isMasterStructureMode ? (
+                  <select
+                    value={spellAbilityRaw}
+                    onChange={(e) => updateField('spellcasting.ability', e.target.value)}
+                    className="mt-1 h-8 rounded-md border border-border bg-background px-3 text-xs font-bold tracking-wider text-primary"
+                  >
+                    {['SAGGEZZA', 'INTELLIGENZA', 'CARISMA', 'COSTITUZIONE', 'DESTREZZA', 'FORZA'].map(
+                      (ab) => (
+                        <option key={ab} value={ab}>
+                          {ab}
+                        </option>
+                      )
+                    )}
+                  </select>
+                ) : (
+                  <span className="text-base font-bold tracking-widest text-primary font-headline flex items-center justify-center gap-1.5 mt-0.5">
+                    <Sparkles className="h-4 w-4" /> {spellAbilityRaw}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                <div className="rounded-lg border border-border/60 bg-card/60 p-2">
+                  <span className="block text-[10px] font-bold uppercase text-muted-foreground">
+                    Trucchetti
+                  </span>
+                  <input
+                    type="number"
+                    value={data.spellcasting.cantripsKnown}
+                    onChange={(e) =>
+                      updateField(
+                        'spellcasting.cantripsKnown',
+                        parseInt(e.target.value, 10) || 0
+                      )
+                    }
+                    className="w-full text-center font-bold font-mono text-base bg-transparent p-0 text-foreground mt-0.5 focus:outline-none"
+                  />
+                </div>
+                <div className="rounded-lg border border-border/60 bg-card/60 p-2">
+                  <span className="block text-[10px] font-bold uppercase text-muted-foreground">
+                    Preparati
+                  </span>
+                  <input
+                    type="number"
+                    value={data.spellcasting.spellsPreparedCount}
+                    onChange={(e) =>
+                      updateField(
+                        'spellcasting.spellsPreparedCount',
+                        parseInt(e.target.value, 10) || 0
+                      )
+                    }
+                    className="w-full text-center font-bold font-mono text-base bg-transparent p-0 text-foreground mt-0.5 focus:outline-none"
+                  />
+                </div>
+                <div className="rounded-lg border border-border/60 bg-card/60 p-2">
+                  <span className="block text-[10px] font-bold uppercase text-muted-foreground">
+                    Mod. {spellAbilityShort}
+                  </span>
+                  <span className="block text-base font-black font-mono tabular-nums text-foreground mt-0.5">
+                    {formatMod(spellMod)}
+                  </span>
+                </div>
+                <div className="rounded-lg border border-border/60 bg-card/60 p-2">
+                  <span className="block text-[10px] font-bold uppercase text-muted-foreground">
+                    TxC Magico
+                  </span>
+                  <span className="block text-base font-black font-mono tabular-nums text-primary mt-0.5">
+                    {spellAtkBonus}
+                  </span>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-semibold text-xs uppercase font-headline text-foreground">
+                    Classe Difficoltà (CD) Salvezza Incantesimi
+                  </span>
+                  <SheetInfoTrigger
+                    size="xs"
+                    title="Come funziona la CD Incantesimi"
+                    onClick={() =>
+                      setHelpTarget({
+                        kind: 'manual',
+                        ruleId: 'sheet-magic-slots',
+                        ruleTitle: 'Lancio di Incantesimi, Slot e CD',
+                      })
+                    }
+                  />
+                </div>
+                <span className="text-xl font-black font-mono tabular-nums text-primary">
+                  {spellDC}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* LEGENDA */}
+          <div className="rounded-lg border border-border/60 bg-card/60 px-3 py-1.5 text-[11px] text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 justify-center">
+            <span><strong className="text-foreground">C:</strong> Concentrazione</span>
+            <span><strong className="text-foreground">R:</strong> Rituale</span>
+            <span><strong className="text-foreground">M:</strong> Materiale</span>
+            <span><strong className="text-foreground">V:</strong> Vocale</span>
+            <span><strong className="text-foreground">S:</strong> Somatico</span>
+            <span>·</span>
+            <span><strong className="text-foreground">A:</strong> Azione</span>
+            <span><strong className="text-foreground">B:</strong> Azione Bonus</span>
+            <span><strong className="text-foreground">Z:</strong> Reazione</span>
+          </div>
+
+          {/* TABELLA INCANTESIMI */}
+          <div className={sectionCardClass}>
+            <div className="flex items-center justify-between border-b border-border/70 pb-2 mb-2.5">
+              <span className="font-headline font-bold text-sm uppercase tracking-wider text-primary">
+                Grimorio Incantesimi 5e
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  updateField('spellList', [
+                    ...data.spellList,
+                    {
+                      id: String(Date.now()),
+                      prepared: false,
+                      level: 1,
+                      name: '',
+                      school: '',
+                      range: '',
+                      componentsTime: '',
+                      notes: '',
+                    },
+                  ]);
+                }}
+                className="h-7 px-2 text-xs gap-1"
+              >
+                <Plus className="h-3.5 w-3.5" /> Incantesimo
+              </Button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-xs text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-border/70 font-semibold uppercase text-[10px] text-muted-foreground">
+                    <th className="py-1.5 px-1 w-10 text-center">Prep</th>
+                    <th className="py-1.5 px-1 w-14 text-center">Liv</th>
+                    <th className="py-1.5 px-1">Nome</th>
+                    <th className="py-1.5 px-1 w-28">Scuola</th>
+                    <th className="py-1.5 px-1 w-20 text-center">Gittata</th>
+                    <th className="py-1.5 px-1 w-28">Tempo/Comp</th>
+                    <th className="py-1.5 px-1">Note</th>
+                    <th className="py-1.5 px-1 w-8"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.spellList.map((sp, idx) => (
+                    <tr key={sp.id || idx} className="border-b border-border/40 last:border-b-0">
+                      <td className="py-1 px-1 text-center">
+                        <input
+                          type="checkbox"
+                          checked={sp.prepared}
+                          onChange={(e) => {
+                            const list = [...data.spellList];
+                            list[idx].prepared = e.target.checked;
+                            updateField('spellList', list);
+                          }}
+                          className="h-4 w-4 accent-amber-500 rounded"
+                        />
+                      </td>
+                      <td className="py-1 px-1">
+                        <input
+                          type="number"
+                          value={sp.level}
+                          onChange={(e) => {
+                            const list = [...data.spellList];
+                            list[idx].level = parseInt(e.target.value, 10) || 0;
+                            updateField('spellList', list);
+                          }}
+                          className={cn(inputClass, 'text-center font-bold font-mono')}
+                        />
+                      </td>
+                      <td className="py-1 px-1">
+                        <div className="flex items-center gap-1">
+                          <SheetInfoTrigger
+                            size="xs"
+                            title={`Dettagli incantesimo: ${sp.name || 'Incantesimo'}`}
+                            onClick={() =>
+                              setHelpTarget({
+                                kind: 'spell',
+                                spellName: sp.name || 'Incantesimo',
+                                fallbackNotes: sp.notes,
+                                school: sp.school,
+                                level: sp.level,
+                                range: sp.range,
+                                components: sp.componentsTime,
+                              })
+                            }
+                          />
+                          <input
+                            value={sp.name}
+                            onChange={(e) => {
+                              const list = [...data.spellList];
+                              list[idx].name = e.target.value;
+                              updateField('spellList', list);
+                            }}
+                            className={cn(inputClass, 'font-semibold font-serif')}
+                            placeholder="Marchio del Cacciatore"
+                          />
+                        </div>
+                      </td>
+                      <td className="py-1 px-1">
+                        <input
+                          value={sp.school}
+                          onChange={(e) => {
+                            const list = [...data.spellList];
+                            list[idx].school = e.target.value;
+                            updateField('spellList', list);
+                          }}
+                          className={inputClass}
+                          placeholder="Divinazione"
+                        />
+                      </td>
+                      <td className="py-1 px-1">
+                        <input
+                          value={sp.range}
+                          onChange={(e) => {
+                            const list = [...data.spellList];
+                            list[idx].range = e.target.value;
+                            updateField('spellList', list);
+                          }}
+                          className={cn(inputClass, 'text-center')}
+                          placeholder="27m"
+                        />
+                      </td>
+                      <td className="py-1 px-1">
+                        <input
+                          value={sp.componentsTime}
+                          onChange={(e) => {
+                            const list = [...data.spellList];
+                            list[idx].componentsTime = e.target.value;
+                            updateField('spellList', list);
+                          }}
+                          className={inputClass}
+                          placeholder="V, S / B"
+                        />
+                      </td>
+                      <td className="py-1 px-1">
+                        <input
+                          value={sp.notes}
+                          onChange={(e) => {
+                            const list = [...data.spellList];
+                            list[idx].notes = e.target.value;
+                            updateField('spellList', list);
+                          }}
+                          className={inputClass}
+                          placeholder="Note..."
+                        />
+                      </td>
+                      <td className="py-1 px-1 text-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateField(
+                              'spellList',
+                              data.spellList.filter((_, i) => i !== idx)
+                            );
+                          }}
+                          className="text-rose-400 hover:text-rose-300 cursor-pointer p-1"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* PAGINA 4: BACKGROUND & COMPAGNO */}
+      {/* ========================================================================= */}
+      {activeTab === 'page4' && (
+        <div className="space-y-3 sm:space-y-4">
+          {/* ASPETTO + INFO FISICHE + PERSONALITÀ */}
+          <div className={cn(sectionCardClass, 'grid grid-cols-1 lg:grid-cols-12 gap-3')}>
+            <div className={cn(subPanelClass, 'lg:col-span-4 flex flex-col items-center justify-between text-center min-h-[240px] gap-2')}>
+              <span className="font-headline font-bold text-xs uppercase border-b border-border/60 pb-1 w-full text-primary">
+                Aspetto
+              </span>
+
+              <div className="relative w-full aspect-square max-w-[170px] rounded-xl border border-dashed border-border/80 overflow-hidden flex items-center justify-center bg-background/70">
+                {data.appearance?.portraitUrl ? (
+                  <img
+                    src={data.appearance.portraitUrl}
+                    alt="Ritratto"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="text-muted-foreground p-2">
+                    <User className="h-10 w-10 mx-auto mb-1 opacity-40" />
+                    <span className="text-xs block">Nessun Ritratto</span>
+                  </div>
+                )}
+                {isUploadingImg && (
+                  <div className="absolute inset-0 bg-background/70 flex items-center justify-center">
+                    <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                  </div>
+                )}
+              </div>
+
+              <label className="cursor-pointer bg-background/80 hover:bg-muted border border-border px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 text-foreground transition-colors">
+                <Upload className="h-3.5 w-3.5 text-primary" />
+                <span>Carica Ritratto</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleImageUpload}
+                  disabled={isUploadingImg}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            <div className="lg:col-span-8 flex flex-col gap-2.5">
+              <div className={cn(subPanelClass, 'grid grid-cols-2 sm:grid-cols-4 gap-2')}>
+                <div>
+                  <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
+                    Genere
+                  </span>
+                  <input
+                    value={data.appearance?.gender || ''}
+                    onChange={(e) => updateField('appearance.gender', e.target.value)}
+                    className={inputClass}
+                    placeholder="Genere"
+                  />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
+                    Età
+                  </span>
+                  <input
+                    value={data.appearance?.age || ''}
+                    onChange={(e) => updateField('appearance.age', e.target.value)}
+                    className={inputClass}
+                    placeholder="Età"
+                  />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
+                    Altezza
+                  </span>
+                  <input
+                    value={data.appearance?.height || ''}
+                    onChange={(e) => updateField('appearance.height', e.target.value)}
+                    className={inputClass}
+                    placeholder="1.80m"
+                  />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
+                    Peso
+                  </span>
+                  <input
+                    value={data.appearance?.weight || ''}
+                    onChange={(e) => updateField('appearance.weight', e.target.value)}
+                    className={inputClass}
+                    placeholder="75kg"
+                  />
+                </div>
+              </div>
+
+              <div className={cn(subPanelClass, 'flex-1 flex flex-col')}>
+                <span className="font-headline font-bold text-xs uppercase border-b border-border/60 pb-1 mb-2 text-primary flex items-center gap-1.5">
+                  <BookOpen className="h-3.5 w-3.5" /> Background e Personalità
+                </span>
+                <textarea
+                  value={data.personality?.traits || ''}
+                  onChange={(e) => updateField('personality.traits', e.target.value)}
+                  className="flex-1 min-h-[130px] text-xs bg-background/70 border border-border/70 rounded-md resize-none font-serif leading-relaxed p-2.5 text-foreground focus:outline-none focus:border-primary/70"
+                  placeholder="Storia del personaggio, ideali e legami..."
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* COMPAGNO ANIMALE */}
+          <div className={sectionCardClass}>
+            <div className="border-b border-border/70 pb-2 mb-3 flex items-center gap-2">
+              <PawPrint className="h-4 w-4 text-emerald-400" />
+              <span className="font-headline font-bold text-xs sm:text-sm uppercase tracking-wider text-primary">
+                Compagno Bestiale (Signore delle Bestie 5e)
+              </span>
+              <SheetInfoTrigger
+                size="xs"
+                title="Regole Compagno Animale"
+                onClick={() =>
+                  setHelpTarget({
+                    kind: 'manual',
+                    ruleId: 'sheet-companion-bestia',
+                    ruleTitle: 'Compagno Animale (Bestia)',
+                  })
+                }
+              />
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+              <div className={cn(subPanelClass, 'lg:col-span-12 grid grid-cols-2 sm:grid-cols-5 gap-2')}>
+                <div className="col-span-2">
+                  <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
+                    Nome Bestia
+                  </span>
+                  <input
+                    value={data.companion.name}
+                    onChange={(e) => updateField('companion.name', e.target.value)}
+                    className={cn(inputClass, 'font-semibold')}
+                    placeholder="Lupo / Pantera..."
+                  />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
+                    Tipo
+                  </span>
+                  <input
+                    value={data.companion.type}
+                    onChange={(e) => updateField('companion.type', e.target.value)}
+                    className={inputClass}
+                    placeholder="Terra/Cielo/Mare"
+                  />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
+                    CA
+                  </span>
+                  <input
+                    type="number"
+                    value={data.companion.ac}
+                    onChange={(e) =>
+                      updateField('companion.ac', parseInt(e.target.value, 10) || 13)
+                    }
+                    className={cn(inputClass, 'text-center font-bold font-mono')}
+                  />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
+                    Velocità
+                  </span>
+                  <input
+                    value={data.companion.speed}
+                    onChange={(e) => updateField('companion.speed', e.target.value)}
+                    className={cn(inputClass, 'text-center')}
+                    placeholder="12m"
+                  />
+                </div>
+              </div>
+
+              {/* PF & Caratteristiche Bestia */}
+              <div className="lg:col-span-6 space-y-2.5">
+                <div className={subPanelClass}>
+                  <span className="font-bold text-[10px] uppercase block border-b border-border/60 pb-1 mb-2 text-rose-400">
+                    Punti Ferita Bestia
+                  </span>
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div>
+                      <span className="text-[10px] text-muted-foreground block">Attuali</span>
+                      <input
+                        type="number"
+                        value={data.companion.hp.current}
+                        onChange={(e) =>
+                          updateField('companion.hp.current', parseInt(e.target.value, 10) || 0)
+                        }
+                        className="w-full text-center font-bold font-mono text-sm text-rose-400 border-b border-border/70 bg-transparent py-0.5 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-muted-foreground block">Max</span>
+                      <input
+                        type="number"
+                        value={data.companion.hp.max}
+                        onChange={(e) =>
+                          updateField('companion.hp.max', parseInt(e.target.value, 10) || 20)
+                        }
+                        className="w-full text-center font-bold font-mono text-sm border-b border-border/70 bg-transparent py-0.5 text-foreground focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-muted-foreground block">Temp</span>
+                      <input
+                        type="number"
+                        value={data.companion.hp.temp}
+                        onChange={(e) =>
+                          updateField('companion.hp.temp', parseInt(e.target.value, 10) || 0)
+                        }
+                        className="w-full text-center font-bold font-mono text-sm border-b border-border/70 bg-transparent py-0.5 text-emerald-400 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className={subPanelClass}>
+                  <span className="font-bold text-[10px] uppercase block border-b border-border/60 pb-1 mb-2 text-center text-primary">
+                    Caratteristiche Bestia
+                  </span>
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-center">
+                    {[
+                      { key: 'str', label: 'FOR' },
+                      { key: 'dex', label: 'DES' },
+                      { key: 'con', label: 'COS' },
+                      { key: 'int', label: 'INT' },
+                      { key: 'wis', label: 'SAG' },
+                      { key: 'cha', label: 'CAR' },
+                    ].map(({ key, label }) => {
+                      const s = (data.companion.stats as any)[key] || { val: 10, mod: 0 };
+                      return (
+                        <div
+                          key={key}
+                          className="rounded-md border border-border/60 p-1.5 bg-card/60"
+                        >
+                          <span className="font-bold text-[10px] text-muted-foreground block">
+                            {label}
+                          </span>
+                          <input
+                            type="number"
+                            value={s.val}
+                            onChange={(e) => {
+                              const val = parseInt(e.target.value, 10) || 10;
+                              const mod = calcStatMod(val);
+                              updateField(`companion.stats.${key}`, { val, mod, save: mod });
+                            }}
+                            className="w-full text-center font-bold font-mono text-sm bg-transparent text-foreground p-0 focus:outline-none"
+                          />
+                          <span className="text-[10px] font-mono text-primary block">
+                            {formatMod(s.mod)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Sensi & Attacchi Bestia */}
+              <div className="lg:col-span-6 space-y-2.5">
+                <div className={subPanelClass}>
+                  <span className="block font-semibold text-[10px] uppercase text-muted-foreground mb-1">
+                    Sensi & Tratti
+                  </span>
+                  <input
+                    value={data.companion.senses}
+                    onChange={(e) => updateField('companion.senses', e.target.value)}
+                    className={inputClass}
+                    placeholder="Scurovisione 18m, Tattiche di Branco..."
+                  />
+                </div>
+
+                <div className={subPanelClass}>
+                  <div className="flex items-center justify-between border-b border-border/60 pb-1.5 mb-2">
+                    <span className="font-bold text-[10px] uppercase text-primary">
+                      Attacchi della Bestia
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        updateField('companion.attacks', [
+                          ...data.companion.attacks,
+                          {
+                            id: String(Date.now()),
+                            attack: '',
+                            bonus: '+',
+                            damage: '',
+                            notes: '',
+                          },
+                        ]);
+                      }}
+                      className="h-6 px-2 text-[11px] gap-1"
+                    >
+                      <Plus className="h-3 w-3" /> Attacco
+                    </Button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {data.companion.attacks.map((cAtk, idx) => (
+                      <div key={cAtk.id || idx} className="flex items-center gap-1.5 text-xs">
+                        <input
+                          value={cAtk.attack}
+                          onChange={(e) => {
+                            const list = [...data.companion.attacks];
+                            list[idx].attack = e.target.value;
+                            updateField('companion.attacks', list);
+                          }}
+                          className={cn(inputClass, 'flex-1 min-w-0 font-semibold')}
+                          placeholder="Morso"
+                        />
+                        <input
+                          value={cAtk.bonus}
+                          onChange={(e) => {
+                            const list = [...data.companion.attacks];
+                            list[idx].bonus = e.target.value;
+                            updateField('companion.attacks', list);
+                          }}
+                          className={cn(inputClass, 'w-14 text-center font-mono shrink-0')}
+                          placeholder="+5"
+                        />
+                        <input
+                          value={cAtk.damage}
+                          onChange={(e) => {
+                            const list = [...data.companion.attacks];
+                            list[idx].damage = e.target.value;
+                            updateField('companion.attacks', list);
+                          }}
+                          className={cn(inputClass, 'w-20 text-center font-mono shrink-0')}
+                          placeholder="1d8+3"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateField(
+                              'companion.attacks',
+                              data.companion.attacks.filter((_, i) => i !== idx)
+                            );
+                          }}
+                          className="text-rose-400 hover:text-rose-300 cursor-pointer p-1 shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* NOTE GENERALI */}
+          <div className={sectionCardClass}>
+            <span className="font-headline font-bold text-xs uppercase block border-b border-border/70 pb-1.5 mb-2 text-primary">
+              Tratti / Privilegi / Note
+            </span>
+            <textarea
+              value={data.generalNotes || ''}
+              onChange={(e) => updateField('generalNotes', e.target.value)}
+              className="w-full min-h-[110px] text-xs bg-background/70 border border-border/70 rounded-md p-2.5 font-serif leading-relaxed text-foreground focus:outline-none focus:border-primary/70"
+              placeholder="Appunti generali di campagna..."
+            />
+          </div>
+        </div>
+      )}
+
+      {character?.id && (
+        <BackpackPickerModal
+          isOpen={Boolean(pickerContext)}
+          onOpenChange={(open) => {
+            if (!open) setPickerContext(null);
+          }}
+          characterId={character.id}
+          characterName={data.header.characterName || character.name}
+          defaultCategory={
+            pickerContext?.target === 'attack'
+              ? 'weapon'
+              : pickerContext?.target === 'armor'
+                ? 'armor'
+                : pickerContext?.target === 'consumable'
+                  ? 'consumable'
+                  : 'all'
+          }
+          title={
+            pickerContext?.target === 'worn' && pickerContext.wornLabel
+              ? `Scegli per ${pickerContext.wornLabel}`
+              : 'Seleziona dallo Zaino'
+          }
+          onSelect={(bp) => {
+            if (!pickerContext) return;
+            if (pickerContext.target === 'attack') {
+              updateField('attacks', [
+                ...data.attacks,
+                {
+                  id: String(Date.now()),
+                  name: bp.name,
+                  bonus: '+',
+                  damage: bp.damage || '',
+                  type: bp.properties || '',
+                  notes: bp.description || '',
+                  backpackItemId: bp.id,
+                },
+              ]);
+            } else if (pickerContext.target === 'backpack') {
+              const existingIdx = data.backpack.findIndex((b) => b.backpackItemId === bp.id);
+              if (existingIdx >= 0) {
+                const list = [...data.backpack];
+                list[existingIdx] = {
+                  ...list[existingIdx],
+                  name: bp.name,
+                  quantity: bp.quantity ?? 1,
+                  backpackItemId: bp.id,
+                };
+                updateField('backpack', list);
+              } else {
+                updateField('backpack', [
+                  ...data.backpack,
+                  {
+                    id: String(Date.now()),
+                    name: bp.name,
+                    quantity: bp.quantity ?? 1,
+                    backpackItemId: bp.id,
+                  },
+                ]);
+              }
+            } else if (pickerContext.target === 'consumable') {
+              const existingIdx = data.consumables.findIndex((c) => c.backpackItemId === bp.id);
+              if (existingIdx >= 0) {
+                const list = [...data.consumables];
+                list[existingIdx] = {
+                  ...list[existingIdx],
+                  name: bp.name,
+                  qty: String(bp.quantity ?? 1),
+                  quantity: bp.quantity ?? 1,
+                  desc: bp.description || '',
+                  description: bp.description || '',
+                  charges: bp.charges || '',
+                  backpackItemId: bp.id,
+                };
+                updateField('consumables', list);
+              } else {
+                updateField('consumables', [
+                  ...data.consumables,
+                  {
+                    id: String(Date.now()),
+                    qty: String(bp.quantity ?? 1),
+                    quantity: bp.quantity ?? 1,
+                    name: bp.name,
+                    desc: bp.description || '',
+                    description: bp.description || '',
+                    charges: bp.charges || '',
+                    backpackItemId: bp.id,
+                  },
+                ]);
+              }
+            } else if (pickerContext.target === 'armor') {
+              updateField('armorDetails', {
+                name: bp.name,
+                bonus: bp.damage || '',
+                desc: bp.description || bp.properties || '',
+                backpackItemId: bp.id,
+              });
+            } else if (pickerContext.target === 'worn' && pickerContext.wornKey) {
+              const slotDesc = bp.description || bp.properties || '';
+              updateField(`wornEquipment.${pickerContext.wornKey}`, {
+                name: bp.name,
+                desc: slotDesc,
+                description: slotDesc,
+                attuned: false,
+                backpackItemId: bp.id,
+              });
+            }
+          }}
+        />
+      )}
+      <SheetInfoModal
+        target={helpTarget}
+        onClose={() => setHelpTarget(null)}
+        campaignId={campaignId}
+        manualRules={manualRules}
+        compendia={compendia}
+        onNavigateToSection={onNavigateToSection}
+        onRulesUpdated={() => {
+          void refreshManualRules();
+        }}
+        onCompendiaUpdated={onCompendiaUpdated}
+      />
+    </div>
+  );
+}

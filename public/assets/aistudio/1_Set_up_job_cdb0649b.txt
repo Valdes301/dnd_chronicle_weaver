@@ -1,0 +1,37 @@
+﻿2026-11-20T11:19:27.4498919Z Current runner version: '2.338.2'
+2026-11-20T11:19:27.4528281Z ##[group]Runner Image Provisioner
+2026-11-20T11:19:27.4529427Z Hosted Compute Agent
+2026-11-20T11:19:27.4530159Z Version: 20261103.629
+2026-11-20T11:19:27.4531111Z Commit: 15dbd9ccb5dbf34fae002b6ed1a2670f52df37bc
+2026-11-20T11:19:27.4532038Z Build Date: 2026-11-03T17:26:59Z
+2026-11-20T11:19:27.4532951Z Worker ID: {8dcc4131-0a85-4827-8b11-446e56ea9c9d}
+2026-11-20T11:19:27.4534083Z Region: eastus2
+2026-11-20T11:19:27.4534834Z Cloud: Azure
+2026-11-20T11:19:27.4535627Z ##[endgroup]
+2026-11-20T11:19:27.4537119Z ##[group]Operating System
+2026-11-20T11:19:27.4538041Z Ubuntu
+2026-11-20T11:19:27.4538755Z 26.04.1
+2026-11-20T11:19:27.4539960Z LTS
+2026-11-20T11:19:27.4540693Z ##[endgroup]
+2026-11-20T11:19:27.4541413Z ##[group]Runner Image
+2026-11-20T11:19:27.4542295Z Image: ubuntu-26.04
+2026-11-20T11:19:27.4543060Z Version: 20261111.196.1
+2026-11-20T11:19:27.4544822Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261111.196/images/ubuntu/Ubuntu2604-Readme.md
+2026-11-20T11:19:27.4547065Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261111.196
+2026-11-20T11:19:27.4548443Z ##[endgroup]
+2026-11-20T11:19:27.4549982Z ##[group]GITHUB_TOKEN Permissions
+2026-11-20T11:19:27.4552461Z Contents: read
+2026-11-20T11:19:27.4553254Z Metadata: read
+2026-11-20T11:19:27.4554238Z Packages: read
+2026-11-20T11:19:27.4554945Z ##[endgroup]
+2026-11-20T11:19:27.4557226Z Secret source: Actions
+2026-11-20T11:19:27.4558554Z Cache mode: write
+2026-11-20T11:19:27.4559624Z Prepare workflow directory
+2026-11-20T11:19:27.5195716Z Prepare all required actions
+2026-11-20T11:19:27.5304732Z Getting action download info
+2026-11-20T11:19:27.7187595Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-11-20T11:19:27.8181599Z Download action repository 'docker/setup-qemu-action@v3' (SHA:c7c53464625b32c7a7e944ae62b3e17d2b600130)
+2026-11-20T11:19:28.1433637Z Download action repository 'docker/setup-buildx-action@v3' (SHA:8d2750c68a42422c14e847fe6c8ac0403b4cbd6f)
+2026-11-20T11:19:28.4653317Z Download action repository 'docker/login-action@v3' (SHA:c94ce9fb468520275223c153574b00df6fe4bcc9)
+2026-11-20T11:19:28.8175339Z Download action repository 'docker/build-push-action@v6' (SHA:10e90e3645eae34f1e60eeb005ba3a3d33f178e8)
+2026-11-20T11:19:29.2737082Z Complete job name: build

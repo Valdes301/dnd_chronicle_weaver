@@ -1,0 +1,9 @@
+﻿2026-11-20T11:36:23.8443620Z Post job cleanup.
+2026-11-20T11:36:24.0566709Z ##[group]Post cache
+2026-11-20T11:36:24.0568305Z Caching docker.io--tonistiigi--binfmt-latest-linux-x64 to GitHub Actions cache
+2026-11-20T11:36:24.0585997Z (node:7081) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-20T11:36:24.0587127Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-20T11:36:24.0895587Z [command]/usr/bin/tar --posix -cf cache.tzst --exclude cache.tzst -P -C /home/runner/work/dev_dnd_chronicle-weaver/dev_dnd_chronicle-weaver --files-from manifest.txt --use-compress-program zstdmt
+2026-11-20T11:36:24.3518936Z (node:7081) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-11-20T11:36:24.6815104Z Sent 32698195 of 32698195 (100.0%), 92.8 MBs/sec
+2026-11-20T11:36:24.8465593Z ##[endgroup]

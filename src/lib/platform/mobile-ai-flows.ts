@@ -1,0 +1,928 @@
+'use client';
+
+import { generateWithUserGeminiKey, testUserGeminiKey } from './mobile-gemini-client';
+import { normalizeByokSlotId } from './secure-key-store';
+import {
+  getMobileActiveModel,
+  getMobileSystemOverridePrompt,
+  getMobileActiveHomebrewRulesString,
+  logMobileApiUsage,
+  getMobileDb,
+  persistMobileTables,
+  makeUuid,
+} from './mobile-sqlite';
+import { appendMobileAiLog } from './mobile-sqlite';
+import { actionResponse } from '@/lib/utils';
+import { formatNarrativeText, formatTitleOrTag, sanitizeMonsterType, cleanAiHallucinatoryLoops } from '@/lib/formatter';
+import type { GenerateNextSessionInput } from '@/lib/quest-types';
+
+async function runMobileAi(
+  service: string,
+  promptText: string | any[],
+  systemInstruction?: string,
+  responseSchema?: any,
+  sectionKey?: string
+): Promise<any> {
+  const resolvedService = sectionKey || service;
+  const model = await getMobileActiveModel(resolvedService);
+  const systemPrompt = systemInstruction || (await getMobileSystemOverridePrompt(service.toLowerCase())) || 'Sei un assistente esperto per D&D 5e.';
+  
+  try {
+    const res = await generateWithUserGeminiKey({
+      contents: promptText,
+      model,
+      systemInstruction: systemPrompt,
+      serviceName: resolvedService,
+      ...(responseSchema ? { responseMimeType: 'application/json', responseSchema } : {}),
+    });
+    
+    await logMobileApiUsage(service, 'success');
+    appendMobileAiLog({ level: 'info', service, message: `Generazione completata con ${model}` });
+    
+    if (responseSchema && res.text) {
+      try {
+        return JSON.parse(res.text);
+      } catch {
+        // Fallback parsing if markdown wrapper exists
+        const cleaned = res.text.replace(/```json/gi, '').replace(/```/g, '').trim();
+        return JSON.parse(cleaned);
+      }
+    }
+    return res.text;
+  } catch (err: any) {
+    await logMobileApiUsage(service, 'error');
+    appendMobileAiLog({ level: 'error', service, message: err?.message || 'Errore IA' });
+    throw err;
+  }
+}
+
+export async function mobileTestServiceApiKey(serviceName: string, candidateKey?: string) {
+  const slot = normalizeByokSlotId(serviceName);
+  const model = await getMobileActiveModel(slot === 'GLOBAL' ? undefined : slot);
+  const cleanCandidate = typeof candidateKey === 'string' && candidateKey.trim() ? candidateKey.trim() : undefined;
+  const testRes = await testUserGeminiKey(cleanCandidate, model, slot);
+  if (slot !== 'GLOBAL') {
+    await logMobileApiUsage(slot, testRes.success ? 'success' : 'error');
+  }
+  return {
+    success: testRes.success,
+    data: {
+      service: slot,
+      latencyMs: testRes.latencyMs,
+      model: testRes.model,
+      message: testRes.message || (testRes.success ? 'Connessione stabilita con successo.' : 'Errore test.'),
+    },
+    error: testRes.error || null,
+  };
+}
+
+export async function mobileTestAiModel(modelName: string) {
+  const testRes = await testUserGeminiKey(undefined, modelName);
+  return actionResponse({
+    success: testRes.success,
+    model: testRes.model,
+    latencyMs: testRes.latencyMs,
+    message: testRes.message,
+    error: testRes.error,
+  });
+}
+
+export async function mobileAskOracoloAi(prompt: string, history: { role: 'user' | 'model'; text: any }[], campaignId?: string) {
+  try {
+    const sanitizeText = (t: any): string => (typeof t === 'string' ? t : t ? JSON.stringify(t) : '');
+    const chatContents = [
+      ...(Array.isArray(history) ? history : []).map((h) => ({
+        role: h.role === 'model' ? 'model' : 'user',
+        parts: [{ text: sanitizeText(h.text) }],
+      })),
+      { role: 'user', parts: [{ text: sanitizeText(prompt) }] },
+    ];
+    const text = await runMobileAi('STORY', chatContents, "Sei l'Oracolo del Dungeon Master per D&D 5e. Fornisci risposte precise, utili e regolamentari.");
+    const modelUsed = await getMobileActiveModel('STORY');
+    const resultText = `${text}\n\n*(Modello IA: ${modelUsed})*`;
+    return actionResponse({ text: resultText, modelUsed });
+  } catch (e: any) {
+    return actionResponse(null, e?.message || 'Errore Oracolo AI');
+  }
+}
+
+export async function mobileInitializeAiSummary(campaignId: string) {
+  try {
+    const db = await getMobileDb();
+    const camp = db.Campaign.find((c) => c.id === campaignId);
+    if (!camp) throw new Error('Campagna non trovata.');
+    const prompt = `Crea una sinossi iniziale epica e dettagliata per la campagna "${camp.name}" ambientata in "${camp.setting}". Descrizione: ${camp.description || 'Nessuna.'}`;
+    const summary = await runMobileAi('SUMMARY', prompt, 'Sei un cronista di campagne epiche per D&D 5e.');
+    camp.summary = summary;
+    camp.updatedAt = new Date().toISOString();
+    await persistMobileTables('Campaign');
+    return actionResponse({ summary });
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileSummarizeCampaign(campaignId: string) {
+  try {
+    const db = await getMobileDb();
+    const camp = db.Campaign.find((c) => c.id === campaignId);
+    const sessions = db.Session.filter((s) => s.campaignId === campaignId && !s.is_archived).sort((a, b) => a.session_number - b.session_number);
+    if (sessions.length === 0) return actionResponse({ success: true });
+    const history = sessions.map((s) => `Sessione ${s.session_number}: ${s.title}\n${s.notes || ''}`).join('\n---\n');
+    const prompt = `Aggiorna la sinossi di campagna per "${camp?.name || 'Campagna'}" basandoti sulle seguenti sessioni:\n\n${history}`;
+    const summary = await runMobileAi('SUMMARY', prompt, 'Sei il Grande Cronista. Distilla la storia in una sinossi coerente ed epica.');
+    if (camp) {
+      camp.summary = summary;
+      camp.updatedAt = new Date().toISOString();
+      await persistMobileTables('Campaign');
+    }
+    return actionResponse({ success: true, summary });
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileGenerateArcSummary(arcId: string, sessionIds: string[]) {
+  try {
+    const db = await getMobileDb();
+    const arc = db.StoryArc.find((a) => a.id === arcId);
+    if (!arc) throw new Error('Arco non trovato.');
+    const sessions = db.Session.filter((s) => sessionIds.includes(s.id)).sort((a, b) => a.session_number - b.session_number);
+    const history = sessions.map((s) => `Sessione ${s.session_number}: ${s.title}\n${s.notes || ''}`).join('\n---\n');
+    
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        newTitle: { type: 'STRING' },
+        summary: { type: 'STRING' },
+        worldImpact: { type: 'STRING' },
+      },
+      required: ['newTitle', 'summary', 'worldImpact'],
+    };
+
+    const prompt = `Analizza le sessioni di questo arco narrativo e produci un riassunto strutturato in JSON:\n\n${history}`;
+    const result = await runMobileAi('SUMMARY', prompt, 'Sei un cronista di archi narrativi per D&D 5e.', schema);
+    
+    arc.title = result.newTitle || arc.title;
+    arc.summary = result.summary || arc.summary;
+    arc.world_impact = result.worldImpact || arc.worldImpact;
+    arc.updatedAt = new Date().toISOString();
+
+    for (const s of sessions) {
+      s.is_summarized = true;
+      s.updatedAt = new Date().toISOString();
+    }
+
+    if (arc.status === 'active') {
+      const camp = db.Campaign.find((c) => c.id === arc.campaignId);
+      if (camp) camp.summary = arc.summary;
+    }
+
+    await persistMobileTables(['StoryArc', 'Session', 'Campaign']);
+    return actionResponse({ success: true });
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileGenerateNextSession(campaignWithRelations: any, recentSessions: any[], prompt: string, modification?: any) {
+  try {
+    const homebrewRulesStr = await getMobileActiveHomebrewRulesString(campaignWithRelations?.id);
+    const pcsFormatted = (campaignWithRelations?.player_characters || []).map((pc: any) => `- **${pc.name}**: Livello ${pc.level || 1} ${pc.race || ''} ${pc.class || ''}`).join('\n') || 'Party di avventurieri';
+    const sessionsFormatted = (recentSessions || []).slice(-3).map((s: any) => `Sessione ${s.session_number}: ${s.title}\n${(s.notes || '').slice(0, 300)}`).join('\n\n');
+
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        titleProposal: { type: 'STRING' },
+        sessionOutline: { type: 'STRING' },
+        xpAward: { type: 'NUMBER' },
+        xpDetails: {
+          type: 'OBJECT',
+          properties: {
+            combatXp: { type: 'NUMBER' },
+            questMilestoneXp: { type: 'NUMBER' },
+            explorationXp: { type: 'NUMBER' },
+            roleplayDilemmaXp: { type: 'NUMBER' },
+            xpBreakdownNotes: { type: 'STRING' },
+          },
+          required: ['combatXp', 'questMilestoneXp', 'explorationXp', 'roleplayDilemmaXp', 'xpBreakdownNotes'],
+        },
+        entities: {
+          type: 'OBJECT',
+          properties: {
+            newMagicItems: {
+              type: 'ARRAY',
+              items: {
+                type: 'OBJECT',
+                properties: { name: { type: 'STRING' }, type: { type: 'STRING' }, rarity: { type: 'STRING' }, description: { type: 'STRING' }, cost: { type: 'STRING' } },
+                required: ['name', 'type', 'rarity', 'description'],
+              },
+            },
+            newMonsters: {
+              type: 'ARRAY',
+              items: {
+                type: 'OBJECT',
+                properties: { name: { type: 'STRING' }, type: { type: 'STRING' }, armorClass: { type: 'STRING' }, hitPoints: { type: 'STRING' }, challenge: { type: 'STRING' }, description: { type: 'STRING' } },
+                required: ['name', 'armorClass', 'hitPoints', 'challenge'],
+              },
+            },
+          },
+        },
+      },
+      required: ['titleProposal', 'sessionOutline', 'xpAward', 'xpDetails', 'entities'],
+    };
+
+    const fullPrompt = `Campagna: ${campaignWithRelations?.name} (${campaignWithRelations?.setting})
+Sinossi: ${campaignWithRelations?.summary || 'Nessuna'}
+Sessioni recenti:
+${sessionsFormatted}
+
+Personaggi:
+${pcsFormatted}
+
+Regole Homebrew:
+${homebrewRulesStr || 'Nessuna'}
+
+Richiesta Master: ${prompt}
+${modification ? `Modifica richiesta: ${modification.request} su ${modification.storyToModify}` : ''}
+`;
+
+    const res = await runMobileAi('STORY', fullPrompt, 'Sei un Dungeon Master esperto per D&D 5e. Genera la prossima sessione con dettagli tecnici in formato JSON.', schema);
+    return actionResponse(true, res);
+  } catch (e: any) {
+    return actionResponse(false, null, e?.message || 'Errore generazione sessione');
+  }
+}
+
+export async function mobileGenerateGranularQuest(config: any, modification?: any) {
+  return mobileGenerateNextSession({ name: 'Campagna', setting: 'Fantasy' }, [], config.customPrompt || 'Genera una quest epica', modification);
+}
+
+export async function mobileAnalyzeManualQuest(questText: string, campaignId: string) {
+  try {
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING' },
+        sessionOutline: { type: 'STRING' },
+        estimatedXp: { type: 'NUMBER' },
+        entities: {
+          type: 'OBJECT',
+          properties: {
+            newMagicItems: { type: 'ARRAY', items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, type: { type: 'STRING' }, rarity: { type: 'STRING' }, description: { type: 'STRING' } }, required: ['name', 'type', 'rarity', 'description'] } },
+            newMonsters: { type: 'ARRAY', items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, armorClass: { type: 'STRING' }, hitPoints: { type: 'STRING' }, challenge: { type: 'STRING' }, description: { type: 'STRING' } }, required: ['name', 'armorClass', 'hitPoints', 'challenge'] } },
+          },
+        },
+      },
+      required: ['title', 'sessionOutline', 'estimatedXp', 'entities'],
+    };
+    const res = await runMobileAi('EXTRACTION', questText, 'Analizza il testo della quest inserito dal DM ed estrai entità e struttura in JSON.', schema);
+    return actionResponse(res);
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileScanSessionForLoot(sessionId: string) {
+  try {
+    const db = await getMobileDb();
+    const session = db.Session.find((s) => s.id === sessionId);
+    if (!session || !session.notes) throw new Error('Sessione non trovata.');
+
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        newMagicItems: { type: 'ARRAY', items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, type: { type: 'STRING' }, rarity: { type: 'STRING' }, description: { type: 'STRING' }, cost: { type: 'STRING' } }, required: ['name', 'type', 'rarity', 'description'] } },
+        newMonsters: { type: 'ARRAY', items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, armorClass: { type: 'STRING' }, hitPoints: { type: 'STRING' }, challenge: { type: 'STRING' }, description: { type: 'STRING' } }, required: ['name', 'armorClass', 'hitPoints', 'challenge'] } },
+        rewards: { type: 'ARRAY', items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, description: { type: 'STRING' } }, required: ['name', 'description'] } },
+      },
+      required: ['newMagicItems', 'newMonsters', 'rewards'],
+    };
+
+    const entities = await runMobileAi('EXTRACTION', session.notes, 'Estrai tesori, oggetti magici, mostri e ricompense da queste note di sessione in JSON.', schema);
+    const now = new Date().toISOString();
+
+    for (const item of entities?.newMagicItems || []) {
+      const itemId = makeUuid();
+      db.MagicItem.push({
+        id: itemId,
+        campaignId: session.campaignId,
+        name: formatTitleOrTag(item.name),
+        type: item.type || 'Oggetto Magico',
+        rarity: item.rarity || 'Comune',
+        attunement: 'No',
+        description: item.description || '',
+        cost: item.cost || 'N/D',
+        techType: 'damage',
+        createdAt: now,
+        updatedAt: now,
+      });
+      db.SessionLoot.push({ sessionId, entityId: itemId, entityType: 'item' });
+    }
+
+    for (const m of entities?.newMonsters || []) {
+      const monsterId = makeUuid();
+      db.Monster.push({
+        id: monsterId,
+        campaignId: session.campaignId,
+        name: formatTitleOrTag(m.name),
+        type: 'Mostro',
+        armorClass: String(m.armorClass || '10'),
+        hitPoints: String(m.hitPoints || '10'),
+        challenge: String(m.challenge || '1'),
+        description: m.description || '',
+        createdAt: now,
+        updatedAt: now,
+      });
+      db.SessionLoot.push({ sessionId, entityId: monsterId, entityType: 'monster' });
+    }
+
+    for (const r of entities?.rewards || []) {
+      db.Reward.push({
+        id: makeUuid(),
+        campaignId: session.campaignId,
+        sessionId,
+        name: formatTitleOrTag(r.name),
+        description: r.description || '',
+      });
+    }
+
+    session.loot_scanned = true;
+    session.updatedAt = now;
+    await persistMobileTables(['MagicItem', 'Monster', 'Reward', 'SessionLoot', 'Session']);
+    return actionResponse({ success: true });
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+
+export async function mobileGenerateLocation(input: any) {
+  try {
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING' },
+        sight: { type: 'STRING' },
+        sound: { type: 'STRING' },
+        smell: { type: 'STRING' },
+        pointsOfInterest: { type: 'ARRAY', items: { type: 'STRING' } },
+        secret: { type: 'STRING' },
+        mapSvg: { type: 'STRING' },
+      },
+      required: ['title', 'sight', 'sound', 'smell', 'pointsOfInterest', 'secret'],
+    };
+    const res = await runMobileAi('WORLD', `Genera un luogo fantastico per D&D 5e. Contesto: ${input.prompt || input.atmosphere || 'Dungeon o città'}`, 'Sei un Architetto di Mondi per D&D 5e.', schema);
+    return actionResponse(res);
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileGenerateMap(input: any) {
+  try {
+    const prompt = `Genera una mappa SVG minimale ed elegante per D&D 5e basata su: ${JSON.stringify(input)}. Restituisci SOLO un blocco XML <svg>...</svg> valido.`;
+    const svgString = await runMobileAi('WORLD', prompt, 'Sei un cartografo fantasy esperto. Restituisci esclusivamente codice SVG puro.');
+    return actionResponse({ svgString: svgString.includes('<svg') ? svgString : '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="100%" height="100%" fill="#111"/><text x="50%" y="50%" fill="#fff" text-anchor="middle">Mappa Non Disponibile</text></svg>' });
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileGenerateNpc(input: any) {
+  try {
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        name: { type: 'STRING' },
+        race: { type: 'STRING' },
+        occupation: { type: 'STRING' },
+        appearance: { type: 'STRING' },
+        personality: { type: 'STRING' },
+        mannerism: { type: 'STRING' },
+        secret: { type: 'STRING' },
+        encounterHook: { type: 'STRING' },
+      },
+      required: ['name', 'race', 'occupation', 'appearance', 'personality', 'mannerism', 'secret', 'encounterHook'],
+    };
+    const res = await runMobileAi('WORLD', `Genera un PNG dettagliato per D&D 5e. Contesto: ${JSON.stringify(input)}`, 'Sei un Maestro delle Relazioni e dei PNG per D&D 5e.', schema);
+    return actionResponse(res);
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileUpdateNpcIdentity(npcId: string, instruction: string) {
+  try {
+    const db = await getMobileDb();
+    const npc = db.Npc.find((n) => n.id === npcId);
+    if (!npc) throw new Error('PNG non trovato.');
+    const details = typeof npc.details === 'string' ? JSON.parse(npc.details || '{}') : npc.details;
+    const prompt = `Aggiorna l'identità di questo PNG (${npc.name}): ${JSON.stringify(details)}. Istruzione: ${instruction}`;
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        name: { type: 'STRING' },
+        race: { type: 'STRING' },
+        occupation: { type: 'STRING' },
+        appearance: { type: 'STRING' },
+        personality: { type: 'STRING' },
+        mannerism: { type: 'STRING' },
+        secret: { type: 'STRING' },
+        encounterHook: { type: 'STRING' },
+      },
+      required: ['name', 'race', 'occupation', 'appearance', 'personality', 'mannerism', 'secret', 'encounterHook'],
+    };
+    const res = await runMobileAi('WORLD', prompt, 'Aggiorna i dati del PNG in JSON.', schema);
+    npc.name = res.name || npc.name;
+    npc.race = res.race || npc.race;
+    npc.occupation = res.occupation || npc.occupation;
+    npc.details = JSON.stringify(res);
+    npc.updatedAt = new Date().toISOString();
+    await persistMobileTables('Npc');
+    return actionResponse({ success: true, details: res });
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileDeepNpcElaboration(npcId: string, focusTopic: string) {
+  try {
+    const db = await getMobileDb();
+    const npc = db.Npc.find((n) => n.id === npcId);
+    if (!npc) throw new Error('PNG non trovato.');
+    const details = typeof npc.details === 'string' ? JSON.parse(npc.details || '{}') : npc.details;
+    const prompt = `Approfondisci il background e i segreti del PNG "${npc.name}" focalizzandoti su: "${focusTopic}". Dati attuali: ${JSON.stringify(details)}`;
+    const text = await runMobileAi('WORLD', prompt, 'Sei un narratore di D&D 5e.');
+    return actionResponse({ elaboration: text });
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileGenerateShop(input: any) {
+  try {
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        shopName: { type: 'STRING' },
+        ownerName: { type: 'STRING' },
+        ownerDescription: { type: 'STRING' },
+        customItems: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: { name: { type: 'STRING' }, type: { type: 'STRING' }, rarity: { type: 'STRING' }, cost: { type: 'STRING' }, description: { type: 'STRING' } },
+            required: ['name', 'type', 'rarity', 'cost', 'description'],
+          },
+        },
+      },
+      required: ['shopName', 'ownerName', 'ownerDescription', 'customItems'],
+    };
+    const res = await runMobileAi('SHOPS', `Genera un emporio magico e il suo inventario per D&D 5e. Contesto: ${JSON.stringify(input)}`, 'Sei un Dungeon Master esperto in botteghe fantastiche.', schema);
+    return actionResponse(res);
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileGenerateCombat(input: any) {
+  try {
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING' },
+        scenario: { type: 'STRING' },
+        enemies: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: { name: { type: 'STRING' }, quantity: { type: 'NUMBER' }, stats: { type: 'STRING' }, description: { type: 'STRING' } },
+            required: ['name', 'quantity', 'stats', 'description'],
+          },
+        },
+        strategy: { type: 'STRING' },
+        xpTotal: { type: 'NUMBER' },
+      },
+      required: ['title', 'scenario', 'enemies', 'strategy', 'xpTotal'],
+    };
+    const res = await runMobileAi('STORY', `Genera un incontro di combattimento bilanciato per D&D 5e. Contesto: ${JSON.stringify(input)}`, 'Sei un Maestro della Strategia per D&D 5e.', schema);
+    return actionResponse(res);
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileGenerateTreasure(input: any) {
+  try {
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING' },
+        items: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: { name: { type: 'STRING' }, type: { type: 'STRING' }, rarity: { type: 'STRING' }, description: { type: 'STRING' }, cost: { type: 'STRING' }, isCursed: { type: 'BOOLEAN' }, techType: { type: 'STRING' } },
+            required: ['name', 'type', 'rarity', 'description', 'cost'],
+          },
+        },
+      },
+      required: ['title', 'items'],
+    };
+    const res = await runMobileAi('STORY', `Genera un tesoro memorabile per D&D 5e. Contesto: ${JSON.stringify(input)}`, 'Sei un Maestro dei Tesori per D&D 5e.', schema);
+    return actionResponse(res);
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileQuickImprov(input: any) {
+  try {
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        items: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: { text: { type: 'STRING' }, focus: { type: 'STRING' }, isFalse: { type: 'BOOLEAN' } },
+            required: ['text', 'focus', 'isFalse'],
+          },
+        },
+      },
+      required: ['items'],
+    };
+    const res = await runMobileAi('STORY', `Fornisci spunti di improvvisazione istantanea per D&D 5e. Richiesta: ${JSON.stringify(input)}`, "Sei l'Oste della Taverna.", schema);
+    return actionResponse(res);
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileExtractLore(input: any) {
+  try {
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING' },
+        category: { type: 'STRING' },
+        subtitle: { type: 'STRING' },
+        content: { type: 'STRING' },
+        tags: { type: 'STRING' },
+      },
+      required: ['title', 'category', 'content'],
+    };
+    const res = await runMobileAi('IMPORT', `Estrai un dossier di Lore enciclopedico da: ${JSON.stringify(input)}`, 'Sei il Grande Archivista di Candlekeep.', schema);
+    return actionResponse(res);
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileExpandLore(entryId: string, instruction: string) {
+  try {
+    const db = await getMobileDb();
+    const entry = db.LoreEntry.find((l) => l.id === entryId);
+    if (!entry) throw new Error('Voce Lore non trovata.');
+    const prompt = `Espandi questo dossier di Lore (${entry.title}):\n\n${entry.content}\n\nIstruzione: ${instruction}`;
+    const text = await runMobileAi('IMPORT', prompt, 'Sei il Grande Archivista di Candlekeep.');
+    entry.content = formatNarrativeText(`${entry.content}\n\n${text}`);
+    entry.updatedAt = new Date().toISOString();
+    await persistMobileTables('LoreEntry');
+    return actionResponse({ success: true, content: entry.content });
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileRefineLoreDraft(draftText: string, instruction: string) {
+  try {
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING' },
+        category: { type: 'STRING' },
+        subtitle: { type: 'STRING' },
+        content: { type: 'STRING' },
+        tags: { type: 'STRING' },
+      },
+      required: ['title', 'category', 'content'],
+    };
+    const res = await runMobileAi('IMPORT', `Rifinisci e struttura questa bozza di Lore. Istruzione: ${instruction}\n\nBozza:\n${draftText}`, 'Sei il Grande Archivista di Candlekeep.', schema);
+    return actionResponse(res);
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileConsolidateLoreEntry(entryId: string) {
+  try {
+    const db = await getMobileDb();
+    const entry = db.LoreEntry.find((l) => l.id === entryId);
+    if (!entry) throw new Error('Voce non trovata.');
+    const prompt = `Consolida e pulisci la voce di Lore "${entry.title}":\n\n${entry.content}`;
+    const cleaned = await runMobileAi('IMPORT', prompt, 'Sei il Grande Archivista di Candlekeep.');
+    entry.content = formatNarrativeText(cleaned);
+    entry.updatedAt = new Date().toISOString();
+    await persistMobileTables('LoreEntry');
+    return actionResponse({ success: true, content: entry.content });
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileSynthesizeInbox(campaignId: string) {
+  try {
+    const db = await getMobileDb();
+    const inboxNotes = db.LoreEntry.filter((l) => l.campaignId === campaignId && l.status === 'inbox');
+    if (inboxNotes.length === 0) return actionResponse({ success: true, planSummary: 'Nessuna nota in inbox.', newCount: 0, updateCount: 0, processedNotesCount: 0 });
+
+    const combined = inboxNotes.map((n) => `### ${n.title}\n${n.content}`).join('\n\n---\n\n');
+    const prompt = `Sintetizza queste note di inbox in dossier di Lore ufficiali per la campagna:\n\n${combined}`;
+    const text = await runMobileAi('IMPORT', prompt, 'Sei il Grande Archivista.');
+
+    const newId = makeUuid();
+    const now = new Date().toISOString();
+    db.LoreEntry.push({
+      id: newId,
+      campaignId,
+      title: 'Sintesi Note di Sessione',
+      category: 'cronaca',
+      subtitle: 'Sintesi Inbox',
+      content: formatNarrativeText(text),
+      tags: 'sintesi, inbox',
+      status: 'canonical',
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    db.LoreEntry = db.LoreEntry.filter((l) => l.campaignId !== campaignId || l.status !== 'inbox');
+    await persistMobileTables('LoreEntry');
+
+    return actionResponse({
+      success: true,
+      planSummary: 'Sintesi inbox completata con successo.',
+      newCount: 1,
+      updateCount: 0,
+      processedNotesCount: inboxNotes.length,
+    });
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileCatalogHandbook(input: any) {
+  try {
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        monsters: { type: 'ARRAY', items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, armorClass: { type: 'STRING' }, hitPoints: { type: 'STRING' }, challenge: { type: 'STRING' }, description: { type: 'STRING' } } } },
+        items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, type: { type: 'STRING' }, rarity: { type: 'STRING' }, description: { type: 'STRING' }, cost: { type: 'STRING' } } } },
+        spells: { type: 'ARRAY', items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, level: { type: 'STRING' }, school: { type: 'STRING' }, description: { type: 'STRING' } } } },
+      },
+    };
+    const contents: any = input?.photoDataUri
+      ? [
+          {
+            inlineData: {
+              mimeType: input.photoDataUri.match(/^data:([^;]+);/)?.[1] || 'image/jpeg',
+              data: input.photoDataUri.replace(/^data:[^;]+;base64,/, ''),
+            },
+          },
+          `Cataloga gli elementi di D&D 5e presenti in questa pagina/immagine (manuale: ${input.sourceManual || 'Standard'}, filtro: ${input.targetContentType || 'all'}).`,
+        ]
+      : `Cataloghiamo questo testo di D&D 5e:\n\n${input?.content || input}`;
+    const res = await runMobileAi('IMPORT', contents, 'Sei il Grande Bibliotecario di Candlekeep.', schema);
+    return actionResponse(res);
+  } catch (e: any) {
+    return actionResponse(null, e.message);
+  }
+}
+
+export async function mobileCatalogHandbookNew(input: any) {
+  return mobileCatalogHandbook(input);
+}
+
+export async function mobileParsePdf(base64Data: string, mimeType: string = 'application/pdf') {
+  try {
+    const res = await runMobileAi('IMPORT', [
+      {
+        inlineData: {
+          mimeType,
+          data: base64Data,
+        },
+      },
+      'Trascrivi fedelmente e in modo dettagliato tutto il testo contenuto in questo documento o immagine di D&D 5e.',
+    ]);
+    return actionResponse(res || 'Testo estratto con successo.');
+  } catch (e: any) {
+    return actionResponse(null, e?.message || 'Errore parsing PDF/Immagine');
+  }
+}
+
+export async function mobileReconstructCompendiumFromCampaign(campaignId: string) {
+  try {
+    const db = await getMobileDb();
+    const sessions = db.Session.filter((s) => s.campaignId === campaignId || s.campaignId === 'system');
+    const arcs = db.StoryArc.filter((a) => a.campaignId === campaignId || a.campaignId === 'system');
+    const lore = db.LoreEntry.filter((l) => l.campaignId === campaignId || l.campaignId === 'system');
+    const rewards = db.Reward.filter((r) => r.campaignId === campaignId);
+
+    if (!sessions.length && !arcs.length && !lore.length && !rewards.length) {
+      return actionResponse(
+        null,
+        'Nessuna sessione, quest, arco narrativo o voce di lore trovata nella campagna da cui ricostruire i dati.'
+      );
+    }
+
+    const aggregatedText = [
+      ...sessions.map((s) => `[SESSIONE: ${s.title}]\nNote: ${s.notes || ''}`),
+      ...arcs.map((a) => `[ARCO NARRATIVO: ${a.title}]\nDescrizione: ${a.summary || ''}`),
+      ...lore.map((l) => `[LORE: ${l.title}]\nContenuto: ${l.content || ''}`),
+      ...rewards.map((r) => `[RICOMPENSA: ${r.name}]\nDescrizione: ${r.description || ''}`),
+    ]
+      .join('\n\n---\n\n')
+      .slice(0, 30000);
+
+    const norm = (s: string) => String(s || '').trim().toLowerCase();
+    const existingNpcs = new Set(db.Npc.filter((n) => n.campaignId === campaignId || n.campaignId === 'system').map((n) => norm(n.name)));
+    const existingItems = new Set(db.MagicItem.filter((i) => i.campaignId === campaignId || i.campaignId === 'system').map((i) => norm(i.name)));
+    const existingMonsters = new Set(db.Monster.filter((m) => m.campaignId === campaignId || m.campaignId === 'system').map((m) => norm(m.name)));
+    const existingSpells = new Set(db.CustomSpell.filter((s) => s.campaignId === campaignId || s.campaignId === 'system').map((s) => norm(s.name)));
+
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        npcs: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              name: { type: 'STRING' },
+              race: { type: 'STRING' },
+              gender: { type: 'STRING' },
+              alignment: { type: 'STRING' },
+              role: { type: 'STRING' },
+              description: { type: 'STRING' },
+              location: { type: 'STRING' },
+              personality: { type: 'STRING' },
+              inventory: { type: 'STRING' },
+            },
+          },
+        },
+        items: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              name: { type: 'STRING' },
+              type: { type: 'STRING' },
+              rarity: { type: 'STRING' },
+              attunement: { type: 'STRING' },
+              cost: { type: 'STRING' },
+              description: { type: 'STRING' },
+              properties: { type: 'STRING' },
+            },
+          },
+        },
+        monsters: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              name: { type: 'STRING' },
+              type: { type: 'STRING' },
+              challengeRating: { type: 'STRING' },
+              hitPoints: { type: 'STRING' },
+              armorClass: { type: 'STRING' },
+              description: { type: 'STRING' },
+            },
+          },
+        },
+        spells: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              name: { type: 'STRING' },
+              level: { type: 'STRING' },
+              school: { type: 'STRING' },
+              castingTime: { type: 'STRING' },
+              range: { type: 'STRING' },
+              components: { type: 'STRING' },
+              duration: { type: 'STRING' },
+              description: { type: 'STRING' },
+            },
+          },
+        },
+      },
+    };
+
+    const prompt = `Sei un Dungeon Master esperto di D&D 5e.\nAnalizza il seguente testo estratto dalla campagna e identifica tutti i PNG, Oggetti, Mostri e Incantesimi menzionati.\n\nTESTO CAMPAGNA:\n${aggregatedText}`;
+    const parsed = await runMobileAi('EXTRACTION', prompt, undefined, schema);
+    const now = new Date().toISOString();
+    let npcsCount = 0;
+    let itemsCount = 0;
+    let monstersCount = 0;
+    let spellsCount = 0;
+
+    if (Array.isArray(parsed?.npcs)) {
+      for (const npc of parsed.npcs) {
+        if (!npc?.name || existingNpcs.has(norm(npc.name))) continue;
+        existingNpcs.add(norm(npc.name));
+        db.Npc.push({
+          id: makeUuid(),
+          campaignId,
+          name: npc.name,
+          role: npc.role || 'PNG Quest',
+          race: npc.race || 'Umano',
+          gender: npc.gender || 'Sconosciuto',
+          alignment: npc.alignment || 'Neutrale',
+          description: npc.description || '',
+          location: npc.location || 'Varie',
+          personality: npc.personality || '',
+          inventory: npc.inventory || '',
+          createdAt: now,
+          updatedAt: now,
+        });
+        npcsCount++;
+      }
+    }
+    if (Array.isArray(parsed?.items)) {
+      for (const item of parsed.items) {
+        if (!item?.name || existingItems.has(norm(item.name))) continue;
+        existingItems.add(norm(item.name));
+        db.MagicItem.push({
+          id: makeUuid(),
+          campaignId,
+          name: item.name,
+          type: item.type || 'Oggetto Magico',
+          rarity: item.rarity || 'Raro',
+          attunement: item.attunement || 'No',
+          cost: item.cost || '100 mo',
+          description: item.description || '',
+          properties: item.properties || '',
+          createdAt: now,
+          updatedAt: now,
+        });
+        itemsCount++;
+      }
+    }
+    if (Array.isArray(parsed?.monsters)) {
+      for (const m of parsed.monsters) {
+        if (!m?.name || existingMonsters.has(norm(m.name))) continue;
+        existingMonsters.add(norm(m.name));
+        db.Monster.push({
+          id: makeUuid(),
+          campaignId,
+          name: m.name,
+          type: m.type || 'Umanoide',
+          challengeRating: m.challengeRating || '1',
+          hitPoints: m.hitPoints || '30',
+          armorClass: m.armorClass || '13',
+          description: m.description || '',
+          createdAt: now,
+          updatedAt: now,
+        });
+        monstersCount++;
+      }
+    }
+    if (Array.isArray(parsed?.spells)) {
+      for (const s of parsed.spells) {
+        if (!s?.name || existingSpells.has(norm(s.name))) continue;
+        existingSpells.add(norm(s.name));
+        db.CustomSpell.push({
+          id: makeUuid(),
+          campaignId,
+          name: s.name,
+          level: s.level || '1° Livello',
+          school: s.school || 'Invocazione',
+          castingTime: s.castingTime || '1 azione',
+          range: s.range || '18 metri',
+          components: s.components || 'V, S',
+          duration: s.duration || 'Istantanea',
+          description: s.description || '',
+          createdAt: now,
+          updatedAt: now,
+        });
+        spellsCount++;
+      }
+    }
+
+    await persistMobileTables(['Npc', 'MagicItem', 'Monster', 'CustomSpell']);
+    const total = npcsCount + itemsCount + monstersCount + spellsCount;
+    const message =
+      total > 0
+        ? `Ricostruzione completata con successo! Ricreati: ${npcsCount} PNG, ${itemsCount} Oggetti/Armi, ${monstersCount} Mostri e ${spellsCount} Incantesimi.`
+        : 'Tutti gli elementi citati nelle quest e nella storia risultano già presenti nel database.';
+    return actionResponse({
+      message,
+      counts: { npcs: npcsCount, items: itemsCount, monsters: monstersCount, spells: spellsCount },
+    });
+  } catch (e: any) {
+    return actionResponse(null, e?.message || 'Errore durante la ricostruzione compendio');
+  }
+}
+

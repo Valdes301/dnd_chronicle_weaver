@@ -1,0 +1,23 @@
+﻿2026-11-20T11:36:06.2395332Z Post job cleanup.
+2026-11-20T11:36:06.4465174Z ##[group]Generating build summary
+2026-11-20T11:36:06.4465866Z exporting build record to /home/runner/work/_temp/docker-actions-toolkit-5VcAZc/export
+2026-11-20T11:36:06.4477236Z (node:6813) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-20T11:36:06.4480107Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-20T11:36:06.6563808Z [command]/usr/bin/docker buildx history export --builder builder-0505b291-9426-4940-8d20-093b134cb3a3 --output /home/runner/work/_temp/docker-actions-toolkit-5VcAZc/export/Valdes301~dev_dnd_chronicle-weaver~W7740V.dockerbuild w7740v885avufiwdlw5cpblqr --finalize
+2026-11-20T11:36:06.8409167Z Build record written to /home/runner/work/_temp/docker-actions-toolkit-5VcAZc/export/Valdes301~dev_dnd_chronicle-weaver~W7740V.dockerbuild (37.35 KB)
+2026-11-20T11:36:06.8430002Z Uploading Valdes301~dev_dnd_chronicle-weaver~W7740V.dockerbuild to blob storage
+2026-11-20T11:36:07.0350877Z Beginning upload of artifact content to blob storage
+2026-11-20T11:36:07.0425037Z (node:6813) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-11-20T11:36:07.0431175Z Uploaded bytes 38250
+2026-11-20T11:36:07.1064467Z Finished uploading artifact content to blob storage!
+2026-11-20T11:36:07.1084678Z SHA256 hash of uploaded artifact is a5110667194e58aca62fe8b999a84573eb0ded28badb6fa5679da515c864b4b2
+2026-11-20T11:36:07.1093238Z Finalizing artifact upload
+2026-11-20T11:36:07.4915860Z Artifact successfully finalized (14625795742)
+2026-11-20T11:36:07.4917483Z Artifact download URL: https://github.com/Valdes301/dev_dnd_chronicle-weaver/actions/runs/44726641992/artifacts/14625795742
+2026-11-20T11:36:07.4944184Z Writing summary
+2026-11-20T11:36:07.4954669Z ##[endgroup]
+2026-11-20T11:36:07.4955591Z ##[group]Removing temp folder /home/runner/work/_temp/docker-actions-toolkit-uItyfz
+2026-11-20T11:36:07.4956658Z ##[endgroup]
+2026-11-20T11:36:07.4957359Z ##[group]Post cache
+2026-11-20T11:36:07.4957870Z State not set
+2026-11-20T11:36:07.4958515Z ##[endgroup]

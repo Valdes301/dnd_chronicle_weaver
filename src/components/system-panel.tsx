@@ -1,0 +1,492 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import type { CampaignWithRelations } from '@/lib/types';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Switch } from '@/components/ui/switch';
+import { Label } from '@/components/ui/label';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
+import {
+  BookOpen,
+  Cpu,
+  Database,
+  Download,
+  Hammer,
+  Image as ImageIcon,
+  KeyRound,
+  Lock,
+  Palette,
+  PanelLeft,
+  Plus,
+  QrCode,
+  ShieldCheck,
+  Sliders,
+  Sparkles,
+  Upload,
+} from 'lucide-react';
+import { SettingsView } from './settings-view';
+import { HomebrewCompendium } from './homebrew-compendium';
+import { BackgroundCustomizer } from './background-customizer';
+import { SystemLogsViewer } from './system-logs-viewer';
+import { AssetList } from './asset-list';
+import { SystemAssetsTools } from './system-assets-tools';
+import { SystemMaintenanceTools } from './system-maintenance-tools';
+import { AppGuideView } from './app-guide-view';
+import { isPinConfigured, setIsLocked } from '@/lib/pin-storage';
+import { useToast } from '@/hooks/use-toast';
+import { PlayerPermissionsMatrix } from './player-permissions-matrix';
+import { LiveTableHostPanel } from './live-table-host-panel';
+import * as actions from '@/lib/platform/client-actions';
+
+type SystemTabId =
+  | 'control'
+  | 'ai'
+  | 'live'
+  | 'assets'
+  | 'backgrounds'
+  | 'maintenance'
+  | 'homebrew'
+  | 'logs'
+  | 'guide';
+
+type SystemPanelProps = {
+  campaign: CampaignWithRelations;
+  onOpenPinConfig: () => void;
+  onBackupData: () => void;
+  onBackupImages: () => void;
+  onNewCampaign: () => void;
+};
+
+export function SystemPanel({
+  campaign,
+  onOpenPinConfig,
+  onBackupData,
+  onBackupImages,
+  onNewCampaign,
+}: SystemPanelProps) {
+  const [activeTab, setActiveTab] = useState<SystemTabId>('control');
+  const [assetsRefreshKey, setAssetsRefreshKey] = useState(0);
+  const [pinReady, setPinReady] = useState(false);
+  const { toast } = useToast();
+  const [autoCloseSidebar, setAutoCloseSidebar] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      const stored = localStorage.getItem('dnd_auto_close_sidebar');
+      if (stored !== null) return stored === 'true';
+    }
+    return true;
+  });
+
+  useEffect(() => {
+    setPinReady(isPinConfigured());
+    actions
+      .getAppSettingAction('autoCloseSidebar', 'true')
+      .then((res) => {
+        if (res && res.success && res.data) {
+          const val = res.data !== 'false';
+          setAutoCloseSidebar(val);
+          localStorage.setItem('dnd_auto_close_sidebar', val ? 'true' : 'false');
+        }
+      })
+      .catch(() => {});
+
+    const handleSettingChange = (e: any) => {
+      if (e.detail?.key === 'autoCloseSidebar') {
+        const val = e.detail?.value !== 'false';
+        setAutoCloseSidebar(val);
+        localStorage.setItem('dnd_auto_close_sidebar', val ? 'true' : 'false');
+      }
+    };
+    const handlePinChange = () => {
+      setPinReady(isPinConfigured());
+    };
+    window.addEventListener('dnd-setting-changed', handleSettingChange);
+    window.addEventListener('dnd-pin-config-changed', handlePinChange);
+    window.addEventListener('dnd-pin-changed', handlePinChange);
+    return () => {
+      window.removeEventListener('dnd-setting-changed', handleSettingChange);
+      window.removeEventListener('dnd-pin-config-changed', handlePinChange);
+      window.removeEventListener('dnd-pin-changed', handlePinChange);
+    };
+  }, []);
+
+  const handleQuickLock = () => {
+    if (isPinConfigured()) {
+      setIsLocked(true);
+      toast({ title: 'Schermo Sigillato', description: 'Inserisci il PIN per riprendere.' });
+    } else {
+      onOpenPinConfig();
+    }
+  };
+
+  return (
+    <div className="space-y-6 pb-10">
+      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as SystemTabId)} className="w-full">
+        {/* Griglia ordinata 3x3 su desktop/tablet (2 colonne su smartphone) — nessuna scheda orfana */}
+        <TabsList className="grid grid-cols-2 sm:grid-cols-3 w-full h-auto bg-neutral-900/80 p-1.5 border border-border/50 rounded-xl mb-6 gap-1.5">
+          <TabsTrigger
+            id="tab-system-control"
+            value="control"
+            className="w-full min-h-[44px] py-2 px-3 flex items-center justify-center gap-2 rounded-lg data-[state=active]:bg-primary/20 data-[state=active]:text-primary font-medium text-xs sm:text-sm whitespace-nowrap transition-colors"
+          >
+            <Sliders className="h-4 w-4 shrink-0" />
+            <span className="truncate">Generale &amp; Backup</span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            id="tab-system-ai"
+            value="ai"
+            className="w-full min-h-[44px] py-2 px-3 flex items-center justify-center gap-2 rounded-lg data-[state=active]:bg-sky-600/25 data-[state=active]:text-sky-200 font-medium text-xs sm:text-sm whitespace-nowrap transition-colors"
+          >
+            <KeyRound className="h-4 w-4 shrink-0 text-sky-400" />
+            <span className="truncate">IA &amp; Chiavi API</span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            id="tab-system-live"
+            value="live"
+            className="w-full min-h-[44px] py-2 px-3 flex items-center justify-center gap-2 rounded-lg data-[state=active]:bg-emerald-600/25 data-[state=active]:text-emerald-200 font-medium text-xs sm:text-sm whitespace-nowrap transition-colors"
+          >
+            <QrCode className="h-4 w-4 shrink-0 text-emerald-400" />
+            <span className="truncate">Tavolo Live &amp; Giocatori</span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            id="tab-system-assets"
+            value="assets"
+            className="w-full min-h-[44px] py-2 px-3 flex items-center justify-center gap-2 rounded-lg data-[state=active]:bg-sky-600/20 data-[state=active]:text-sky-300 font-medium text-xs sm:text-sm whitespace-nowrap transition-colors"
+          >
+            <ImageIcon className="h-4 w-4 shrink-0 text-sky-400" />
+            <span className="truncate">Immagini &amp; Asset</span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            id="tab-system-backgrounds"
+            value="backgrounds"
+            className="w-full min-h-[44px] py-2 px-3 flex items-center justify-center gap-2 rounded-lg data-[state=active]:bg-amber-600/25 data-[state=active]:text-amber-200 font-medium text-xs sm:text-sm whitespace-nowrap transition-colors"
+          >
+            <Palette className="h-4 w-4 shrink-0 text-amber-400" />
+            <span className="truncate">Sfondi &amp; Tema</span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            id="tab-system-maintenance"
+            value="maintenance"
+            className="w-full min-h-[44px] py-2 px-3 flex items-center justify-center gap-2 rounded-lg data-[state=active]:bg-rose-600/20 data-[state=active]:text-rose-300 font-medium text-xs sm:text-sm whitespace-nowrap transition-colors"
+          >
+            <Database className="h-4 w-4 shrink-0 text-rose-400" />
+            <span className="truncate">Database &amp; Manutenzione</span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            id="tab-system-homebrew"
+            value="homebrew"
+            className="w-full min-h-[44px] py-2 px-3 flex items-center justify-center gap-2 rounded-lg data-[state=active]:bg-primary/20 data-[state=active]:text-primary font-medium text-xs sm:text-sm whitespace-nowrap transition-colors"
+          >
+            <Hammer className="h-4 w-4 shrink-0" />
+            <span className="truncate">Compendio Homebrew</span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            id="tab-system-logs"
+            value="logs"
+            className="w-full min-h-[44px] py-2 px-3 flex items-center justify-center gap-2 rounded-lg data-[state=active]:bg-amber-600/25 data-[state=active]:text-amber-200 font-medium text-xs sm:text-sm whitespace-nowrap transition-colors"
+          >
+            <Cpu className="h-4 w-4 shrink-0 text-amber-400" />
+            <span className="truncate">Log &amp; Errori</span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            id="tab-system-guide"
+            value="guide"
+            className="w-full min-h-[44px] py-2 px-3 flex items-center justify-center gap-2 rounded-lg data-[state=active]:bg-emerald-600/25 data-[state=active]:text-emerald-200 font-medium text-xs sm:text-sm whitespace-nowrap transition-colors col-span-2 sm:col-span-1"
+          >
+            <BookOpen className="h-4 w-4 shrink-0 text-emerald-400" />
+            <span className="truncate">Guida Completa</span>
+          </TabsTrigger>
+        </TabsList>
+
+        {/* TAB 1: Generale & Backup */}
+        <TabsContent value="control" className="space-y-6 mt-0">
+          {/* Riga 1: Interfaccia Sidebar + Sicurezza PIN (2 colonne bilanciate) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+            <Card className="bg-card/75 border-border/80 flex flex-col justify-between">
+              <CardHeader className="p-4 sm:p-5 pb-3">
+                <CardTitle className="text-base font-headline flex items-center gap-2 text-foreground">
+                  <PanelLeft className="h-5 w-5 text-primary shrink-0" />
+                  <span>Interfaccia &amp; Sidebar</span>
+                </CardTitle>
+                <CardDescription className="text-xs leading-relaxed">
+                  Regola la chiusura automatica del menu laterale quando clicchi o tocchi fuori su PC e tablet.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="p-4 sm:p-5 pt-0">
+                <div className="flex items-center justify-between gap-4 p-3 rounded-lg bg-stone-900/60 border border-stone-800">
+                  <div className="space-y-0.5 min-w-0">
+                    <Label
+                      htmlFor="system-control-auto-close-sidebar"
+                      className="text-xs sm:text-sm font-medium text-foreground cursor-pointer"
+                    >
+                      Chiusura automatica sidebar
+                    </Label>
+                    <p className="text-[11px] text-muted-foreground">
+                      {autoCloseSidebar
+                        ? 'Attiva · si chiude automaticamente al tocco esterno.'
+                        : 'Disattivata · resta aperta fino a chiusura manuale.'}
+                    </p>
+                  </div>
+                  <Switch
+                    id="system-control-auto-close-sidebar"
+                    checked={autoCloseSidebar}
+                    onCheckedChange={(checked) => {
+                      setAutoCloseSidebar(checked);
+                      localStorage.setItem('dnd_auto_close_sidebar', checked.toString());
+                      actions.setAppSettingAction('autoCloseSidebar', checked.toString());
+                      window.dispatchEvent(
+                        new CustomEvent('dnd-setting-changed', {
+                          detail: { key: 'autoCloseSidebar', value: checked.toString() },
+                        })
+                      );
+                      toast({
+                        title: checked ? 'Chiusura Automatica Attivata' : 'Chiusura Automatica Disattivata',
+                      });
+                    }}
+                  />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="bg-card/75 border-border/80 flex flex-col justify-between">
+              <CardHeader className="p-4 sm:p-5 pb-3">
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="text-base font-headline flex items-center gap-2 text-foreground">
+                    <Lock className="h-5 w-5 text-amber-400 shrink-0" />
+                    <span>Protezione Schermo (PIN)</span>
+                  </CardTitle>
+                  <span
+                    className={
+                      pinReady
+                        ? 'text-xs font-semibold text-emerald-400'
+                        : 'text-xs font-medium text-muted-foreground'
+                    }
+                  >
+                    {pinReady ? 'PIN Attivo' : 'Non impostato'}
+                  </span>
+                </div>
+                <CardDescription className="text-xs leading-relaxed">
+                  Blocca l&apos;app con PIN a 4 cifre e timer di inattività per proteggere appunti e trame dal tavolo.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="p-4 sm:p-5 pt-0">
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <Button
+                    type="button"
+                    onClick={handleQuickLock}
+                    variant="secondary"
+                    className="flex-1 h-10 text-xs font-semibold gap-2"
+                  >
+                    <Lock className="h-4 w-4 text-amber-400 shrink-0" />
+                    <span>Sigilla Schermo</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={onOpenPinConfig}
+                    variant="outline"
+                    className="flex-1 h-10 text-xs font-semibold gap-2"
+                  >
+                    <KeyRound className="h-4 w-4 text-primary shrink-0" />
+                    <span>{pinReady ? 'Modifica PIN & Timer' : 'Configura PIN'}</span>
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Riga 2: Backup & Ripristino (3 colonne uniformi) */}
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-primary uppercase tracking-wider">
+              <Database className="h-4 w-4 text-primary shrink-0" />
+              <span>Backup &amp; Ripristino Campagna</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-stretch">
+              <Card className="bg-card/75 border-border/80 flex flex-col justify-between">
+                <CardHeader className="p-4 pb-3">
+                  <CardTitle className="text-sm font-headline flex items-center gap-2 text-foreground">
+                    <Download className="h-4 w-4 text-primary shrink-0" />
+                    <span>Backup Dati (JSON)</span>
+                  </CardTitle>
+                  <CardDescription className="text-xs leading-relaxed">
+                    Esporta cronache, personaggi, PNG, magie, mostri e impostazioni del database.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="p-4 pt-0">
+                  <Button onClick={onBackupData} variant="secondary" className="w-full h-10 text-xs font-semibold gap-2">
+                    <Download className="h-4 w-4 shrink-0" />
+                    <span>Scarica Backup Dati</span>
+                  </Button>
+                </CardContent>
+              </Card>
+
+              <Card className="bg-card/75 border-border/80 flex flex-col justify-between">
+                <CardHeader className="p-4 pb-3">
+                  <CardTitle className="text-sm font-headline flex items-center gap-2 text-foreground">
+                    <ImageIcon className="h-4 w-4 text-sky-400 shrink-0" />
+                    <span>Backup Immagini</span>
+                  </CardTitle>
+                  <CardDescription className="text-xs leading-relaxed">
+                    Esporta ritratti, mappe e illustrazioni salvate in un file pacchetto separato.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="p-4 pt-0">
+                  <Button onClick={onBackupImages} variant="secondary" className="w-full h-10 text-xs font-semibold gap-2">
+                    <ImageIcon className="h-4 w-4 shrink-0" />
+                    <span>Scarica Immagini</span>
+                  </Button>
+                </CardContent>
+              </Card>
+
+              <Card className="bg-card/75 border-border/80 flex flex-col justify-between">
+                <CardHeader className="p-4 pb-3">
+                  <CardTitle className="text-sm font-headline flex items-center gap-2 text-foreground">
+                    <Upload className="h-4 w-4 text-emerald-400 shrink-0" />
+                    <span>Ripristina Backup</span>
+                  </CardTitle>
+                  <CardDescription className="text-xs leading-relaxed">
+                    Importa un file JSON di dati (e successivamente quello delle immagini) su questo dispositivo.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="p-4 pt-0">
+                  <Button
+                    asChild
+                    variant="outline"
+                    className="w-full h-10 text-xs font-semibold gap-2 cursor-pointer"
+                  >
+                    <label
+                      htmlFor="restore-backup-input"
+                      className="cursor-pointer flex items-center justify-center gap-2 w-full h-full"
+                    >
+                      <Upload className="h-4 w-4 shrink-0" />
+                      <span>Carica File Backup</span>
+                    </label>
+                  </Button>
+                </CardContent>
+              </Card>
+            </div>
+          </div>
+
+          {/* Riga 3: Nuova Campagna + Scorciatoie rapide proporzionate */}
+          <Card className="bg-card/75 border-border/80">
+            <CardContent className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h4 className="text-base font-headline flex items-center gap-2 text-foreground">
+                  <Sparkles className="h-4 w-4 text-primary shrink-0" />
+                  <span>Crea Nuova Campagna</span>
+                </h4>
+                <p className="text-xs text-muted-foreground">
+                  Avvia la procedura guidata per creare o generare una nuova campagna. Quella attuale resta salvata.
+                </p>
+              </div>
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button variant="outline" className="h-10 px-4 text-xs font-semibold gap-2 shrink-0">
+                    <Plus className="h-4 w-4 text-primary" />
+                    <span>Nuova Campagna</span>
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent className="w-[95vw] max-w-md">
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Creare una Nuova Campagna?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      Verrai portato alla schermata di creazione guidata. La campagna attuale non verrà modificata.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Annulla</AlertDialogCancel>
+                    <AlertDialogAction onClick={onNewCampaign}>Continua</AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* TAB 2: IA & Chiavi API (Globale + 6 Sezioni + Quote + Modelli) */}
+        <TabsContent value="ai" className="mt-0">
+          <SettingsView campaignId={campaign.id} />
+        </TabsContent>
+
+        {/* TAB 3: Tavolo Live, QR & Visibilità Schede Giocatori */}
+        <TabsContent value="live" className="space-y-6 mt-0">
+          <LiveTableHostPanel campaignId={campaign.id} />
+          <Card className="bg-card/75 border border-amber-900/40 p-4 sm:p-6">
+            <CardHeader className="px-0 pt-0 pb-4">
+              <CardTitle className="text-lg font-headline font-bold text-amber-200 flex items-center gap-2">
+                <ShieldCheck className="h-5 w-5 text-amber-400" />
+                <span>Controllo Visibilità Schede Giocatore</span>
+              </CardTitle>
+              <CardDescription className="text-xs text-muted-foreground">
+                Scegli quali strumenti e sezioni sono visibili o oscurati per i giocatori quando l&apos;app è in Modalità Giocatore.
+              </CardDescription>
+            </CardHeader>
+            <PlayerPermissionsMatrix campaignId={campaign.id} />
+          </Card>
+        </TabsContent>
+
+        {/* TAB 4: Immagini & Asset */}
+        <TabsContent value="assets" className="space-y-6 mt-0">
+          <SystemAssetsTools onChanged={() => setAssetsRefreshKey((k) => k + 1)} />
+          <Card className="bg-card/75 border-border/80">
+            <CardHeader className="p-4 sm:p-5 pb-3">
+              <CardTitle className="text-base font-headline flex items-center gap-2 text-foreground">
+                <ImageIcon className="h-5 w-5 text-sky-400 shrink-0" />
+                <span>Archivio File Immagini su Disco</span>
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Cerca immagini salvate, trova eventuali file orfani non più collegati o rimuovi singoli asset.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-4 sm:p-5 pt-0">
+              <AssetList key={assetsRefreshKey} />
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* TAB 5: Sfondi & Tema */}
+        <TabsContent value="backgrounds" className="mt-0">
+          <BackgroundCustomizer />
+        </TabsContent>
+
+        {/* TAB 6: Database & Manutenzione */}
+        <TabsContent value="maintenance" className="mt-0">
+          <SystemMaintenanceTools campaign={campaign} />
+        </TabsContent>
+
+        {/* TAB 7: Compendio Homebrew */}
+        <TabsContent value="homebrew" className="mt-0">
+          <HomebrewCompendium campaign={campaign} />
+        </TabsContent>
+
+        {/* TAB 8: Log & Errori */}
+        <TabsContent value="logs" className="mt-0">
+          <SystemLogsViewer />
+        </TabsContent>
+
+        {/* TAB 9: Guida Completa */}
+        <TabsContent value="guide" className="mt-0">
+          <AppGuideView />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}

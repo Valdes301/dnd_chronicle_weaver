@@ -1,0 +1,97 @@
+name: Build Android App (APK & AAB)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Versione app (es. 1.0.0)'
+        required: false
+        default: '1.0.0'
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+
+jobs:
+  android-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout codice
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: platform-tools platforms;android-34 build-tools;34.0.0
+
+      - name: Installa dipendenze npm
+        run: npm install --legacy-peer-deps
+
+      - name: Export statico Next.js per Mobile
+        run: npm run build:mobile
+
+      - name: Prepara e sincronizza Capacitor Android
+        env:
+          APP_VERSION_CODE: ${{ github.run_number }}
+          APP_VERSION_NAME: ${{ github.event.inputs.version_name || (github.ref_type == 'tag' && github.ref_name) || format('1.0.{0}', github.run_number) }}
+        run: node scripts/setup-capacitor-android.mjs
+
+      - name: Verifica eventuale Keystore Release
+        id: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android/app/release-keystore.jks
+            echo "has_keystore=true" >> $GITHUB_OUTPUT
+          else
+            echo "has_keystore=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Compila APK Debug (pronto per installazione diretta)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Compila APK & AAB Release (se Keystore configurato)
+        if: steps.keystore.outputs.has_keystore == 'true'
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: release-keystore.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          APP_VERSION_CODE: ${{ github.run_number }}
+          APP_VERSION_NAME: ${{ github.event.inputs.version_name || (github.ref_type == 'tag' && github.ref_name) || format('1.0.{0}', github.run_number) }}
+        run: ./gradlew assembleRelease bundleRelease
+
+      - name: Carica APK Debug Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tessitore-android-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+
+      - name: Carica Release APK & Play Store AAB Artifact
+        if: steps.keystore.outputs.has_keystore == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tessitore-android-release
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/bundle/release/*.aab

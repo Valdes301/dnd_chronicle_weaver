@@ -1,0 +1,325 @@
+'use server';
+
+import db, { dbPath, getAppSetting, setAppSetting, logApiUsage, ensureSystemCampaignRow } from '@/lib/db';
+import { testGeminiModel, getGenAI, safeGenerateContent, getActiveFlashModel } from '@/ai/genai-client';
+import { updateGenkitActiveModel } from '@/ai/genkit';
+import { initializeCampaign as initializeCampaignFlow } from '@/ai/flows/initialize-campaign';
+import { extractEntities as extractEntitiesFlow } from '@/ai/flows/extract-entities';
+import { generateNextSession as generateNextSessionFlow } from '@/ai/flows/generate-next-session';
+import { summarizeCampaign as summarizeCampaignFlow } from '@/ai/flows/summarize-campaign';
+import { summarizeArc as summarizeArcFlow } from '@/ai/flows/summarize-arc-flow';
+import { generateMap as generateMapFlow, type GenerateMapInput } from '@/ai/flows/generate-map';
+import { routeAndCatalogContent } from '@/ai/flows/extractors/catalog-router';
+import { generateShop as generateShopFlow } from '@/ai/flows/generate-shop';
+import { generateLocation as generateLocationFlow } from '@/ai/flows/generate-location';
+import { generateNpc as generateNpcFlow } from '@/ai/flows/generate-npc';
+import { generateCombat as generateCombatFlow } from '@/ai/flows/generate-combat';
+import { generateTreasure as generateTreasureFlow } from '@/ai/flows/generate-treasure';
+import { quickImprov as quickImprovFlow } from '@/ai/flows/quick-improv';
+import { updateNpcIdentity as updateNpcIdentityFlow } from '@/ai/flows/update-npc-identity';
+import { deepNpcElaboration as deepNpcElaborationFlow } from '@/ai/flows/deep-npc-elaboration';
+import { extractLore } from '@/ai/flows/extract-lore';
+import { expandLore, refineLoreDraft } from '@/ai/flows/expand-lore';
+import { consolidateAndDeduplicateLore, synthesizeInboxNotes } from '@/ai/flows/consolidate-lore';
+import { formatNarrativeText, formatTitleOrTag, sanitizeMonsterType, cleanAiHallucinatoryLoops } from '@/lib/formatter';
+import { extractBaseName, normalizeCompendiumName, actionResponse } from '@/lib/utils';
+import { logAiError } from '@/lib/ai-logger';
+import type { Session, CampaignWithRelations, Campaign, MagicItem, Monster, PlayerCharacter, Spell, Skill, LetterPreset, Shop, WorldLocation, Npc, NpcDetails, Combat, CombatDetails, GenerateCombatInput, GenerateNpcInput, GenerateShopInput, GenerateLocationInput, Reward, GenerateTreasureInput, CharacterEvent, StoryArc, HomebrewRule, ApiStats, LoreEntry, LoreVersion, GranularQuestConfig, PcXpAward, ExistenceConflictResult, BulkImportPayload } from '@/lib/types';
+import { getLevelFromXp } from '@/lib/dnd5e-xp';
+import { randomUUID } from 'crypto';
+import { getBaseMonsters, getBaseItems, getBaseSpells, getBaseSkills } from '@/lib/compendium-data';
+import fs from 'fs';
+import path from 'path';
+import {
+  getAssetDir,
+  deleteAssetFile,
+  saveBase64ImageDirectly,
+  isModelExhausted,
+  markModelExhausted,
+  runAiWithRetry,
+  getActiveHomebrewRulesString,
+  getSystemOverride,
+  getStoredModelsList,
+  getTableCols,
+  ensureValidCampaignId,
+  getSystemJsonPath,
+  readSystemJsonFile,
+  writeSystemJsonFile,
+  SERVICE_ENV_MAP,
+  DEFAULT_PRESET_MODELS,
+  type PresetModelItem
+} from './utils';
+
+export async function savePlayerCharacter(pc: any) {
+    try {
+        const id = pc.id || randomUUID();
+        const now = new Date().toISOString();
+        const rawName = pc.name || 'Personaggio';
+        const formattedName = formatTitleOrTag(rawName);
+
+        let finalImageUrl = pc.imageUrl || null;
+        if (finalImageUrl && finalImageUrl.startsWith('data:image/')) {
+            finalImageUrl = saveBase64ImageDirectly(finalImageUrl, formattedName);
+        }
+        
+        let existingOwnerDeviceId: string | null = null;
+        if (pc.id) {
+            const existing = db.prepare("SELECT imageUrl, ownerDeviceId FROM PlayerCharacter WHERE id = ?").get(pc.id) as { imageUrl: string; ownerDeviceId?: string | null } | undefined;
+            if (existing) {
+                existingOwnerDeviceId = existing.ownerDeviceId || null;
+                if (existing.imageUrl && existing.imageUrl !== finalImageUrl) {
+                    deleteAssetFile(existing.imageUrl);
+                }
+            }
+        }
+
+        const resolvedOwnerDeviceId = pc.ownerDeviceId !== undefined ? (pc.ownerDeviceId || null) : existingOwnerDeviceId;
+
+        const cols = getTableCols('PlayerCharacter');
+        const sheetDataStr = pc.sheetData !== undefined 
+            ? (typeof pc.sheetData === 'object' && pc.sheetData !== null ? JSON.stringify(pc.sheetData) : pc.sheetData) 
+            : null;
+        const d: Record<string, any> = { id, campaignId: pc.campaignId, name: formattedName, race: pc.race ?? null, class: pc.class ?? null, archetype: pc.archetype ?? null, level: pc.level ?? null, hitPoints: pc.hitPoints ?? null, armorClass: pc.armorClass ?? null, strength: pc.strength ?? null, dexterity: pc.dexterity ?? null, constitution: pc.constitution ?? null, intelligence: pc.intelligence ?? null, wisdom: pc.wisdom ?? null, charisma: pc.charisma ?? null, background: pc.background ?? null, imageUrl: finalImageUrl, spells: pc.spells ?? null, traits: pc.traits ?? null, ideals: pc.ideals ?? null, bonds: pc.bonds ?? null, flaws: pc.flaws ?? null, sheetData: sheetDataStr, ownerDeviceId: resolvedOwnerDeviceId, createdAt: pc.createdAt || now, updatedAt: now };
+        const insertCols = Object.keys(d).filter(c => cols.includes(c.toLowerCase()));
+        const placeholders = insertCols.map(() => '?').join(',');
+        const updateSet = insertCols.filter(c => !['id', 'campaignid', 'createdat'].includes(c.toLowerCase())).map(c => `${c}=excluded.${c}`).join(', ');
+        db.prepare(`INSERT INTO PlayerCharacter (${insertCols.join(',')}) VALUES (${placeholders}) ON CONFLICT(id) DO UPDATE SET ${updateSet}`).run(...insertCols.map(c => d[c]));
+
+        if (resolvedOwnerDeviceId) {
+            try {
+                db.prepare(`
+                    UPDATE Device
+                    SET assigned_pc_id = ?,
+                        character_name = COALESCE(NULLIF(?, ''), character_name),
+                        last_active = ?
+                    WHERE id = ?
+                `).run(id, formattedName, now, resolvedOwnerDeviceId);
+            } catch {}
+        }
+
+        return actionResponse({ id, imageUrl: finalImageUrl, ownerDeviceId: resolvedOwnerDeviceId });
+    } catch (e: any) { 
+        return actionResponse(null, e.message); 
+    }
+}
+
+export async function deletePlayerCharacter(id: string) {
+    try {
+        const pc = db.prepare("SELECT imageUrl FROM PlayerCharacter WHERE id = ?").get(id) as { imageUrl: string };
+        if (pc) deleteAssetFile(pc.imageUrl);
+        db.prepare("DELETE FROM CharacterBackpackItem WHERE characterId = ?").run(id);
+        db.prepare("DELETE FROM PlayerCharacter WHERE id = ?").run(id);
+        return actionResponse({ success: true });
+    } catch (e: any) { return actionResponse(null, e.message); }
+}
+
+export async function getCharacterHistory(charId: string) {
+    try {
+        const history = db.prepare(`SELECT e.*, s.session_number as sessionNumber, s.title as sessionTitle FROM CharacterEvent e JOIN Session s ON e.sessionId = s.id WHERE e.characterId = ? ORDER BY e.order_index ASC`).all(charId) as any[];
+        return actionResponse(history);
+    } catch (e: any) { return actionResponse(null, e.message); }
+}
+
+export async function updateCharacterEvent(eventId: string, description: string) {
+    try {
+        db.prepare("UPDATE CharacterEvent SET eventDescription = ? WHERE id = ?").run(description, eventId);
+        return actionResponse({ success: true });
+    } catch (e: any) { return actionResponse(null, e.message); }
+}
+
+export async function deleteCharacterEvent(eventId: string) {
+    try {
+        db.prepare("DELETE FROM CharacterEvent WHERE id = ?").run(eventId);
+        return actionResponse({ success: true });
+    } catch (e: any) { return actionResponse(null, e.message); }
+}
+
+export async function reorderCharacterEvents(orderedIds: string[]) {
+    try {
+        db.transaction(() => {
+            const updateStmt = db.prepare("UPDATE CharacterEvent SET order_index = ? WHERE id = ?");
+            orderedIds.forEach((id, idx) => updateStmt.run(idx, id));
+        })();
+        return actionResponse({ success: true });
+    } catch (e: any) { return actionResponse(null, e.message); }
+}
+
+export async function migrateOldCharacters(campaignId: string, oldData: string) {
+  try {
+    const chars = JSON.parse(oldData);
+    db.transaction(() => {
+      const now = new Date().toISOString();
+      const cols = getTableCols('PlayerCharacter');
+      for (const char of chars) {
+        const id = char.id || randomUUID();
+        const d: Record<string, any> = { id, campaignId, name: char.name, class: char.class, archetype: char.archetype, level: char.level, hitPoints: char.hitPoints, armorClass: char.armorClass, strength: char.strength, dexterity: char.dexterity, constitution: char.constitution, intelligence: char.intelligence, wisdom: char.wisdom, charisma: char.charisma, background: char.background, imageUrl: char.imageUrl, spells: char.spells, traits: char.traits, ideals: char.ideals, bonds: char.bonds, flaws: char.flaws, createdAt: now, updatedAt: now };
+        const insertCols = Object.keys(d).filter(c => cols.includes(c.toLowerCase()));
+        db.prepare(`INSERT OR IGNORE INTO PlayerCharacter (${insertCols.join(',')}) VALUES (${insertCols.map(() => '?').join(',')})`).run(...insertCols.map(c => d[c]));
+      }
+    })();
+    return actionResponse({ success: true });
+  } catch (e: any) { return actionResponse(null, e.message); }
+}
+
+export async function getCharacterBackpackItems(characterId: string) {
+    try {
+        const items = db.prepare("SELECT * FROM CharacterBackpackItem WHERE characterId = ? ORDER BY createdAt DESC").all(characterId);
+        return actionResponse(items);
+    } catch (e: any) {
+        return actionResponse(null, e.message);
+    }
+}
+
+export async function saveCharacterBackpackItem(item: any) {
+    try {
+        const id = item.id || randomUUID();
+        const now = new Date().toISOString();
+        const normalizedQty = Number.isFinite(Number(item.quantity)) ? Math.max(0, Number(item.quantity)) : 1;
+        db.prepare(`
+            INSERT INTO CharacterBackpackItem (id, campaignId, characterId, name, category, rarity, quantity, charges, cost, damage, properties, description, imageUrl, isEquipped, slot, source, createdAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                category = excluded.category,
+                rarity = excluded.rarity,
+                quantity = excluded.quantity,
+                charges = excluded.charges,
+                cost = excluded.cost,
+                damage = excluded.damage,
+                properties = excluded.properties,
+                description = excluded.description,
+                imageUrl = excluded.imageUrl,
+                isEquipped = excluded.isEquipped,
+                slot = excluded.slot
+        `).run(
+            id,
+            item.campaignId,
+            item.characterId,
+            item.name || 'Oggetto',
+            item.category || 'gear',
+            item.rarity || null,
+            normalizedQty,
+            item.charges ?? null,
+            item.cost || null,
+            item.damage || null,
+            item.properties || null,
+            item.description || null,
+            item.imageUrl || null,
+            item.isEquipped ? 1 : 0,
+            item.slot || null,
+            item.source || 'player_added',
+            item.createdAt || now
+        );
+        const saved = db.prepare("SELECT * FROM CharacterBackpackItem WHERE id = ?").get(id);
+        return actionResponse({ id, success: true, item: saved });
+    } catch (e: any) {
+        return actionResponse(null, e.message);
+    }
+}
+
+export async function deleteCharacterBackpackItem(itemId: string) {
+    try {
+        db.prepare("DELETE FROM CharacterBackpackItem WHERE id = ?").run(itemId);
+        return actionResponse({ success: true });
+    } catch (e: any) {
+        return actionResponse(null, e.message);
+    }
+}
+
+export async function sendItemToCharacterBackpack(campaignId: string, characterId: string, item: any) {
+    try {
+        const id = randomUUID();
+        const now = new Date().toISOString();
+        const normalizedQty = Number.isFinite(Number(item.quantity)) ? Math.max(1, Number(item.quantity)) : 1;
+        db.prepare(`
+            INSERT INTO CharacterBackpackItem (id, campaignId, characterId, name, category, rarity, quantity, charges, cost, damage, properties, description, imageUrl, isEquipped, slot, source, createdAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'master_sent', ?)
+        `).run(
+            id,
+            campaignId,
+            characterId,
+            item.name || 'Oggetto Inviato',
+            item.category || 'gear',
+            item.rarity || null,
+            normalizedQty,
+            item.charges || null,
+            item.cost || null,
+            item.damage || null,
+            item.properties || null,
+            item.description || '',
+            item.imageUrl || null,
+            0,
+            null,
+            now
+        );
+        return actionResponse({ success: true, id });
+    } catch (e: any) {
+        return actionResponse(null, e.message);
+    }
+}
+
+type StarterKitItem = {
+    name: string;
+    category?: string;
+    rarity?: string | null;
+    quantity?: number;
+    charges?: string | null;
+    cost?: string | null;
+    damage?: string | null;
+    properties?: string | null;
+    description?: string | null;
+};
+
+export async function applyStarterKitToCharacter(
+    campaignId: string,
+    characterId: string,
+    customItems?: StarterKitItem[]
+) {
+    try {
+        const now = new Date().toISOString();
+        const defaultStarterItems: StarterKitItem[] = [
+            { name: 'Zaino da esploratore', category: 'gear', quantity: 1, description: 'Include zaino, sacco a pelo, 10 giorni di razioni e borraccia.' },
+            { name: 'Pozione di Guarigione', category: 'consumable', quantity: 2, rarity: 'Comune', charges: '2 usi', damage: '2d4+2', description: 'Recupera punti ferita quando bevuta.' },
+            { name: 'Torcia', category: 'consumable', quantity: 5, description: 'Emana luce viva per 1 ora.' },
+            { name: 'Corda di canapa (15m)', category: 'gear', quantity: 1, description: 'Corda robusta per scalate o legature.' },
+            { name: 'Razioni da viaggio (1 giorno)', category: 'consumable', quantity: 7, description: 'Cibo conservato per i viaggi.' },
+            { name: 'Frecce (faretra)', category: 'gear', quantity: 20, description: 'Faretra con frecce da caccia e combattimento.' },
+        ];
+        const starterItems: StarterKitItem[] = Array.isArray(customItems) && customItems.length > 0
+            ? customItems.filter((it) => it && String(it.name || '').trim())
+            : defaultStarterItems;
+
+        if (starterItems.length === 0) {
+            return actionResponse(null, 'Nessun oggetto valido selezionato per il kit iniziale.');
+        }
+
+        db.transaction(() => {
+            const stmt = db.prepare(`
+                INSERT INTO CharacterBackpackItem (id, campaignId, characterId, name, category, rarity, quantity, charges, cost, damage, properties, description, imageUrl, isEquipped, slot, source, createdAt)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 'starter_kit', ?)
+            `);
+            for (const item of starterItems) {
+                stmt.run(
+                    randomUUID(),
+                    campaignId,
+                    characterId,
+                    String(item.name).trim(),
+                    item.category || 'gear',
+                    item.rarity || null,
+                    Number.isFinite(Number(item.quantity)) ? Math.max(1, Number(item.quantity)) : 1,
+                    item.charges || null,
+                    item.cost || null,
+                    item.damage || null,
+                    item.properties || null,
+                    item.description || null,
+                    null,
+                    now
+                );
+            }
+        })();
+
+        return actionResponse({ success: true, count: starterItems.length });
+    } catch (e: any) {
+        return actionResponse(null, e.message);
+    }
+}

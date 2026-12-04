@@ -1,0 +1,4 @@
+﻿2026-11-20T11:19:58.1842822Z ##[group]Run echo "username=$(echo '***' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
+2026-11-20T11:19:58.1843629Z [36;1mecho "username=$(echo '***' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT[0m
+2026-11-20T11:19:58.1890815Z shell: /usr/bin/bash -e {0}
+2026-11-20T11:19:58.1891070Z ##[endgroup]

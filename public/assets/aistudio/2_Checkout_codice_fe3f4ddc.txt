@@ -1,0 +1,73 @@
+﻿2026-11-20T12:31:43.9396085Z ##[group]Run actions/checkout@v4
+2026-11-20T12:31:43.9397016Z with:
+2026-11-20T12:31:43.9397733Z   repository: Valdes301/dev_dnd_chronicle-weaver
+2026-11-20T12:31:43.9403192Z   token: ***
+2026-11-20T12:31:43.9403809Z   ssh-strict: true
+2026-11-20T12:31:43.9404405Z   ssh-user: git
+2026-11-20T12:31:43.9405018Z   persist-credentials: true
+2026-11-20T12:31:43.9405754Z   clean: true
+2026-11-20T12:31:43.9406359Z   sparse-checkout-cone-mode: true
+2026-11-20T12:31:43.9407092Z   fetch-depth: 1
+2026-11-20T12:31:43.9407692Z   fetch-tags: false
+2026-11-20T12:31:43.9408290Z   show-progress: true
+2026-11-20T12:31:43.9409000Z   lfs: false
+2026-11-20T12:31:43.9409549Z   submodules: false
+2026-11-20T12:31:43.9410122Z   set-safe-directory: true
+2026-11-20T12:31:43.9410908Z   allow-unsafe-pr-checkout: false
+2026-11-20T12:31:43.9411706Z ##[endgroup]
+2026-11-20T12:31:44.2294439Z Syncing repository: Valdes301/dev_dnd_chronicle-weaver
+2026-11-20T12:31:44.2297632Z ##[group]Getting Git version info
+2026-11-20T12:31:44.2299245Z Working directory is '/home/runner/work/dev_dnd_chronicle-weaver/dev_dnd_chronicle-weaver'
+2026-11-20T12:31:44.2307173Z [command]/usr/bin/git version
+2026-11-20T12:31:44.2308141Z git version 2.56.1
+2026-11-20T12:31:44.2373060Z ##[endgroup]
+2026-11-20T12:31:44.2400239Z Temporarily overriding HOME='/home/runner/work/_temp/4b4f70f2-23cd-4176-86c2-de74537d3958' before making global git config changes
+2026-11-20T12:31:44.2404542Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-20T12:31:44.2408606Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/dev_dnd_chronicle-weaver/dev_dnd_chronicle-weaver
+2026-11-20T12:31:44.2458995Z Deleting the contents of '/home/runner/work/dev_dnd_chronicle-weaver/dev_dnd_chronicle-weaver'
+2026-11-20T12:31:44.2463775Z ##[group]Initializing the repository
+2026-11-20T12:31:44.2465499Z [command]/usr/bin/git init /home/runner/work/dev_dnd_chronicle-weaver/dev_dnd_chronicle-weaver
+2026-11-20T12:31:44.2635461Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-11-20T12:31:44.2647859Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-11-20T12:31:44.2651515Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-11-20T12:31:44.2653056Z hint: call:
+2026-11-20T12:31:44.2654132Z hint:
+2026-11-20T12:31:44.2655179Z hint: 	git config --global init.defaultBranch <name>
+2026-11-20T12:31:44.2656576Z hint:
+2026-11-20T12:31:44.2657782Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-11-20T12:31:44.2659730Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-11-20T12:31:44.2665684Z hint:
+2026-11-20T12:31:44.2666704Z hint: 	git branch -m <name>
+2026-11-20T12:31:44.2667964Z hint:
+2026-11-20T12:31:44.2669321Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-11-20T12:31:44.2672233Z Initialized empty Git repository in /home/runner/work/dev_dnd_chronicle-weaver/dev_dnd_chronicle-weaver/.git/
+2026-11-20T12:31:44.2676976Z [command]/usr/bin/git remote add origin https://github.com/Valdes301/dev_dnd_chronicle-weaver
+2026-11-20T12:31:44.3036601Z ##[endgroup]
+2026-11-20T12:31:44.3042258Z ##[group]Disabling automatic garbage collection
+2026-11-20T12:31:44.3043612Z [command]/usr/bin/git config --local gc.auto 0
+2026-11-20T12:31:44.3072138Z ##[endgroup]
+2026-11-20T12:31:44.3073381Z ##[group]Setting up auth
+2026-11-20T12:31:44.3074269Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-20T12:31:44.3077263Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-20T12:31:44.3484397Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-20T12:31:44.3523299Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-20T12:31:44.3791680Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-20T12:31:44.3832342Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-20T12:31:44.4105051Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-11-20T12:31:44.4150031Z ##[endgroup]
+2026-11-20T12:31:44.4152191Z ##[group]Fetching the repository
+2026-11-20T12:31:44.4160044Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +365a0b5f89018b0ad1a428f2e305f2895eebeaba:refs/remotes/origin/main
+2026-11-20T12:31:49.2223886Z From https://github.com/Valdes301/dev_dnd_chronicle-weaver
+2026-11-20T12:31:49.2225662Z  * [new ref]         365a0b5f89018b0ad1a428f2e305f2895eebeaba -> origin/main
+2026-11-20T12:31:49.2228793Z ##[endgroup]
+2026-11-20T12:31:49.2229403Z ##[group]Determining the checkout info
+2026-11-20T12:31:49.2231262Z ##[endgroup]
+2026-11-20T12:31:49.2236995Z [command]/usr/bin/git sparse-checkout disable
+2026-11-20T12:31:49.2291173Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-11-20T12:31:49.2322537Z ##[group]Checking out the ref
+2026-11-20T12:31:49.2326323Z [command]/usr/bin/git checkout --progress --force -B main refs/remotes/origin/main
+2026-11-20T12:31:49.3734619Z Switched to a new branch 'main'
+2026-11-20T12:31:49.3753173Z branch 'main' set up to track 'origin/main'.
+2026-11-20T12:31:49.3762120Z ##[endgroup]
+2026-11-20T12:31:49.3817511Z [command]/usr/bin/git log -1 --format=%H
+2026-11-20T12:31:49.3851925Z 365a0b5f89018b0ad1a428f2e305f2895eebeaba

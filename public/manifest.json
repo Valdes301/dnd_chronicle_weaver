@@ -1,0 +1,19 @@
+{
+  "name": "Tessitore di Cronache - Compendio D&D 5e",
+  "short_name": "Tessitore 5e",
+  "description": "Assistente, Compendio, Generatori AI e Schede Personaggio per D&D 5e.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#090b10",
+  "theme_color": "#090b10",
+  "lang": "it",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "any",
+      "type": "image/x-icon"
+    }
+  ]
+}

@@ -1,0 +1,1026 @@
+﻿2026-11-20T11:19:58.2088908Z ##[group]Run docker/build-push-action@v6
+2026-11-20T11:19:58.2089178Z with:
+2026-11-20T11:19:58.2089352Z   context: .
+2026-11-20T11:19:58.2089525Z   file: ./Dockerfile
+2026-11-20T11:19:58.2089721Z   push: true
+2026-11-20T11:19:58.2089899Z   platforms: linux/arm64
+2026-11-20T11:19:58.2090171Z   tags: ***/dev_dnd-chronicle-weaver:latest
+2026-11-20T11:19:58.2090419Z   cache-from: type=gha
+2026-11-20T11:19:58.2090627Z   cache-to: type=gha,mode=max
+2026-11-20T11:19:58.2090832Z   provenance: false
+2026-11-20T11:19:58.2091007Z   sbom: false
+2026-11-20T11:19:58.2101567Z   load: false
+2026-11-20T11:19:58.2101819Z   no-cache: false
+2026-11-20T11:19:58.2102056Z   pull: false
+2026-11-20T11:19:58.2104527Z   github-token: ***
+2026-11-20T11:19:58.2104736Z ##[endgroup]
+2026-11-20T11:19:58.4333003Z (node:3026) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-20T11:19:58.4336388Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-20T11:19:58.4446671Z ##[group]GitHub Actions runtime token ACs
+2026-11-20T11:19:58.4447160Z refs/heads/main: read/write
+2026-11-20T11:19:58.4447811Z ##[endgroup]
+2026-11-20T11:19:58.4448354Z ##[group]Docker info
+2026-11-20T11:19:58.4448792Z [command]/usr/bin/docker version
+2026-11-20T11:19:58.4655067Z Client: Docker Engine - Community
+2026-11-20T11:19:58.4658965Z  Version:           29.4.2
+2026-11-20T11:19:58.4659425Z  API version:       1.54
+2026-11-20T11:19:58.4659906Z  Go version:        go1.26.2
+2026-11-20T11:19:58.4660424Z  Git commit:        055a478
+2026-11-20T11:19:58.4660888Z  Built:             Fri May  1 10:24:04 2026
+2026-11-20T11:19:58.4661408Z  OS/Arch:           linux/amd64
+2026-11-20T11:19:58.4661871Z  Context:           default
+2026-11-20T11:19:58.4662219Z 
+2026-11-20T11:19:58.4662537Z Server: Docker Engine - Community
+2026-11-20T11:19:58.4663022Z  Engine:
+2026-11-20T11:19:58.4663436Z   Version:          29.4.2
+2026-11-20T11:19:58.4664140Z   API version:      1.54 (minimum version 1.40)
+2026-11-20T11:19:58.4664720Z   Go version:       go1.26.2
+2026-11-20T11:19:58.4665196Z   Git commit:       d329809
+2026-11-20T11:19:58.4665665Z   Built:            Fri May  1 10:24:04 2026
+2026-11-20T11:19:58.4666149Z   OS/Arch:          linux/amd64
+2026-11-20T11:19:58.4666633Z   Experimental:     false
+2026-11-20T11:19:58.4667078Z  containerd:
+2026-11-20T11:19:58.4667485Z   Version:          v2.4.2
+2026-11-20T11:19:58.4668018Z   GitCommit:        b7a25261e029d68978bbf290df0a62fc819b3c51
+2026-11-20T11:19:58.4668583Z  runc:
+2026-11-20T11:19:58.4668986Z   Version:          1.5.2
+2026-11-20T11:19:58.4669417Z   GitCommit:        v1.5.2-0-g29dd3dc2
+2026-11-20T11:19:58.4669900Z  docker-init:
+2026-11-20T11:19:58.4670319Z   Version:          0.19.0
+2026-11-20T11:19:58.4670785Z   GitCommit:        de40ad0
+2026-11-20T11:19:58.4713760Z [command]/usr/bin/docker info
+2026-11-20T11:19:58.5562027Z Client: Docker Engine - Community
+2026-11-20T11:19:58.5566186Z  Version:    29.4.2
+2026-11-20T11:19:58.5566595Z  Context:    default
+2026-11-20T11:19:58.5567089Z  Debug Mode: false
+2026-11-20T11:19:58.5567461Z  Plugins:
+2026-11-20T11:19:58.5567840Z   buildx: Docker Buildx (Docker Inc.)
+2026-11-20T11:19:58.5568300Z     Version:  v0.38.2
+2026-11-20T11:19:58.5568761Z     Path:     /usr/libexec/docker/cli-plugins/docker-buildx
+2026-11-20T11:19:58.5569288Z   compose: Docker Compose (Docker Inc.)
+2026-11-20T11:19:58.5569725Z     Version:  v5.1.3
+2026-11-20T11:19:58.5570172Z     Path:     /usr/libexec/docker/cli-plugins/docker-compose
+2026-11-20T11:19:58.5570573Z 
+2026-11-20T11:19:58.5570794Z Server:
+2026-11-20T11:19:58.5571136Z  Containers: 1
+2026-11-20T11:19:58.5571513Z   Running: 1
+2026-11-20T11:19:58.5571859Z   Paused: 0
+2026-11-20T11:19:58.5572202Z   Stopped: 0
+2026-11-20T11:19:58.5572534Z  Images: 8
+2026-11-20T11:19:58.5573284Z  Server Version: 29.4.2
+2026-11-20T11:19:58.5573723Z  Storage Driver: overlayfs
+2026-11-20T11:19:58.5575084Z   driver-type: io.containerd.snapshotter.v1
+2026-11-20T11:19:58.5575593Z  Logging Driver: json-file
+2026-11-20T11:19:58.5576730Z  Cgroup Driver: systemd
+2026-11-20T11:19:58.5576994Z  Cgroup Version: 2
+2026-11-20T11:19:58.5577234Z  Plugins:
+2026-11-20T11:19:58.5577462Z   Volume: local
+2026-11-20T11:19:58.5577756Z   Network: bridge host ipvlan macvlan null overlay
+2026-11-20T11:19:58.5578244Z   Log: awslogs fluentd gcplogs gelf journald json-file local splunk syslog
+2026-11-20T11:19:58.5578739Z  CDI spec directories:
+2026-11-20T11:19:58.5579011Z   /etc/cdi
+2026-11-20T11:19:58.5579240Z   /var/run/cdi
+2026-11-20T11:19:58.5579489Z  Swarm: inactive
+2026-11-20T11:19:58.5579772Z  Runtimes: io.containerd.runc.v2 runc
+2026-11-20T11:19:58.5580110Z  Default Runtime: runc
+2026-11-20T11:19:58.5580388Z  Init Binary: docker-init
+2026-11-20T11:19:58.5580761Z  containerd version: b7a25261e029d68978bbf290df0a62fc819b3c51
+2026-11-20T11:19:58.5581212Z  runc version: v1.5.2-0-g29dd3dc2
+2026-11-20T11:19:58.5581526Z  init version: de40ad0
+2026-11-20T11:19:58.5581795Z  Security Options:
+2026-11-20T11:19:58.5582004Z   apparmor
+2026-11-20T11:19:58.5582208Z   seccomp
+2026-11-20T11:19:58.5582409Z    Profile: builtin
+2026-11-20T11:19:58.5582615Z   cgroupns
+2026-11-20T11:19:58.5582822Z  Kernel Version: 7.0.0-1019-azure
+2026-11-20T11:19:58.5583095Z  Operating System: Ubuntu 26.04.1 LTS
+2026-11-20T11:19:58.5583366Z  OSType: linux
+2026-11-20T11:19:58.5583584Z  Architecture: x86_64
+2026-11-20T11:19:58.5583801Z  CPUs: 2
+2026-11-20T11:19:58.5584182Z  Total Memory: 7.746GiB
+2026-11-20T11:19:58.5584457Z  Name: runnervmccnms
+2026-11-20T11:19:58.5584759Z  ID: 2e9a7954-494c-4cfc-bff9-50a0425c70dc
+2026-11-20T11:19:58.5585105Z  Docker Root Dir: /var/lib/docker
+2026-11-20T11:19:58.5585379Z  Debug Mode: false
+2026-11-20T11:19:58.5585798Z  Username: ***
+2026-11-20T11:19:58.5586044Z  Experimental: false
+2026-11-20T11:19:58.5586315Z  Insecure Registries:
+2026-11-20T11:19:58.5586584Z   ::1/128
+2026-11-20T11:19:58.5586794Z   127.0.0.0/8
+2026-11-20T11:19:58.5587045Z  Live Restore Enabled: false
+2026-11-20T11:19:58.5587353Z  Firewall Backend: iptables
+2026-11-20T11:19:58.5587534Z 
+2026-11-20T11:19:58.5591922Z ##[endgroup]
+2026-11-20T11:19:58.5592557Z ##[group]Proxy configuration
+2026-11-20T11:19:58.5595606Z No proxy configuration found
+2026-11-20T11:19:58.5597917Z ##[endgroup]
+2026-11-20T11:19:58.6173121Z ##[group]Buildx version
+2026-11-20T11:19:58.6195571Z [command]/usr/bin/docker buildx version
+2026-11-20T11:19:58.6688461Z github.com/docker/buildx v0.38.2 3c4cbd35852fc1a476923627a780a7836c28b654
+2026-11-20T11:19:58.6727046Z ##[endgroup]
+2026-11-20T11:19:58.6727673Z ##[group]Builder info
+2026-11-20T11:19:58.7834959Z {
+2026-11-20T11:19:58.7854938Z   "nodes": [
+2026-11-20T11:19:58.7855619Z     {
+2026-11-20T11:19:58.7870756Z       "name": "builder-0505b291-9426-4940-8d20-093b134cb3a30",
+2026-11-20T11:19:58.7881335Z       "endpoint": "unix:///var/run/docker.sock",
+2026-11-20T11:19:58.7909292Z       "status": "running",
+2026-11-20T11:19:58.7923041Z       "buildkitd-flags": "--allow-insecure-entitlement security.insecure --allow-insecure-entitlement network.host",
+2026-11-20T11:19:58.7924244Z       "buildkit": "v0.35.1",
+2026-11-20T11:19:58.7925316Z       "platforms": "linux/amd64,linux/amd64/v2,linux/amd64/v3,linux/amd64/v4,linux/arm64,linux/riscv64,linux/ppc64le,linux/s390x,linux/386,linux/mips64le,linux/mips64,linux/loong64,linux/arm/v7,linux/arm/v6",
+2026-11-20T11:19:58.7926404Z       "features": {
+2026-11-20T11:19:58.7926859Z         "Automatically load images to the Docker Engine image store": true,
+2026-11-20T11:19:58.7927362Z         "Cache export": true,
+2026-11-20T11:19:58.7927747Z         "Direct push": true,
+2026-11-20T11:19:58.7928137Z         "Docker exporter": true,
+2026-11-20T11:19:58.7928692Z         "Multi-platform build": true,
+2026-11-20T11:19:58.7929159Z         "OCI exporter": true
+2026-11-20T11:19:58.7929597Z       },
+2026-11-20T11:19:58.7930338Z       "labels": {
+2026-11-20T11:19:58.7930824Z         "org.mobyproject.buildkit.worker.executor": "oci",
+2026-11-20T11:19:58.7931484Z         "org.mobyproject.buildkit.worker.hostname": "1e3a8acdb5cc",
+2026-11-20T11:19:58.7932318Z         "org.mobyproject.buildkit.worker.network": "host",
+2026-11-20T11:19:58.7933002Z         "org.mobyproject.buildkit.worker.oci.process-mode": "sandbox",
+2026-11-20T11:19:58.7933721Z         "org.mobyproject.buildkit.worker.selinux.enabled": "false",
+2026-11-20T11:19:58.7934612Z         "org.mobyproject.buildkit.worker.snapshotter": "overlayfs"
+2026-11-20T11:19:58.7935208Z       },
+2026-11-20T11:19:58.7935607Z       "gcPolicy": [
+2026-11-20T11:19:58.7936023Z         {
+2026-11-20T11:19:58.7936415Z           "all": false,
+2026-11-20T11:19:58.7936834Z           "filter": [
+2026-11-20T11:19:58.7937403Z             "type==source.local type==exec.cachemount type==source.git.checkout"
+2026-11-20T11:19:58.7941096Z           ],
+2026-11-20T11:19:58.7941563Z           "keepDuration": "48h0m0s",
+2026-11-20T11:19:58.7942079Z           "maxUsedSpace": "488.3MiB"
+2026-11-20T11:19:58.7942545Z         },
+2026-11-20T11:19:58.7942917Z         {
+2026-11-20T11:19:58.7943291Z           "all": false,
+2026-11-20T11:19:58.7943756Z           "keepDuration": "1440h0m0s",
+2026-11-20T11:19:58.7944380Z           "reservedSpace": "7.451GiB",
+2026-11-20T11:19:58.7944840Z           "maxUsedSpace": "54.02GiB",
+2026-11-20T11:19:58.7945301Z           "minFreeSpace": "13.97GiB"
+2026-11-20T11:19:58.7945750Z         },
+2026-11-20T11:19:58.7946113Z         {
+2026-11-20T11:19:58.7946480Z           "all": false,
+2026-11-20T11:19:58.7946908Z           "reservedSpace": "7.451GiB",
+2026-11-20T11:19:58.7947386Z           "maxUsedSpace": "54.02GiB",
+2026-11-20T11:19:58.7947849Z           "minFreeSpace": "13.97GiB"
+2026-11-20T11:19:58.7948301Z         },
+2026-11-20T11:19:58.7948667Z         {
+2026-11-20T11:19:58.7949047Z           "all": true,
+2026-11-20T11:19:58.7949474Z           "reservedSpace": "7.451GiB",
+2026-11-20T11:19:58.7949955Z           "maxUsedSpace": "54.02GiB",
+2026-11-20T11:19:58.7950429Z           "minFreeSpace": "13.97GiB"
+2026-11-20T11:19:58.7950876Z         }
+2026-11-20T11:19:58.7951239Z       ]
+2026-11-20T11:19:58.7951619Z     }
+2026-11-20T11:19:58.7951986Z   ],
+2026-11-20T11:19:58.7952432Z   "name": "builder-0505b291-9426-4940-8d20-093b134cb3a3",
+2026-11-20T11:19:58.7952973Z   "driver": "docker-container",
+2026-11-20T11:19:58.7953443Z   "lastActivity": "2026-11-20T11:19:46.000Z"
+2026-11-20T11:19:58.7954077Z }
+2026-11-20T11:19:58.7954840Z ##[endgroup]
+2026-11-20T11:19:58.8839489Z [command]/usr/bin/docker buildx build --cache-from type=gha --cache-to type=gha,mode=max --file ./Dockerfile --iidfile /home/runner/work/_temp/docker-actions-toolkit-uItyfz/build-iidfile-0a68e7976e.txt --platform linux/arm64 --attest type=provenance,disabled=true --attest type=sbom,disabled=true --tag ***/dev_dnd-chronicle-weaver:latest --metadata-file /home/runner/work/_temp/docker-actions-toolkit-uItyfz/build-metadata-10f32dcf4b.json --push .
+2026-11-20T11:19:59.1413020Z #0 building with "builder-0505b291-9426-4940-8d20-093b134cb3a3" instance using docker-container driver
+2026-11-20T11:19:59.1415142Z 
+2026-11-20T11:19:59.1420180Z #1 [internal] load build definition from Dockerfile
+2026-11-20T11:19:59.4745456Z #1 transferring dockerfile:
+2026-11-20T11:19:59.6689354Z #1 transferring dockerfile: 2.26kB done
+2026-11-20T11:19:59.6696680Z #1 DONE 0.5s
+2026-11-20T11:19:59.6702738Z 
+2026-11-20T11:19:59.6702986Z #2 [auth] library/node:pull token for registry-1.docker.io
+2026-11-20T11:19:59.6703403Z #2 DONE 0.0s
+2026-11-20T11:19:59.6703740Z 
+2026-11-20T11:19:59.6704344Z #3 [internal] load metadata for docker.io/library/node:20-bookworm-slim
+2026-11-20T11:19:59.8595650Z #3 DONE 0.4s
+2026-11-20T11:19:59.9755264Z 
+2026-11-20T11:19:59.9796177Z #4 [internal] load .dockerignore
+2026-11-20T11:19:59.9862943Z #4 transferring context: 306B done
+2026-11-20T11:19:59.9919311Z #4 DONE 0.0s
+2026-11-20T11:19:59.9922124Z 
+2026-11-20T11:19:59.9922778Z #5 importing cache manifest from gha:5055989833879854718
+2026-11-20T11:19:59.9933287Z #5 DONE 0.0s
+2026-11-20T11:19:59.9933649Z 
+2026-11-20T11:19:59.9935384Z #6 [deps 1/5] FROM docker.io/library/node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
+2026-11-20T11:19:59.9941450Z #6 resolve docker.io/library/node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 done
+2026-11-20T11:20:00.0788823Z #6 sha256:ed7f19ee07f992aa9ce9fa1ca75db4ae36641464e404f6b720b4afce41cab9e4 447B / 447B 0.0s done
+2026-11-20T11:20:00.1794704Z #6 sha256:93f1e44b7642d94207805933fd52fd7b5a5a684cf69b340ae3df415754a0a614 3.31kB / 3.31kB 0.1s done
+2026-11-20T11:20:00.1803334Z #6 sha256:791fd1b17847094616ace4f04066a269c36bb89561d5d7f1a0dba4f615e16716 1.71MB / 1.71MB 0.1s done
+2026-11-20T11:20:00.1804402Z #6 sha256:b007268d7e627275df714577a74837e42ee450306295c30b987d482c667fbedf 1.05MB / 41.39MB 0.2s
+2026-11-20T11:20:00.3124958Z #6 sha256:b007268d7e627275df714577a74837e42ee450306295c30b987d482c667fbedf 4.19MB / 41.39MB 0.3s
+2026-11-20T11:20:00.3126852Z #6 sha256:46ac7a0b9811e518f6b5a0d52940c913a1a560a8f78b82267804914e50244d2d 2.10MB / 28.12MB 0.2s
+2026-11-20T11:20:00.4625178Z #6 sha256:b007268d7e627275df714577a74837e42ee450306295c30b987d482c667fbedf 7.34MB / 41.39MB 0.5s
+2026-11-20T11:20:00.4627907Z #6 sha256:46ac7a0b9811e518f6b5a0d52940c913a1a560a8f78b82267804914e50244d2d 5.24MB / 28.12MB 0.3s
+2026-11-20T11:20:00.5830165Z #6 sha256:46ac7a0b9811e518f6b5a0d52940c913a1a560a8f78b82267804914e50244d2d 8.39MB / 28.12MB 0.5s
+2026-11-20T11:20:00.7587219Z #6 sha256:b007268d7e627275df714577a74837e42ee450306295c30b987d482c667fbedf 12.58MB / 41.39MB 0.8s
+2026-11-20T11:20:00.7588111Z #6 sha256:46ac7a0b9811e518f6b5a0d52940c913a1a560a8f78b82267804914e50244d2d 10.49MB / 28.12MB 0.6s
+2026-11-20T11:20:00.9092936Z #6 ...
+2026-11-20T11:20:00.9093685Z 
+2026-11-20T11:20:00.9094257Z #7 [internal] load build context
+2026-11-20T11:20:00.9094741Z #7 transferring context: 49.44MB 0.7s done
+2026-11-20T11:20:00.9095128Z #7 DONE 0.9s
+2026-11-20T11:20:00.9095279Z 
+2026-11-20T11:20:00.9095785Z #6 [deps 1/5] FROM docker.io/library/node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
+2026-11-20T11:20:00.9096729Z #6 sha256:b007268d7e627275df714577a74837e42ee450306295c30b987d482c667fbedf 15.73MB / 41.39MB 0.9s
+2026-11-20T11:20:00.9097504Z #6 sha256:46ac7a0b9811e518f6b5a0d52940c913a1a560a8f78b82267804914e50244d2d 13.63MB / 28.12MB 0.8s
+2026-11-20T11:20:01.0588452Z #6 sha256:b007268d7e627275df714577a74837e42ee450306295c30b987d482c667fbedf 18.87MB / 41.39MB 1.1s
+2026-11-20T11:20:01.0590816Z #6 sha256:46ac7a0b9811e518f6b5a0d52940c913a1a560a8f78b82267804914e50244d2d 16.78MB / 28.12MB 0.9s
+2026-11-20T11:20:01.2088968Z #6 sha256:b007268d7e627275df714577a74837e42ee450306295c30b987d482c667fbedf 22.02MB / 41.39MB 1.2s
+2026-11-20T11:20:01.2090036Z #6 sha256:46ac7a0b9811e518f6b5a0d52940c913a1a560a8f78b82267804914e50244d2d 19.92MB / 28.12MB 1.1s
+2026-11-20T11:20:01.3587605Z #6 sha256:b007268d7e627275df714577a74837e42ee450306295c30b987d482c667fbedf 24.12MB / 41.39MB 1.4s
+2026-11-20T11:20:01.3589601Z #6 sha256:46ac7a0b9811e518f6b5a0d52940c913a1a560a8f78b82267804914e50244d2d 23.07MB / 28.12MB 1.2s
+2026-11-20T11:20:01.5092944Z #6 sha256:b007268d7e627275df714577a74837e42ee450306295c30b987d482c667fbedf 27.26MB / 41.39MB 1.5s
+2026-11-20T11:20:01.5095107Z #6 sha256:46ac7a0b9811e518f6b5a0d52940c913a1a560a8f78b82267804914e50244d2d 26.21MB / 28.12MB 1.4s
+2026-11-20T11:20:01.6586312Z #6 sha256:b007268d7e627275df714577a74837e42ee450306295c30b987d482c667fbedf 30.41MB / 41.39MB 1.7s
+2026-11-20T11:20:01.6587180Z #6 sha256:46ac7a0b9811e518f6b5a0d52940c913a1a560a8f78b82267804914e50244d2d 28.12MB / 28.12MB 1.5s
+2026-11-20T11:20:01.7627247Z #6 sha256:46ac7a0b9811e518f6b5a0d52940c913a1a560a8f78b82267804914e50244d2d 28.12MB / 28.12MB 1.7s done
+2026-11-20T11:20:01.7628146Z #6 extracting sha256:46ac7a0b9811e518f6b5a0d52940c913a1a560a8f78b82267804914e50244d2d
+2026-11-20T11:20:01.9584918Z #6 sha256:b007268d7e627275df714577a74837e42ee450306295c30b987d482c667fbedf 36.70MB / 41.39MB 2.0s
+2026-11-20T11:20:02.1085930Z #6 sha256:b007268d7e627275df714577a74837e42ee450306295c30b987d482c667fbedf 38.80MB / 41.39MB 2.1s
+2026-11-20T11:20:02.2587756Z #6 sha256:b007268d7e627275df714577a74837e42ee450306295c30b987d482c667fbedf 41.39MB / 41.39MB 2.3s
+2026-11-20T11:20:02.7621610Z #6 sha256:b007268d7e627275df714577a74837e42ee450306295c30b987d482c667fbedf 41.39MB / 41.39MB 2.6s done
+2026-11-20T11:20:02.7630360Z #6 extracting sha256:46ac7a0b9811e518f6b5a0d52940c913a1a560a8f78b82267804914e50244d2d 0.8s done
+2026-11-20T11:20:02.7631680Z #6 extracting sha256:93f1e44b7642d94207805933fd52fd7b5a5a684cf69b340ae3df415754a0a614 done
+2026-11-20T11:20:02.7633341Z #6 extracting sha256:b007268d7e627275df714577a74837e42ee450306295c30b987d482c667fbedf
+2026-11-20T11:20:03.5013152Z #6 extracting sha256:b007268d7e627275df714577a74837e42ee450306295c30b987d482c667fbedf 0.9s done
+2026-11-20T11:20:03.5015354Z #6 DONE 3.6s
+2026-11-20T11:20:03.6921141Z 
+2026-11-20T11:20:03.6925362Z #6 [deps 1/5] FROM docker.io/library/node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
+2026-11-20T11:20:03.6927298Z #6 extracting sha256:791fd1b17847094616ace4f04066a269c36bb89561d5d7f1a0dba4f615e16716 0.0s done
+2026-11-20T11:20:03.6928209Z #6 extracting sha256:ed7f19ee07f992aa9ce9fa1ca75db4ae36641464e404f6b720b4afce41cab9e4 done
+2026-11-20T11:20:03.6928814Z #6 DONE 3.6s
+2026-11-20T11:20:03.6929064Z 
+2026-11-20T11:20:03.6929639Z #8 [deps 2/5] RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
+2026-11-20T11:20:03.9135292Z #8 0.371 Get:1 http://deb.debian.org/debian bookworm InRelease [151 kB]
+2026-11-20T11:20:04.1622893Z #8 0.470 Get:2 http://deb.debian.org/debian bookworm-updates InRelease [55.4 kB]
+2026-11-20T11:20:04.1624209Z #8 0.470 Get:3 http://deb.debian.org/debian-security bookworm-security InRelease [34.8 kB]
+2026-11-20T11:20:04.9835805Z #8 1.440 Get:4 http://deb.debian.org/debian bookworm/main arm64 Packages [8689 kB]
+2026-11-20T11:20:06.2021667Z #8 2.661 Get:5 http://deb.debian.org/debian bookworm-updates/main arm64 Packages [6936 B]
+2026-11-20T11:20:07.3914743Z #8 3.849 Get:6 http://deb.debian.org/debian-security bookworm-security/main arm64 Packages [375 kB]
+2026-11-20T11:20:07.6902623Z #8 ...
+2026-11-20T11:20:07.6904523Z 
+2026-11-20T11:20:07.6904988Z #9 [builder 2/5] WORKDIR /app
+2026-11-20T11:20:07.6906149Z #9 DONE 4.1s
+2026-11-20T11:20:07.8426893Z 
+2026-11-20T11:20:07.8427907Z #10 [runner 3/8] RUN apt-get update && apt-get install -y --no-install-recommends dumb-init curl && rm -rf /var/lib/apt/lists/*
+2026-11-20T11:20:08.2165855Z #10 0.526 Get:1 http://deb.debian.org/debian bookworm InRelease [151 kB]
+2026-11-20T11:20:08.3469784Z #10 0.657 Get:2 http://deb.debian.org/debian bookworm-updates InRelease [55.4 kB]
+2026-11-20T11:20:08.4999135Z #10 0.659 Get:3 http://deb.debian.org/debian-security bookworm-security InRelease [34.8 kB]
+2026-11-20T11:20:09.6782650Z #10 1.988 Get:4 http://deb.debian.org/debian bookworm/main arm64 Packages [8689 kB]
+2026-11-20T11:20:11.9095502Z #10 4.219 Get:5 http://deb.debian.org/debian bookworm-updates/main arm64 Packages [6936 B]
+2026-11-20T11:20:14.6308221Z #10 6.940 Get:6 http://deb.debian.org/debian-security bookworm-security/main arm64 Packages [375 kB]
+2026-11-20T11:20:17.6995711Z #10 10.01 Fetched 9313 kB in 10s (974 kB/s)
+2026-11-20T11:20:20.5504089Z #10 10.01 Reading package lists...
+2026-11-20T11:20:20.5507742Z #10 ...
+2026-11-20T11:20:20.5507904Z 
+2026-11-20T11:20:20.5508403Z #8 [deps 2/5] RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
+2026-11-20T11:20:20.5509138Z #8 6.934 Fetched 9313 kB in 7s (1422 kB/s)
+2026-11-20T11:20:20.5509524Z #8 6.934 Reading package lists...
+2026-11-20T11:20:21.6508245Z #8 12.78 Reading package lists...
+2026-11-20T11:20:22.9082179Z #8 18.23 Building dependency tree...
+2026-11-20T11:20:23.0637586Z #8 19.37 Reading state information...
+2026-11-20T11:20:23.1513216Z #8 ...
+2026-11-20T11:20:23.1513563Z 
+2026-11-20T11:20:23.1514254Z #10 [runner 3/8] RUN apt-get update && apt-get install -y --no-install-recommends dumb-init curl && rm -rf /var/lib/apt/lists/*
+2026-11-20T11:20:23.1516298Z #10 10.01 Reading package lists...
+2026-11-20T11:20:28.2462207Z #10 15.73 Reading package lists...
+2026-11-20T11:20:28.2488157Z #10 ...
+2026-11-20T11:20:28.2488545Z 
+2026-11-20T11:20:28.2489122Z #8 [deps 2/5] RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
+2026-11-20T11:20:28.2489971Z #8 20.90 The following additional packages will be installed:
+2026-11-20T11:20:28.2490616Z #8 20.90   binutils binutils-aarch64-linux-gnu binutils-common cpp cpp-12 g++-12 gcc
+2026-11-20T11:20:28.2491328Z #8 20.90   gcc-12 libasan8 libatomic1 libbinutils libc-bin libc-dev-bin libc6 libc6-dev
+2026-11-20T11:20:28.2492031Z #8 20.90   libcc1-0 libcrypt-dev libctf-nobfd0 libctf0 libexpat1 libgcc-12-dev libgomp1
+2026-11-20T11:20:28.2492760Z #8 20.90   libgprofng0 libgssapi-krb5-2 libhwasan0 libisl23 libitm1 libjansson4
+2026-11-20T11:20:28.2493437Z #8 20.90   libk5crypto3 libkeyutils1 libkrb5-3 libkrb5support0 liblsan0 libmpc3
+2026-11-20T11:20:28.2494193Z #8 20.91   libmpfr6 libncursesw6 libnsl-dev libnsl2 libpython3-stdlib
+2026-11-20T11:20:28.2494874Z #8 20.91   libpython3.11-minimal libpython3.11-stdlib libreadline8 libsqlite3-0 libssl3
+2026-11-20T11:20:28.2495588Z #8 20.91   libstdc++-12-dev libtirpc-common libtirpc-dev libtirpc3 libtsan2 libubsan1
+2026-11-20T11:20:28.2496290Z #8 20.91   linux-libc-dev media-types python3-minimal python3.11 python3.11-minimal
+2026-11-20T11:20:28.2496870Z #8 20.91   readline-common rpcsvc-proto
+2026-11-20T11:20:28.2497294Z #8 20.92 Suggested packages:
+2026-11-20T11:20:28.2497810Z #8 20.92   binutils-doc cpp-doc gcc-12-locales cpp-12-doc gcc-12-doc gcc-multilib
+2026-11-20T11:20:28.2498470Z #8 20.92   manpages-dev autoconf automake libtool flex bison gdb gcc-doc glibc-doc
+2026-11-20T11:20:28.2499114Z #8 20.92   libc-l10n locales libnss-nis libnss-nisplus krb5-doc krb5-user
+2026-11-20T11:20:28.2499739Z #8 20.92   libstdc++-12-doc make-doc python3-doc python3-tk python3-venv
+2026-11-20T11:20:28.2500334Z #8 20.92   python3.11-venv python3.11-doc binfmt-support readline-doc
+2026-11-20T11:20:28.2500853Z #8 20.92 Recommended packages:
+2026-11-20T11:20:28.2501377Z #8 20.92   manpages manpages-dev libc-devtools krb5-locales libgpm2 ca-certificates
+2026-11-20T11:20:28.2501981Z #8 22.49 The following NEW packages will be installed:
+2026-11-20T11:20:28.2502578Z #8 22.49   binutils binutils-aarch64-linux-gnu binutils-common cpp cpp-12 g++ g++-12
+2026-11-20T11:20:28.2503272Z #8 22.49   gcc gcc-12 libasan8 libatomic1 libbinutils libc-dev-bin libc6-dev libcc1-0
+2026-11-20T11:20:28.2504058Z #8 22.49   libcrypt-dev libctf-nobfd0 libctf0 libexpat1 libgcc-12-dev libgomp1
+2026-11-20T11:20:28.2504715Z #8 22.49   libgprofng0 libgssapi-krb5-2 libhwasan0 libisl23 libitm1 libjansson4
+2026-11-20T11:20:28.2505364Z #8 22.49   libk5crypto3 libkeyutils1 libkrb5-3 libkrb5support0 liblsan0 libmpc3
+2026-11-20T11:20:28.2505989Z #8 22.50   libmpfr6 libncursesw6 libnsl-dev libnsl2 libpython3-stdlib
+2026-11-20T11:20:28.2506645Z #8 22.50   libpython3.11-minimal libpython3.11-stdlib libreadline8 libsqlite3-0 libssl3
+2026-11-20T11:20:28.2507344Z #8 22.50   libstdc++-12-dev libtirpc-common libtirpc-dev libtirpc3 libtsan2 libubsan1
+2026-11-20T11:20:28.2508011Z #8 22.50   linux-libc-dev make media-types python3 python3-minimal python3.11
+2026-11-20T11:20:28.2508603Z #8 22.50   python3.11-minimal readline-common rpcsvc-proto
+2026-11-20T11:20:28.2509116Z #8 22.51 The following packages will be upgraded:
+2026-11-20T11:20:28.2509559Z #8 22.51   libc-bin libc6
+2026-11-20T11:20:28.2510023Z #8 22.75 2 upgraded, 58 newly installed, 0 to remove and 15 not upgraded.
+2026-11-20T11:20:28.2510545Z #8 22.75 Need to get 68.3 MB of archives.
+2026-11-20T11:20:28.2511057Z #8 22.75 After this operation, 277 MB of additional disk space will be used.
+2026-11-20T11:20:28.2512227Z #8 22.75 Get:1 http://deb.debian.org/debian bookworm/main arm64 libc6 arm64 2.36-9+deb12u14 [2325 kB]
+2026-11-20T11:20:28.2513006Z #8 22.86 Get:2 http://deb.debian.org/debian bookworm/main arm64 libc-bin arm64 2.36-9+deb12u14 [535 kB]
+2026-11-20T11:20:28.2514359Z #8 22.88 Get:3 http://deb.debian.org/debian-security bookworm-security/main arm64 libssl3 arm64 3.0.22-1~deb12u2 [1829 kB]
+2026-11-20T11:20:28.2515357Z #8 22.92 Get:4 http://deb.debian.org/debian-security bookworm-security/main arm64 libpython3.11-minimal arm64 3.11.2-6+deb12u9 [814 kB]
+2026-11-20T11:20:28.2534673Z #8 22.94 Get:5 http://deb.debian.org/debian-security bookworm-security/main arm64 libexpat1 arm64 2.5.0-1+deb12u5 [91.7 kB]
+2026-11-20T11:20:28.2535734Z #8 22.94 Get:6 http://deb.debian.org/debian-security bookworm-security/main arm64 python3.11-minimal arm64 3.11.2-6+deb12u9 [1862 kB]
+2026-11-20T11:20:28.2536641Z #8 22.98 Get:7 http://deb.debian.org/debian bookworm/main arm64 python3-minimal arm64 3.11.2-1+b1 [26.3 kB]
+2026-11-20T11:20:28.2537434Z #8 22.98 Get:8 http://deb.debian.org/debian bookworm/main arm64 media-types all 10.0.0 [26.1 kB]
+2026-11-20T11:20:28.2538194Z #8 22.99 Get:9 http://deb.debian.org/debian bookworm/main arm64 libncursesw6 arm64 6.4-4 [122 kB]
+2026-11-20T11:20:28.2539001Z #8 22.99 Get:10 http://deb.debian.org/debian bookworm/main arm64 libkrb5support0 arm64 1.20.1-2+deb12u5 [32.6 kB]
+2026-11-20T11:20:28.2539841Z #8 23.00 Get:11 http://deb.debian.org/debian bookworm/main arm64 libk5crypto3 arm64 1.20.1-2+deb12u5 [79.9 kB]
+2026-11-20T11:20:28.2540644Z #8 23.00 Get:12 http://deb.debian.org/debian bookworm/main arm64 libkeyutils1 arm64 1.6.3-2 [8844 B]
+2026-11-20T11:20:28.2541427Z #8 23.00 Get:13 http://deb.debian.org/debian bookworm/main arm64 libkrb5-3 arm64 1.20.1-2+deb12u5 [316 kB]
+2026-11-20T11:20:28.2542321Z #8 23.02 Get:14 http://deb.debian.org/debian bookworm/main arm64 libgssapi-krb5-2 arm64 1.20.1-2+deb12u5 [124 kB]
+2026-11-20T11:20:28.2543154Z #8 23.02 Get:15 http://deb.debian.org/debian bookworm/main arm64 libtirpc-common all 1.3.3+ds-1 [14.0 kB]
+2026-11-20T11:20:28.2544060Z #8 23.03 Get:16 http://deb.debian.org/debian bookworm/main arm64 libtirpc3 arm64 1.3.3+ds-1 [80.9 kB]
+2026-11-20T11:20:28.2544801Z #8 23.03 Get:17 http://deb.debian.org/debian bookworm/main arm64 libnsl2 arm64 1.3.0-2 [36.9 kB]
+2026-11-20T11:20:28.2545550Z #8 23.04 Get:18 http://deb.debian.org/debian bookworm/main arm64 readline-common all 8.2-1.3 [69.0 kB]
+2026-11-20T11:20:28.2546321Z #8 23.04 Get:19 http://deb.debian.org/debian bookworm/main arm64 libreadline8 arm64 8.2-1.3 [155 kB]
+2026-11-20T11:20:28.2547105Z #8 23.05 Get:20 http://deb.debian.org/debian bookworm/main arm64 libsqlite3-0 arm64 3.40.1-2+deb12u2 [786 kB]
+2026-11-20T11:20:28.2548022Z #8 23.07 Get:21 http://deb.debian.org/debian-security bookworm-security/main arm64 libpython3.11-stdlib arm64 3.11.2-6+deb12u9 [1750 kB]
+2026-11-20T11:20:28.2549008Z #8 23.10 Get:22 http://deb.debian.org/debian-security bookworm-security/main arm64 python3.11 arm64 3.11.2-6+deb12u9 [575 kB]
+2026-11-20T11:20:28.2549895Z #8 23.12 Get:23 http://deb.debian.org/debian bookworm/main arm64 libpython3-stdlib arm64 3.11.2-1+b1 [9296 B]
+2026-11-20T11:20:28.2550673Z #8 23.12 Get:24 http://deb.debian.org/debian bookworm/main arm64 python3 arm64 3.11.2-1+b1 [26.3 kB]
+2026-11-20T11:20:28.2551444Z #8 23.12 Get:25 http://deb.debian.org/debian bookworm/main arm64 binutils-common arm64 2.40-2 [2487 kB]
+2026-11-20T11:20:28.2552198Z #8 23.18 Get:26 http://deb.debian.org/debian bookworm/main arm64 libbinutils arm64 2.40-2 [645 kB]
+2026-11-20T11:20:28.2552938Z #8 23.19 Get:27 http://deb.debian.org/debian bookworm/main arm64 libctf-nobfd0 arm64 2.40-2 [144 kB]
+2026-11-20T11:20:28.2553807Z #8 23.20 Get:28 http://deb.debian.org/debian bookworm/main arm64 libctf0 arm64 2.40-2 [79.2 kB]
+2026-11-20T11:20:28.2554710Z #8 23.21 Get:29 http://deb.debian.org/debian bookworm/main arm64 libgprofng0 arm64 2.40-2 [680 kB]
+2026-11-20T11:20:28.2555451Z #8 23.23 Get:30 http://deb.debian.org/debian bookworm/main arm64 libjansson4 arm64 2.14-2 [40.2 kB]
+2026-11-20T11:20:28.2556567Z #8 23.23 Get:31 http://deb.debian.org/debian bookworm/main arm64 binutils-aarch64-linux-gnu arm64 2.40-2 [2637 kB]
+2026-11-20T11:20:28.2557367Z #8 23.29 Get:32 http://deb.debian.org/debian bookworm/main arm64 binutils arm64 2.40-2 [64.9 kB]
+2026-11-20T11:20:28.2558234Z #8 23.29 Get:33 http://deb.debian.org/debian bookworm/main arm64 libisl23 arm64 0.25-1.1 [610 kB]
+2026-11-20T11:20:28.2558962Z #8 23.31 Get:34 http://deb.debian.org/debian bookworm/main arm64 libmpfr6 arm64 4.2.0-1 [600 kB]
+2026-11-20T11:20:28.2559698Z #8 23.32 Get:35 http://deb.debian.org/debian bookworm/main arm64 libmpc3 arm64 1.3.1-1 [49.2 kB]
+2026-11-20T11:20:28.2560451Z #8 23.33 Get:36 http://deb.debian.org/debian bookworm/main arm64 cpp-12 arm64 12.2.0-14+deb12u1 [8228 kB]
+2026-11-20T11:20:28.2561196Z #8 23.51 Get:37 http://deb.debian.org/debian bookworm/main arm64 cpp arm64 4:12.2.0-3 [6832 B]
+2026-11-20T11:20:28.2561960Z #8 23.52 Get:38 http://deb.debian.org/debian bookworm/main arm64 libcc1-0 arm64 12.2.0-14+deb12u1 [37.7 kB]
+2026-11-20T11:20:28.2562817Z #8 23.52 Get:39 http://deb.debian.org/debian bookworm/main arm64 libgomp1 arm64 12.2.0-14+deb12u1 [104 kB]
+2026-11-20T11:20:28.2563615Z #8 23.52 Get:40 http://deb.debian.org/debian bookworm/main arm64 libitm1 arm64 12.2.0-14+deb12u1 [24.0 kB]
+2026-11-20T11:20:28.2564569Z #8 23.53 Get:41 http://deb.debian.org/debian bookworm/main arm64 libatomic1 arm64 12.2.0-14+deb12u1 [9568 B]
+2026-11-20T11:20:28.2565386Z #8 23.53 Get:42 http://deb.debian.org/debian bookworm/main arm64 libasan8 arm64 12.2.0-14+deb12u1 [2096 kB]
+2026-11-20T11:20:28.2566181Z #8 23.58 Get:43 http://deb.debian.org/debian bookworm/main arm64 liblsan0 arm64 12.2.0-14+deb12u1 [926 kB]
+2026-11-20T11:20:28.2566970Z #8 23.60 Get:44 http://deb.debian.org/debian bookworm/main arm64 libtsan2 arm64 12.2.0-14+deb12u1 [2178 kB]
+2026-11-20T11:20:28.2567762Z #8 23.64 Get:45 http://deb.debian.org/debian bookworm/main arm64 libubsan1 arm64 12.2.0-14+deb12u1 [862 kB]
+2026-11-20T11:20:28.2568555Z #8 23.66 Get:46 http://deb.debian.org/debian bookworm/main arm64 libhwasan0 arm64 12.2.0-14+deb12u1 [999 kB]
+2026-11-20T11:20:28.2569372Z #8 23.71 Get:47 http://deb.debian.org/debian bookworm/main arm64 libgcc-12-dev arm64 12.2.0-14+deb12u1 [956 kB]
+2026-11-20T11:20:28.2584527Z #8 23.75 Get:48 http://deb.debian.org/debian bookworm/main arm64 gcc-12 arm64 12.2.0-14+deb12u1 [16.3 MB]
+2026-11-20T11:20:28.2585504Z #8 24.08 Get:49 http://deb.debian.org/debian bookworm/main arm64 gcc arm64 4:12.2.0-3 [5244 B]
+2026-11-20T11:20:28.2586281Z #8 24.08 Get:50 http://deb.debian.org/debian bookworm/main arm64 libc-dev-bin arm64 2.36-9+deb12u14 [47.2 kB]
+2026-11-20T11:20:28.2587170Z #8 24.09 Get:51 http://deb.debian.org/debian-security bookworm-security/main arm64 linux-libc-dev arm64 6.1.192-2 [2434 kB]
+2026-11-20T11:20:28.2588086Z #8 24.13 Get:52 http://deb.debian.org/debian bookworm/main arm64 libcrypt-dev arm64 1:4.4.33-2 [121 kB]
+2026-11-20T11:20:28.2588866Z #8 24.14 Get:53 http://deb.debian.org/debian bookworm/main arm64 libtirpc-dev arm64 1.3.3+ds-1 [194 kB]
+2026-11-20T11:20:28.2589642Z #8 24.14 Get:54 http://deb.debian.org/debian bookworm/main arm64 libnsl-dev arm64 1.3.0-2 [66.1 kB]
+2026-11-20T11:20:28.2590397Z #8 24.14 Get:55 http://deb.debian.org/debian bookworm/main arm64 rpcsvc-proto arm64 1.4.3-1 [59.7 kB]
+2026-11-20T11:20:28.2591176Z #8 24.15 Get:56 http://deb.debian.org/debian bookworm/main arm64 libc6-dev arm64 2.36-9+deb12u14 [1436 kB]
+2026-11-20T11:20:28.2591999Z #8 24.18 Get:57 http://deb.debian.org/debian bookworm/main arm64 libstdc++-12-dev arm64 12.2.0-14+deb12u1 [2007 kB]
+2026-11-20T11:20:28.2592825Z #8 24.22 Get:58 http://deb.debian.org/debian bookworm/main arm64 g++-12 arm64 12.2.0-14+deb12u1 [9072 kB]
+2026-11-20T11:20:28.2593565Z #8 24.40 Get:59 http://deb.debian.org/debian bookworm/main arm64 g++ arm64 4:12.2.0-3 [1336 B]
+2026-11-20T11:20:28.2594423Z #8 24.41 Get:60 http://deb.debian.org/debian bookworm/main arm64 make arm64 4.3-4.1 [391 kB]
+2026-11-20T11:20:29.1324205Z #8 25.59 debconf: delaying package configuration, since apt-utils is not installed
+2026-11-20T11:20:29.3606244Z #8 25.82 Fetched 68.3 MB in 2s (36.9 MB/s)
+2026-11-20T11:20:29.7975437Z #8 26.09 (Reading database ... 
+2026-11-20T11:20:29.7976060Z (Reading database ... 5%
+2026-11-20T11:20:29.7984367Z (Reading database ... 10%
+2026-11-20T11:20:29.7987256Z (Reading database ... 15%
+2026-11-20T11:20:29.7987564Z (Reading database ... 20%
+2026-11-20T11:20:29.7987862Z (Reading database ... 25%
+2026-11-20T11:20:29.7988137Z (Reading database ... 30%
+2026-11-20T11:20:29.7988514Z (Reading database ... 35%
+2026-11-20T11:20:29.7988819Z (Reading database ... 40%
+2026-11-20T11:20:29.7990652Z (Reading database ... 45%
+2026-11-20T11:20:29.7990944Z (Reading database ... 50%
+2026-11-20T11:20:29.7991241Z (Reading database ... 55%
+2026-11-20T11:20:29.7991529Z (Reading database ... 60%
+2026-11-20T11:20:29.7991892Z (Reading database ... 65%
+2026-11-20T11:20:29.7994191Z (Reading database ... 70%
+2026-11-20T11:20:29.7994501Z (Reading database ... 75%
+2026-11-20T11:20:29.7994820Z (Reading database ... 80%
+2026-11-20T11:20:29.7995101Z (Reading database ... 85%
+2026-11-20T11:20:29.7995472Z (Reading database ... 90%
+2026-11-20T11:20:29.8014364Z (Reading database ... 95%
+2026-11-20T11:20:29.8016335Z (Reading database ... 100%
+2026-11-20T11:20:29.8016775Z (Reading database ... 6090 files and directories currently installed.)
+2026-11-20T11:20:29.8017365Z #8 26.11 Preparing to unpack .../libc6_2.36-9+deb12u14_arm64.deb ...
+2026-11-20T11:20:30.6145661Z #8 27.07 debconf: unable to initialize frontend: Dialog
+2026-11-20T11:20:30.6146407Z #8 27.07 debconf: (TERM is not set, so the dialog frontend is not usable.)
+2026-11-20T11:20:30.6146946Z #8 27.07 debconf: falling back to frontend: Readline
+2026-11-20T11:20:30.6147420Z #8 27.07 debconf: unable to initialize frontend: Readline
+2026-11-20T11:20:30.6149439Z #8 27.07 debconf: (Can't locate Term/ReadLine.pm in @INC (you may need to install the Term::ReadLine module) (@INC contains: /etc/perl /usr/local/lib/aarch64-linux-gnu/perl/5.36.0 /usr/local/share/perl/5.36.0 /usr/lib/aarch64-linux-gnu/perl5/5.36 /usr/share/perl5 /usr/lib/aarch64-linux-gnu/perl-base /usr/lib/aarch64-linux-gnu/perl/5.36 /usr/share/perl/5.36 /usr/local/lib/site_perl) at /usr/share/perl5/Debconf/FrontEnd/Readline.pm line 7.)
+2026-11-20T11:20:30.6151595Z #8 27.07 debconf: falling back to frontend: Teletype
+2026-11-20T11:20:31.6090199Z #8 27.98 Unpacking libc6:arm64 (2.36-9+deb12u14) over (2.36-9+deb12u13) ...
+2026-11-20T11:20:33.9617231Z #8 30.42 Setting up libc6:arm64 (2.36-9+deb12u14) ...
+2026-11-20T11:20:35.0646252Z #8 31.52 debconf: unable to initialize frontend: Dialog
+2026-11-20T11:20:35.0648749Z #8 31.52 debconf: (TERM is not set, so the dialog frontend is not usable.)
+2026-11-20T11:20:35.0649466Z #8 31.52 debconf: falling back to frontend: Readline
+2026-11-20T11:20:35.2172516Z #8 31.52 debconf: unable to initialize frontend: Readline
+2026-11-20T11:20:35.2176324Z #8 31.52 debconf: (Can't locate Term/ReadLine.pm in @INC (you may need to install the Term::ReadLine module) (@INC contains: /etc/perl /usr/local/lib/aarch64-linux-gnu/perl/5.36.0 /usr/local/share/perl/5.36.0 /usr/lib/aarch64-linux-gnu/perl5/5.36 /usr/share/perl5 /usr/lib/aarch64-linux-gnu/perl-base /usr/lib/aarch64-linux-gnu/perl/5.36 /usr/share/perl/5.36 /usr/local/lib/site_perl) at /usr/share/perl5/Debconf/FrontEnd/Readline.pm line 7.)
+2026-11-20T11:20:35.2178677Z #8 31.52 debconf: falling back to frontend: Teletype
+2026-11-20T11:20:37.3603080Z #8 33.63 (Reading database ... 
+2026-11-20T11:20:37.3614700Z (Reading database ... 5%
+2026-11-20T11:20:37.3615163Z (Reading database ... 10%
+2026-11-20T11:20:37.3615689Z (Reading database ... 15%
+2026-11-20T11:20:37.3616216Z (Reading database ... 20%
+2026-11-20T11:20:37.3616658Z (Reading database ... 25%
+2026-11-20T11:20:37.3617111Z (Reading database ... 30%
+2026-11-20T11:20:37.3617556Z (Reading database ... 35%
+2026-11-20T11:20:37.3617994Z (Reading database ... 40%
+2026-11-20T11:20:37.3618442Z (Reading database ... 45%
+2026-11-20T11:20:37.3618882Z (Reading database ... 50%
+2026-11-20T11:20:37.3619715Z (Reading database ... 55%
+2026-11-20T11:20:37.3620150Z (Reading database ... 60%
+2026-11-20T11:20:37.3620594Z (Reading database ... 65%
+2026-11-20T11:20:37.3621033Z (Reading database ... 70%
+2026-11-20T11:20:37.3621675Z (Reading database ... 75%
+2026-11-20T11:20:37.3622113Z (Reading database ... 80%
+2026-11-20T11:20:37.3622555Z (Reading database ... 85%
+2026-11-20T11:20:37.3623002Z (Reading database ... 90%
+2026-11-20T11:20:37.3623457Z (Reading database ... 95%
+2026-11-20T11:20:37.3624025Z (Reading database ... 100%
+2026-11-20T11:20:37.3624624Z (Reading database ... 6090 files and directories currently installed.)
+2026-11-20T11:20:37.3625384Z #8 33.65 Preparing to unpack .../libc-bin_2.36-9+deb12u14_arm64.deb ...
+2026-11-20T11:20:37.3626132Z #8 33.67 Unpacking libc-bin (2.36-9+deb12u14) over (2.36-9+deb12u13) ...
+2026-11-20T11:20:37.9297887Z #8 34.39 Setting up libc-bin (2.36-9+deb12u14) ...
+2026-11-20T11:20:38.3025465Z #8 ...
+2026-11-20T11:20:38.3026157Z 
+2026-11-20T11:20:38.3026977Z #10 [runner 3/8] RUN apt-get update && apt-get install -y --no-install-recommends dumb-init curl && rm -rf /var/lib/apt/lists/*
+2026-11-20T11:20:38.3027869Z #10 15.73 Reading package lists...
+2026-11-20T11:20:38.3028390Z #10 20.68 Building dependency tree...
+2026-11-20T11:20:38.3028905Z #10 21.79 Reading state information...
+2026-11-20T11:20:38.3029476Z #10 22.97 The following additional packages will be installed:
+2026-11-20T11:20:38.3030228Z #10 22.97   libbrotli1 libcurl4 libgssapi-krb5-2 libk5crypto3 libkeyutils1 libkrb5-3
+2026-11-20T11:20:38.3031077Z #10 22.97   libkrb5support0 libldap-2.5-0 libnghttp2-14 libpsl5 librtmp1 libsasl2-2
+2026-11-20T11:20:38.3031798Z #10 22.97   libsasl2-modules-db libssh2-1 libssl3
+2026-11-20T11:20:38.3032340Z #10 22.98 Suggested packages:
+2026-11-20T11:20:38.3032815Z #10 22.98   krb5-doc krb5-user
+2026-11-20T11:20:38.3033276Z #10 22.98 Recommended packages:
+2026-11-20T11:20:38.3034186Z #10 22.98   ca-certificates krb5-locales libldap-common publicsuffix libsasl2-modules
+2026-11-20T11:20:38.3034981Z #10 23.58 The following NEW packages will be installed:
+2026-11-20T11:20:38.3035653Z #10 23.58   curl dumb-init libbrotli1 libcurl4 libgssapi-krb5-2 libk5crypto3
+2026-11-20T11:20:38.3036460Z #10 23.58   libkeyutils1 libkrb5-3 libkrb5support0 libldap-2.5-0 libnghttp2-14 libpsl5
+2026-11-20T11:20:38.3037243Z #10 23.58   librtmp1 libsasl2-2 libsasl2-modules-db libssh2-1 libssl3
+2026-11-20T11:20:38.3037956Z #10 23.82 0 upgraded, 17 newly installed, 0 to remove and 17 not upgraded.
+2026-11-20T11:20:38.3038579Z #10 23.82 Need to get 3954 kB of archives.
+2026-11-20T11:20:38.3039225Z #10 23.82 After this operation, 12.4 MB of additional disk space will be used.
+2026-11-20T11:20:38.3040217Z #10 23.82 Get:1 http://deb.debian.org/debian-security bookworm-security/main arm64 libbrotli1 arm64 1.0.9-2+deb12u1 [267 kB]
+2026-11-20T11:20:38.3064828Z #10 23.85 Get:2 http://deb.debian.org/debian bookworm/main arm64 libkrb5support0 arm64 1.20.1-2+deb12u5 [32.6 kB]
+2026-11-20T11:20:38.3065998Z #10 23.86 Get:3 http://deb.debian.org/debian bookworm/main arm64 libk5crypto3 arm64 1.20.1-2+deb12u5 [79.9 kB]
+2026-11-20T11:20:38.3067057Z #10 23.86 Get:4 http://deb.debian.org/debian bookworm/main arm64 libkeyutils1 arm64 1.6.3-2 [8844 B]
+2026-11-20T11:20:38.3068197Z #10 23.86 Get:5 http://deb.debian.org/debian-security bookworm-security/main arm64 libssl3 arm64 3.0.22-1~deb12u2 [1829 kB]
+2026-11-20T11:20:38.3069304Z #10 23.90 Get:6 http://deb.debian.org/debian bookworm/main arm64 libkrb5-3 arm64 1.20.1-2+deb12u5 [316 kB]
+2026-11-20T11:20:38.3070331Z #10 23.91 Get:7 http://deb.debian.org/debian bookworm/main arm64 libgssapi-krb5-2 arm64 1.20.1-2+deb12u5 [124 kB]
+2026-11-20T11:20:38.3071508Z #10 23.92 Get:8 http://deb.debian.org/debian-security bookworm-security/main arm64 libsasl2-modules-db arm64 2.1.28+dfsg-10+deb12u1 [21.0 kB]
+2026-11-20T11:20:38.3072778Z #10 23.92 Get:9 http://deb.debian.org/debian-security bookworm-security/main arm64 libsasl2-2 arm64 2.1.28+dfsg-10+deb12u1 [58.3 kB]
+2026-11-20T11:20:38.3074521Z #10 23.92 Get:10 http://deb.debian.org/debian bookworm/main arm64 libldap-2.5-0 arm64 2.5.13+dfsg-5 [171 kB]
+2026-11-20T11:20:38.3075557Z #10 23.93 Get:11 http://deb.debian.org/debian bookworm/main arm64 libnghttp2-14 arm64 1.52.0-1+deb12u3 [69.0 kB]
+2026-11-20T11:20:38.3076753Z #10 23.93 Get:12 http://deb.debian.org/debian bookworm/main arm64 libpsl5 arm64 0.21.2-1 [58.6 kB]
+2026-11-20T11:20:38.3077751Z #10 23.94 Get:13 http://deb.debian.org/debian bookworm/main arm64 librtmp1 arm64 2.4+20151223.gitfa8646d.1-2+b2 [59.4 kB]
+2026-11-20T11:20:38.3078880Z #10 23.94 Get:14 http://deb.debian.org/debian-security bookworm-security/main arm64 libssh2-1 arm64 1.10.0-3+deb12u1 [169 kB]
+2026-11-20T11:20:38.3079961Z #10 23.95 Get:15 http://deb.debian.org/debian bookworm/main arm64 libcurl4 arm64 7.88.1-10+deb12u15 [367 kB]
+2026-11-20T11:20:38.3080935Z #10 23.96 Get:16 http://deb.debian.org/debian bookworm/main arm64 curl arm64 7.88.1-10+deb12u15 [310 kB]
+2026-11-20T11:20:38.3081865Z #10 23.96 Get:17 http://deb.debian.org/debian bookworm/main arm64 dumb-init arm64 1.2.5-2 [13.9 kB]
+2026-11-20T11:20:38.3082754Z #10 25.10 debconf: delaying package configuration, since apt-utils is not installed
+2026-11-20T11:20:38.3083443Z #10 25.31 Fetched 3954 kB in 0s (11.9 MB/s)
+2026-11-20T11:20:38.3084223Z #10 25.77 Selecting previously unselected package libbrotli1:arm64.
+2026-11-20T11:20:38.3084846Z #10 25.78 (Reading database ... 
+2026-11-20T11:20:38.3085329Z (Reading database ... 5%
+2026-11-20T11:20:38.3085803Z (Reading database ... 10%
+2026-11-20T11:20:38.3086251Z (Reading database ... 15%
+2026-11-20T11:20:38.3086696Z (Reading database ... 20%
+2026-11-20T11:20:38.3087144Z (Reading database ... 25%
+2026-11-20T11:20:38.3087592Z (Reading database ... 30%
+2026-11-20T11:20:38.3088032Z (Reading database ... 35%
+2026-11-20T11:20:38.3088475Z (Reading database ... 40%
+2026-11-20T11:20:38.3088916Z (Reading database ... 45%
+2026-11-20T11:20:38.3089364Z (Reading database ... 50%
+2026-11-20T11:20:38.3089801Z (Reading database ... 55%
+2026-11-20T11:20:38.3090252Z (Reading database ... 60%
+2026-11-20T11:20:38.3090671Z (Reading database ... 65%
+2026-11-20T11:20:38.3091112Z (Reading database ... 70%
+2026-11-20T11:20:38.3091555Z (Reading database ... 75%
+2026-11-20T11:20:38.3092017Z (Reading database ... 80%
+2026-11-20T11:20:38.3092452Z (Reading database ... 85%
+2026-11-20T11:20:38.3092898Z (Reading database ... 90%
+2026-11-20T11:20:38.3093408Z (Reading database ... 95%
+2026-11-20T11:20:38.3093981Z (Reading database ... 100%
+2026-11-20T11:20:38.3094564Z (Reading database ... 6090 files and directories currently installed.)
+2026-11-20T11:20:38.3095407Z #10 25.79 Preparing to unpack .../00-libbrotli1_1.0.9-2+deb12u1_arm64.deb ...
+2026-11-20T11:20:38.3096238Z #10 25.84 Unpacking libbrotli1:arm64 (1.0.9-2+deb12u1) ...
+2026-11-20T11:20:38.3097013Z #10 26.31 Selecting previously unselected package libkrb5support0:arm64.
+2026-11-20T11:20:38.3098228Z #10 26.31 Preparing to unpack .../01-libkrb5support0_1.20.1-2+deb12u5_arm64.deb ...
+2026-11-20T11:20:38.3099354Z #10 26.32 Unpacking libkrb5support0:arm64 (1.20.1-2+deb12u5) ...
+2026-11-20T11:20:38.3100311Z #10 26.77 Selecting previously unselected package libk5crypto3:arm64.
+2026-11-20T11:20:38.3101316Z #10 26.77 Preparing to unpack .../02-libk5crypto3_1.20.1-2+deb12u5_arm64.deb ...
+2026-11-20T11:20:38.3196707Z #10 26.80 Unpacking libk5crypto3:arm64 (1.20.1-2+deb12u5) ...
+2026-11-20T11:20:38.3204583Z #10 27.15 Selecting previously unselected package libkeyutils1:arm64.
+2026-11-20T11:20:38.3205324Z #10 27.16 Preparing to unpack .../03-libkeyutils1_1.6.3-2_arm64.deb ...
+2026-11-20T11:20:38.3205935Z #10 27.16 Unpacking libkeyutils1:arm64 (1.6.3-2) ...
+2026-11-20T11:20:38.3206631Z #10 27.65 Selecting previously unselected package libssl3:arm64.
+2026-11-20T11:20:38.3207350Z #10 27.65 Preparing to unpack .../04-libssl3_3.0.22-1~deb12u2_arm64.deb ...
+2026-11-20T11:20:38.3208081Z #10 27.65 Unpacking libssl3:arm64 (3.0.22-1~deb12u2) ...
+2026-11-20T11:20:38.3208725Z #10 28.40 Selecting previously unselected package libkrb5-3:arm64.
+2026-11-20T11:20:38.3209797Z #10 28.41 Preparing to unpack .../05-libkrb5-3_1.20.1-2+deb12u5_arm64.deb ...
+2026-11-20T11:20:38.3210508Z #10 28.41 Unpacking libkrb5-3:arm64 (1.20.1-2+deb12u5) ...
+2026-11-20T11:20:38.3211373Z #10 28.80 Selecting previously unselected package libgssapi-krb5-2:arm64.
+2026-11-20T11:20:38.3212154Z #10 28.80 Preparing to unpack .../06-libgssapi-krb5-2_1.20.1-2+deb12u5_arm64.deb ...
+2026-11-20T11:20:38.3212910Z #10 28.81 Unpacking libgssapi-krb5-2:arm64 (1.20.1-2+deb12u5) ...
+2026-11-20T11:20:38.3213661Z #10 29.30 Selecting previously unselected package libsasl2-modules-db:arm64.
+2026-11-20T11:20:38.3214670Z #10 29.30 Preparing to unpack .../07-libsasl2-modules-db_2.1.28+dfsg-10+deb12u1_arm64.deb ...
+2026-11-20T11:20:38.3215491Z #10 29.30 Unpacking libsasl2-modules-db:arm64 (2.1.28+dfsg-10+deb12u1) ...
+2026-11-20T11:20:38.3216231Z #10 29.74 Selecting previously unselected package libsasl2-2:arm64.
+2026-11-20T11:20:38.3216942Z #10 29.75 Preparing to unpack .../08-libsasl2-2_2.1.28+dfsg-10+deb12u1_arm64.deb ...
+2026-11-20T11:20:38.3234531Z #10 29.75 Unpacking libsasl2-2:arm64 (2.1.28+dfsg-10+deb12u1) ...
+2026-11-20T11:20:38.3235316Z #10 30.31 Selecting previously unselected package libldap-2.5-0:arm64.
+2026-11-20T11:20:38.3236099Z #10 30.31 Preparing to unpack .../09-libldap-2.5-0_2.5.13+dfsg-5_arm64.deb ...
+2026-11-20T11:20:38.3236894Z #10 30.31 Unpacking libldap-2.5-0:arm64 (2.5.13+dfsg-5) ...
+2026-11-20T11:20:38.5612129Z #10 30.87 Selecting previously unselected package libnghttp2-14:arm64.
+2026-11-20T11:20:38.7904109Z #10 30.87 Preparing to unpack .../10-libnghttp2-14_1.52.0-1+deb12u3_arm64.deb ...
+2026-11-20T11:20:38.7905771Z #10 30.87 Unpacking libnghttp2-14:arm64 (1.52.0-1+deb12u3) ...
+2026-11-20T11:20:38.7906457Z #10 ...
+2026-11-20T11:20:38.7906762Z 
+2026-11-20T11:20:38.7907438Z #8 [deps 2/5] RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
+2026-11-20T11:20:38.7909216Z #8 35.03 Selecting previously unselected package libssl3:arm64.
+2026-11-20T11:20:38.7909860Z #8 35.03 (Reading database ... 
+2026-11-20T11:20:38.7910331Z (Reading database ... 5%
+2026-11-20T11:20:38.7910805Z (Reading database ... 10%
+2026-11-20T11:20:38.7911262Z (Reading database ... 15%
+2026-11-20T11:20:38.7911726Z (Reading database ... 20%
+2026-11-20T11:20:38.7912168Z (Reading database ... 25%
+2026-11-20T11:20:38.7912623Z (Reading database ... 30%
+2026-11-20T11:20:38.7913072Z (Reading database ... 35%
+2026-11-20T11:20:38.7913513Z (Reading database ... 40%
+2026-11-20T11:20:38.7914076Z (Reading database ... 45%
+2026-11-20T11:20:38.7914545Z (Reading database ... 50%
+2026-11-20T11:20:38.7915005Z (Reading database ... 55%
+2026-11-20T11:20:38.7915453Z (Reading database ... 60%
+2026-11-20T11:20:38.7915899Z (Reading database ... 65%
+2026-11-20T11:20:38.7916345Z (Reading database ... 70%
+2026-11-20T11:20:38.7916801Z (Reading database ... 75%
+2026-11-20T11:20:38.7917242Z (Reading database ... 80%
+2026-11-20T11:20:38.7917684Z (Reading database ... 85%
+2026-11-20T11:20:38.7918142Z (Reading database ... 90%
+2026-11-20T11:20:38.7918585Z (Reading database ... 95%
+2026-11-20T11:20:38.7919033Z (Reading database ... 100%
+2026-11-20T11:20:38.7919614Z (Reading database ... 6090 files and directories currently installed.)
+2026-11-20T11:20:38.7920360Z #8 35.06 Preparing to unpack .../libssl3_3.0.22-1~deb12u2_arm64.deb ...
+2026-11-20T11:20:38.7921028Z #8 35.10 Unpacking libssl3:arm64 (3.0.22-1~deb12u2) ...
+2026-11-20T11:20:39.8755198Z #8 36.33 Selecting previously unselected package libpython3.11-minimal:arm64.
+2026-11-20T11:20:40.0300187Z #8 36.34 Preparing to unpack .../libpython3.11-minimal_3.11.2-6+deb12u9_arm64.deb ...
+2026-11-20T11:20:40.0301131Z #8 36.34 Unpacking libpython3.11-minimal:arm64 (3.11.2-6+deb12u9) ...
+2026-11-20T11:20:40.6022695Z #8 37.06 Selecting previously unselected package libexpat1:arm64.
+2026-11-20T11:20:40.7554933Z #8 37.06 Preparing to unpack .../libexpat1_2.5.0-1+deb12u5_arm64.deb ...
+2026-11-20T11:20:40.7555905Z #8 37.06 Unpacking libexpat1:arm64 (2.5.0-1+deb12u5) ...
+2026-11-20T11:20:41.2128647Z #8 37.67 Selecting previously unselected package python3.11-minimal.
+2026-11-20T11:20:41.3298477Z #8 37.68 Preparing to unpack .../python3.11-minimal_3.11.2-6+deb12u9_arm64.deb ...
+2026-11-20T11:20:41.3300964Z #8 37.79 Unpacking python3.11-minimal (3.11.2-6+deb12u9) ...
+2026-11-20T11:20:42.4216401Z #8 ...
+2026-11-20T11:20:42.4231039Z 
+2026-11-20T11:20:42.4231875Z #10 [runner 3/8] RUN apt-get update && apt-get install -y --no-install-recommends dumb-init curl && rm -rf /var/lib/apt/lists/*
+2026-11-20T11:20:42.4232860Z #10 31.32 Selecting previously unselected package libpsl5:arm64.
+2026-11-20T11:20:42.4233531Z #10 31.32 Preparing to unpack .../11-libpsl5_0.21.2-1_arm64.deb ...
+2026-11-20T11:20:42.4234362Z #10 31.32 Unpacking libpsl5:arm64 (0.21.2-1) ...
+2026-11-20T11:20:42.4234974Z #10 31.64 Selecting previously unselected package librtmp1:arm64.
+2026-11-20T11:20:42.4235704Z #10 31.64 Preparing to unpack .../12-librtmp1_2.4+20151223.gitfa8646d.1-2+b2_arm64.deb ...
+2026-11-20T11:20:42.4236487Z #10 31.65 Unpacking librtmp1:arm64 (2.4+20151223.gitfa8646d.1-2+b2) ...
+2026-11-20T11:20:42.4237148Z #10 32.19 Selecting previously unselected package libssh2-1:arm64.
+2026-11-20T11:20:42.4244526Z #10 32.19 Preparing to unpack .../13-libssh2-1_1.10.0-3+deb12u1_arm64.deb ...
+2026-11-20T11:20:42.4245629Z #10 32.19 Unpacking libssh2-1:arm64 (1.10.0-3+deb12u1) ...
+2026-11-20T11:20:42.4246111Z #10 32.67 Selecting previously unselected package libcurl4:arm64.
+2026-11-20T11:20:42.4246649Z #10 32.67 Preparing to unpack .../14-libcurl4_7.88.1-10+deb12u15_arm64.deb ...
+2026-11-20T11:20:42.4247148Z #10 32.67 Unpacking libcurl4:arm64 (7.88.1-10+deb12u15) ...
+2026-11-20T11:20:42.4247582Z #10 33.17 Selecting previously unselected package curl.
+2026-11-20T11:20:42.4248059Z #10 33.17 Preparing to unpack .../15-curl_7.88.1-10+deb12u15_arm64.deb ...
+2026-11-20T11:20:42.4248522Z #10 33.17 Unpacking curl (7.88.1-10+deb12u15) ...
+2026-11-20T11:20:42.4248953Z #10 33.53 Selecting previously unselected package dumb-init.
+2026-11-20T11:20:42.4249444Z #10 33.53 Preparing to unpack .../16-dumb-init_1.2.5-2_arm64.deb ...
+2026-11-20T11:20:42.4249886Z #10 33.53 Unpacking dumb-init (1.2.5-2) ...
+2026-11-20T11:20:42.4250270Z #10 33.76 Setting up dumb-init (1.2.5-2) ...
+2026-11-20T11:20:42.4250657Z #10 33.77 Setting up libkeyutils1:arm64 (1.6.3-2) ...
+2026-11-20T11:20:42.4251052Z #10 33.78 Setting up libpsl5:arm64 (0.21.2-1) ...
+2026-11-20T11:20:42.4251445Z #10 33.78 Setting up libbrotli1:arm64 (1.0.9-2+deb12u1) ...
+2026-11-20T11:20:42.4251871Z #10 33.79 Setting up libssl3:arm64 (3.0.22-1~deb12u2) ...
+2026-11-20T11:20:42.4252337Z #10 33.79 Setting up libnghttp2-14:arm64 (1.52.0-1+deb12u3) ...
+2026-11-20T11:20:42.4252804Z #10 33.79 Setting up libkrb5support0:arm64 (1.20.1-2+deb12u5) ...
+2026-11-20T11:20:42.4253318Z #10 33.80 Setting up libsasl2-modules-db:arm64 (2.1.28+dfsg-10+deb12u1) ...
+2026-11-20T11:20:42.4254023Z #10 33.80 Setting up librtmp1:arm64 (2.4+20151223.gitfa8646d.1-2+b2) ...
+2026-11-20T11:20:42.4254504Z #10 33.80 Setting up libk5crypto3:arm64 (1.20.1-2+deb12u5) ...
+2026-11-20T11:20:42.4254886Z #10 33.81 Setting up libsasl2-2:arm64 (2.1.28+dfsg-10+deb12u1) ...
+2026-11-20T11:20:42.4255254Z #10 33.81 Setting up libssh2-1:arm64 (1.10.0-3+deb12u1) ...
+2026-11-20T11:20:42.4255600Z #10 33.82 Setting up libkrb5-3:arm64 (1.20.1-2+deb12u5) ...
+2026-11-20T11:20:42.4255952Z #10 33.82 Setting up libldap-2.5-0:arm64 (2.5.13+dfsg-5) ...
+2026-11-20T11:20:42.4256363Z #10 33.82 Setting up libgssapi-krb5-2:arm64 (1.20.1-2+deb12u5) ...
+2026-11-20T11:20:42.4256779Z #10 33.94 Setting up libcurl4:arm64 (7.88.1-10+deb12u15) ...
+2026-11-20T11:20:42.4257177Z #10 33.94 Setting up curl (7.88.1-10+deb12u15) ...
+2026-11-20T11:20:42.4257595Z #10 33.95 Processing triggers for libc-bin (2.36-9+deb12u13) ...
+2026-11-20T11:20:42.4257989Z #10 DONE 34.7s
+2026-11-20T11:20:42.5473398Z 
+2026-11-20T11:20:42.5478653Z #8 [deps 2/5] RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
+2026-11-20T11:20:42.5480003Z #8 39.01 Setting up libssl3:arm64 (3.0.22-1~deb12u2) ...
+2026-11-20T11:20:42.7256834Z #8 39.18 Setting up libpython3.11-minimal:arm64 (3.11.2-6+deb12u9) ...
+2026-11-20T11:20:42.9244082Z #8 39.23 Setting up libexpat1:arm64 (2.5.0-1+deb12u5) ...
+2026-11-20T11:20:42.9740216Z #8 39.43 Setting up python3.11-minimal (3.11.2-6+deb12u9) ...
+2026-11-20T11:20:43.1950339Z #8 ...
+2026-11-20T11:20:43.1951810Z 
+2026-11-20T11:20:43.1952945Z #11 [runner 4/8] RUN groupadd --system --gid 1001 nodejs &&     useradd --system --uid 1001 -g nodejs nextjs
+2026-11-20T11:20:43.1954596Z #11 0.553 useradd warning: nextjs's uid 1001 is greater than SYS_UID_MAX 999
+2026-11-20T11:20:43.1963128Z #11 DONE 0.8s
+2026-11-20T11:20:43.3479715Z 
+2026-11-20T11:20:43.3486294Z #12 [runner 5/8] RUN mkdir -p /app/data /app/data/assets &&     chown -R nextjs:nodejs /app/data
+2026-11-20T11:20:43.4348984Z #12 DONE 0.2s
+2026-11-20T11:20:43.4349587Z 
+2026-11-20T11:20:43.4350596Z #8 [deps 2/5] RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
+2026-11-20T11:20:47.5940869Z #8 44.05 Selecting previously unselected package python3-minimal.
+2026-11-20T11:20:47.7641834Z #8 44.05 (Reading database ... 
+2026-11-20T11:20:47.7642338Z (Reading database ... 5%
+2026-11-20T11:20:47.7642640Z (Reading database ... 10%
+2026-11-20T11:20:47.7642920Z (Reading database ... 15%
+2026-11-20T11:20:47.7643189Z (Reading database ... 20%
+2026-11-20T11:20:47.7643464Z (Reading database ... 25%
+2026-11-20T11:20:47.7643736Z (Reading database ... 30%
+2026-11-20T11:20:47.7644209Z (Reading database ... 35%
+2026-11-20T11:20:47.7644482Z (Reading database ... 40%
+2026-11-20T11:20:47.7644755Z (Reading database ... 45%
+2026-11-20T11:20:47.7645028Z (Reading database ... 50%
+2026-11-20T11:20:47.7645300Z (Reading database ... 55%
+2026-11-20T11:20:47.7645573Z (Reading database ... 60%
+2026-11-20T11:20:47.7645837Z (Reading database ... 65%
+2026-11-20T11:20:47.7646095Z (Reading database ... 70%
+2026-11-20T11:20:47.7646388Z (Reading database ... 75%
+2026-11-20T11:20:47.7646674Z (Reading database ... 80%
+2026-11-20T11:20:47.7646937Z (Reading database ... 85%
+2026-11-20T11:20:47.7647201Z (Reading database ... 90%
+2026-11-20T11:20:47.7647492Z (Reading database ... 95%
+2026-11-20T11:20:47.7647767Z (Reading database ... 100%
+2026-11-20T11:20:47.7648161Z (Reading database ... 6418 files and directories currently installed.)
+2026-11-20T11:20:47.7648924Z #8 44.07 Preparing to unpack .../00-python3-minimal_3.11.2-1+b1_arm64.deb ...
+2026-11-20T11:20:47.7649479Z #8 44.07 Unpacking python3-minimal (3.11.2-1+b1) ...
+2026-11-20T11:20:47.8158219Z #8 44.27 Selecting previously unselected package media-types.
+2026-11-20T11:20:47.9709380Z #8 44.28 Preparing to unpack .../01-media-types_10.0.0_all.deb ...
+2026-11-20T11:20:47.9710262Z #8 44.28 Unpacking media-types (10.0.0) ...
+2026-11-20T11:20:48.0216255Z #8 44.48 Selecting previously unselected package libncursesw6:arm64.
+2026-11-20T11:20:48.1777442Z #8 44.48 Preparing to unpack .../02-libncursesw6_6.4-4_arm64.deb ...
+2026-11-20T11:20:48.1778263Z #8 44.49 Unpacking libncursesw6:arm64 (6.4-4) ...
+2026-11-20T11:20:48.2916099Z #8 44.75 Selecting previously unselected package libkrb5support0:arm64.
+2026-11-20T11:20:48.4455875Z #8 44.75 Preparing to unpack .../03-libkrb5support0_1.20.1-2+deb12u5_arm64.deb ...
+2026-11-20T11:20:48.4459441Z #8 44.75 Unpacking libkrb5support0:arm64 (1.20.1-2+deb12u5) ...
+2026-11-20T11:20:48.5299275Z #8 44.99 Selecting previously unselected package libk5crypto3:arm64.
+2026-11-20T11:20:48.6845171Z #8 44.99 Preparing to unpack .../04-libk5crypto3_1.20.1-2+deb12u5_arm64.deb ...
+2026-11-20T11:20:48.6845939Z #8 44.99 Unpacking libk5crypto3:arm64 (1.20.1-2+deb12u5) ...
+2026-11-20T11:20:48.7683138Z #8 45.23 Selecting previously unselected package libkeyutils1:arm64.
+2026-11-20T11:20:48.9236507Z #8 45.23 Preparing to unpack .../05-libkeyutils1_1.6.3-2_arm64.deb ...
+2026-11-20T11:20:48.9237237Z #8 45.23 Unpacking libkeyutils1:arm64 (1.6.3-2) ...
+2026-11-20T11:20:48.9966356Z #8 45.46 Selecting previously unselected package libkrb5-3:arm64.
+2026-11-20T11:20:49.1512793Z #8 45.46 Preparing to unpack .../06-libkrb5-3_1.20.1-2+deb12u5_arm64.deb ...
+2026-11-20T11:20:49.1513470Z #8 45.46 Unpacking libkrb5-3:arm64 (1.20.1-2+deb12u5) ...
+2026-11-20T11:20:49.3762343Z #8 45.83 Selecting previously unselected package libgssapi-krb5-2:arm64.
+2026-11-20T11:20:49.5308648Z #8 45.84 Preparing to unpack .../07-libgssapi-krb5-2_1.20.1-2+deb12u5_arm64.deb ...
+2026-11-20T11:20:49.5309470Z #8 45.84 Unpacking libgssapi-krb5-2:arm64 (1.20.1-2+deb12u5) ...
+2026-11-20T11:20:49.6575275Z #8 46.12 Selecting previously unselected package libtirpc-common.
+2026-11-20T11:20:49.8125046Z #8 46.12 Preparing to unpack .../08-libtirpc-common_1.3.3+ds-1_all.deb ...
+2026-11-20T11:20:49.8127192Z #8 46.12 Unpacking libtirpc-common (1.3.3+ds-1) ...
+2026-11-20T11:20:49.8595346Z #8 46.32 Selecting previously unselected package libtirpc3:arm64.
+2026-11-20T11:20:50.0115821Z #8 46.32 Preparing to unpack .../09-libtirpc3_1.3.3+ds-1_arm64.deb ...
+2026-11-20T11:20:50.0117033Z #8 46.32 Unpacking libtirpc3:arm64 (1.3.3+ds-1) ...
+2026-11-20T11:20:50.1149043Z #8 46.57 Selecting previously unselected package libnsl2:arm64.
+2026-11-20T11:20:50.2698907Z #8 46.58 Preparing to unpack .../10-libnsl2_1.3.0-2_arm64.deb ...
+2026-11-20T11:20:50.2699826Z #8 46.58 Unpacking libnsl2:arm64 (1.3.0-2) ...
+2026-11-20T11:20:50.3529795Z #8 46.81 Selecting previously unselected package readline-common.
+2026-11-20T11:20:50.5083439Z #8 46.81 Preparing to unpack .../11-readline-common_8.2-1.3_all.deb ...
+2026-11-20T11:20:50.5084202Z #8 46.82 Unpacking readline-common (8.2-1.3) ...
+2026-11-20T11:20:50.5745235Z #8 47.03 Selecting previously unselected package libreadline8:arm64.
+2026-11-20T11:20:50.7299963Z #8 47.04 Preparing to unpack .../12-libreadline8_8.2-1.3_arm64.deb ...
+2026-11-20T11:20:50.7301992Z #8 47.04 Unpacking libreadline8:arm64 (8.2-1.3) ...
+2026-11-20T11:20:50.8079429Z #8 47.27 Selecting previously unselected package libsqlite3-0:arm64.
+2026-11-20T11:20:50.9625458Z #8 47.27 Preparing to unpack .../13-libsqlite3-0_3.40.1-2+deb12u2_arm64.deb ...
+2026-11-20T11:20:50.9627709Z #8 47.27 Unpacking libsqlite3-0:arm64 (3.40.1-2+deb12u2) ...
+2026-11-20T11:20:51.1736387Z #8 47.63 Selecting previously unselected package libpython3.11-stdlib:arm64.
+2026-11-20T11:20:51.3270830Z #8 47.63 Preparing to unpack .../14-libpython3.11-stdlib_3.11.2-6+deb12u9_arm64.deb ...
+2026-11-20T11:20:51.3272475Z #8 47.64 Unpacking libpython3.11-stdlib:arm64 (3.11.2-6+deb12u9) ...
+2026-11-20T11:20:51.8849206Z #8 48.34 Selecting previously unselected package python3.11.
+2026-11-20T11:20:52.0402263Z #8 48.35 Preparing to unpack .../15-python3.11_3.11.2-6+deb12u9_arm64.deb ...
+2026-11-20T11:20:52.0403027Z #8 48.35 Unpacking python3.11 (3.11.2-6+deb12u9) ...
+2026-11-20T11:20:52.1303989Z #8 48.59 Selecting previously unselected package libpython3-stdlib:arm64.
+2026-11-20T11:20:52.2853548Z #8 48.59 Preparing to unpack .../16-libpython3-stdlib_3.11.2-1+b1_arm64.deb ...
+2026-11-20T11:20:52.2854456Z #8 48.59 Unpacking libpython3-stdlib:arm64 (3.11.2-1+b1) ...
+2026-11-20T11:20:52.2864788Z #8 48.75 Setting up python3-minimal (3.11.2-1+b1) ...
+2026-11-20T11:20:54.1561581Z #8 50.61 Selecting previously unselected package python3.
+2026-11-20T11:20:54.4056520Z #8 50.61 (Reading database ... 
+2026-11-20T11:20:54.4057350Z (Reading database ... 5%
+2026-11-20T11:20:54.4057980Z (Reading database ... 10%
+2026-11-20T11:20:54.4058491Z (Reading database ... 15%
+2026-11-20T11:20:54.4058940Z (Reading database ... 20%
+2026-11-20T11:20:54.4059392Z (Reading database ... 25%
+2026-11-20T11:20:54.4059978Z (Reading database ... 30%
+2026-11-20T11:20:54.4060418Z (Reading database ... 35%
+2026-11-20T11:20:54.4060850Z (Reading database ... 40%
+2026-11-20T11:20:54.4061293Z (Reading database ... 45%
+2026-11-20T11:20:54.4061735Z (Reading database ... 50%
+2026-11-20T11:20:54.4062171Z (Reading database ... 55%
+2026-11-20T11:20:54.4062610Z (Reading database ... 60%
+2026-11-20T11:20:54.4063062Z (Reading database ... 65%
+2026-11-20T11:20:54.4064233Z (Reading database ... 70%
+2026-11-20T11:20:54.4064827Z (Reading database ... 75%
+2026-11-20T11:20:54.4065315Z (Reading database ... 80%
+2026-11-20T11:20:54.4065862Z (Reading database ... 85%
+2026-11-20T11:20:54.4066488Z (Reading database ... 90%
+2026-11-20T11:20:54.4066906Z (Reading database ... 95%
+2026-11-20T11:20:54.4067410Z (Reading database ... 100%
+2026-11-20T11:20:54.4068149Z (Reading database ... 6926 files and directories currently installed.)
+2026-11-20T11:20:54.4069103Z #8 50.63 Preparing to unpack .../00-python3_3.11.2-1+b1_arm64.deb ...
+2026-11-20T11:20:54.4069851Z #8 50.71 Unpacking python3 (3.11.2-1+b1) ...
+2026-11-20T11:20:54.4602043Z #8 50.92 Selecting previously unselected package binutils-common:arm64.
+2026-11-20T11:20:54.6167076Z #8 50.92 Preparing to unpack .../01-binutils-common_2.40-2_arm64.deb ...
+2026-11-20T11:20:54.6167692Z #8 50.93 Unpacking binutils-common:arm64 (2.40-2) ...
+2026-11-20T11:20:55.3805154Z #8 51.84 Selecting previously unselected package libbinutils:arm64.
+2026-11-20T11:20:55.5376823Z #8 51.84 Preparing to unpack .../02-libbinutils_2.40-2_arm64.deb ...
+2026-11-20T11:20:55.5378728Z #8 51.85 Unpacking libbinutils:arm64 (2.40-2) ...
+2026-11-20T11:20:55.7727942Z #8 52.23 Selecting previously unselected package libctf-nobfd0:arm64.
+2026-11-20T11:20:55.9275209Z #8 52.23 Preparing to unpack .../03-libctf-nobfd0_2.40-2_arm64.deb ...
+2026-11-20T11:20:55.9276083Z #8 52.23 Unpacking libctf-nobfd0:arm64 (2.40-2) ...
+2026-11-20T11:20:56.0293510Z #8 52.49 Selecting previously unselected package libctf0:arm64.
+2026-11-20T11:20:56.1851988Z #8 52.49 Preparing to unpack .../04-libctf0_2.40-2_arm64.deb ...
+2026-11-20T11:20:56.1852729Z #8 52.49 Unpacking libctf0:arm64 (2.40-2) ...
+2026-11-20T11:20:56.2670035Z #8 52.73 Selecting previously unselected package libgprofng0:arm64.
+2026-11-20T11:20:56.4229471Z #8 52.73 Preparing to unpack .../05-libgprofng0_2.40-2_arm64.deb ...
+2026-11-20T11:20:56.4230483Z #8 52.73 Unpacking libgprofng0:arm64 (2.40-2) ...
+2026-11-20T11:20:56.6781328Z #8 53.14 Selecting previously unselected package libjansson4:arm64.
+2026-11-20T11:20:56.8347412Z #8 53.14 Preparing to unpack .../06-libjansson4_2.14-2_arm64.deb ...
+2026-11-20T11:20:56.8348343Z #8 53.14 Unpacking libjansson4:arm64 (2.14-2) ...
+2026-11-20T11:20:56.8842077Z #8 53.34 Selecting previously unselected package binutils-aarch64-linux-gnu.
+2026-11-20T11:20:57.0391454Z #8 53.35 Preparing to unpack .../07-binutils-aarch64-linux-gnu_2.40-2_arm64.deb ...
+2026-11-20T11:20:57.0392483Z #8 53.35 Unpacking binutils-aarch64-linux-gnu (2.40-2) ...
+2026-11-20T11:20:58.3599057Z #8 54.82 Selecting previously unselected package binutils.
+2026-11-20T11:20:58.5180447Z #8 54.82 Preparing to unpack .../08-binutils_2.40-2_arm64.deb ...
+2026-11-20T11:20:58.5182179Z #8 54.83 Unpacking binutils (2.40-2) ...
+2026-11-20T11:20:58.6393283Z #8 55.10 Selecting previously unselected package libisl23:arm64.
+2026-11-20T11:20:58.7921997Z #8 55.10 Preparing to unpack .../09-libisl23_0.25-1.1_arm64.deb ...
+2026-11-20T11:20:58.7924093Z #8 55.10 Unpacking libisl23:arm64 (0.25-1.1) ...
+2026-11-20T11:20:59.0206339Z #8 55.48 Selecting previously unselected package libmpfr6:arm64.
+2026-11-20T11:20:59.1805361Z #8 55.48 Preparing to unpack .../10-libmpfr6_4.2.0-1_arm64.deb ...
+2026-11-20T11:20:59.1805964Z #8 55.49 Unpacking libmpfr6:arm64 (4.2.0-1) ...
+2026-11-20T11:20:59.6980223Z #8 56.16 Selecting previously unselected package libmpc3:arm64.
+2026-11-20T11:20:59.8545499Z #8 56.16 Preparing to unpack .../11-libmpc3_1.3.1-1_arm64.deb ...
+2026-11-20T11:20:59.8546184Z #8 56.16 Unpacking libmpc3:arm64 (1.3.1-1) ...
+2026-11-20T11:20:59.9066747Z #8 56.37 Selecting previously unselected package cpp-12.
+2026-11-20T11:21:00.0615362Z #8 56.37 Preparing to unpack .../12-cpp-12_12.2.0-14+deb12u1_arm64.deb ...
+2026-11-20T11:21:00.0616209Z #8 56.37 Unpacking cpp-12 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:02.4935314Z #8 58.95 Selecting previously unselected package cpp.
+2026-11-20T11:21:02.6495644Z #8 58.96 Preparing to unpack .../13-cpp_4%3a12.2.0-3_arm64.deb ...
+2026-11-20T11:21:02.6498202Z #8 58.96 Unpacking cpp (4:12.2.0-3) ...
+2026-11-20T11:21:02.7367487Z #8 59.20 Selecting previously unselected package libcc1-0:arm64.
+2026-11-20T11:21:02.8903227Z #8 59.20 Preparing to unpack .../14-libcc1-0_12.2.0-14+deb12u1_arm64.deb ...
+2026-11-20T11:21:02.8904652Z #8 59.20 Unpacking libcc1-0:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:03.0560874Z #8 59.51 Selecting previously unselected package libgomp1:arm64.
+2026-11-20T11:21:03.2108464Z #8 59.52 Preparing to unpack .../15-libgomp1_12.2.0-14+deb12u1_arm64.deb ...
+2026-11-20T11:21:03.2109084Z #8 59.52 Unpacking libgomp1:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:03.4343696Z #8 59.89 Selecting previously unselected package libitm1:arm64.
+2026-11-20T11:21:03.5888658Z #8 59.90 Preparing to unpack .../16-libitm1_12.2.0-14+deb12u1_arm64.deb ...
+2026-11-20T11:21:03.5890434Z #8 59.90 Unpacking libitm1:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:03.7805325Z #8 60.24 Selecting previously unselected package libatomic1:arm64.
+2026-11-20T11:21:03.9336693Z #8 60.24 Preparing to unpack .../17-libatomic1_12.2.0-14+deb12u1_arm64.deb ...
+2026-11-20T11:21:03.9337280Z #8 60.24 Unpacking libatomic1:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:03.9954829Z #8 60.45 Selecting previously unselected package libasan8:arm64.
+2026-11-20T11:21:04.1505662Z #8 60.46 Preparing to unpack .../18-libasan8_12.2.0-14+deb12u1_arm64.deb ...
+2026-11-20T11:21:04.1506365Z #8 60.46 Unpacking libasan8:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:04.8610927Z #8 61.32 Selecting previously unselected package liblsan0:arm64.
+2026-11-20T11:21:05.0157059Z #8 61.32 Preparing to unpack .../19-liblsan0_12.2.0-14+deb12u1_arm64.deb ...
+2026-11-20T11:21:05.0158379Z #8 61.32 Unpacking liblsan0:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:05.3298018Z #8 61.79 Selecting previously unselected package libtsan2:arm64.
+2026-11-20T11:21:05.4855428Z #8 61.79 Preparing to unpack .../20-libtsan2_12.2.0-14+deb12u1_arm64.deb ...
+2026-11-20T11:21:05.4856299Z #8 61.79 Unpacking libtsan2:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:06.2174038Z #8 62.68 Selecting previously unselected package libubsan1:arm64.
+2026-11-20T11:21:06.3727090Z #8 62.68 Preparing to unpack .../21-libubsan1_12.2.0-14+deb12u1_arm64.deb ...
+2026-11-20T11:21:06.3727793Z #8 62.68 Unpacking libubsan1:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:06.6732633Z #8 63.13 Selecting previously unselected package libhwasan0:arm64.
+2026-11-20T11:21:06.8284359Z #8 63.14 Preparing to unpack .../22-libhwasan0_12.2.0-14+deb12u1_arm64.deb ...
+2026-11-20T11:21:06.8286417Z #8 63.14 Unpacking libhwasan0:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:07.1679130Z #8 63.63 Selecting previously unselected package libgcc-12-dev:arm64.
+2026-11-20T11:21:07.3217441Z #8 63.63 Preparing to unpack .../23-libgcc-12-dev_12.2.0-14+deb12u1_arm64.deb ...
+2026-11-20T11:21:07.3218951Z #8 63.63 Unpacking libgcc-12-dev:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:07.7250719Z #8 64.18 Selecting previously unselected package gcc-12.
+2026-11-20T11:21:07.9108031Z #8 64.19 Preparing to unpack .../24-gcc-12_12.2.0-14+deb12u1_arm64.deb ...
+2026-11-20T11:21:07.9110203Z #8 64.22 Unpacking gcc-12 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:11.9882626Z #8 68.45 Selecting previously unselected package gcc.
+2026-11-20T11:21:12.1421674Z #8 68.45 Preparing to unpack .../25-gcc_4%3a12.2.0-3_arm64.deb ...
+2026-11-20T11:21:12.1424357Z #8 68.45 Unpacking gcc (4:12.2.0-3) ...
+2026-11-20T11:21:12.1819824Z #8 68.64 Selecting previously unselected package libc-dev-bin.
+2026-11-20T11:21:12.3364537Z #8 68.64 Preparing to unpack .../26-libc-dev-bin_2.36-9+deb12u14_arm64.deb ...
+2026-11-20T11:21:12.3365264Z #8 68.65 Unpacking libc-dev-bin (2.36-9+deb12u14) ...
+2026-11-20T11:21:12.4055021Z #8 68.86 Selecting previously unselected package linux-libc-dev:arm64.
+2026-11-20T11:21:12.5607135Z #8 68.87 Preparing to unpack .../27-linux-libc-dev_6.1.192-2_arm64.deb ...
+2026-11-20T11:21:12.5614954Z #8 68.87 Unpacking linux-libc-dev:arm64 (6.1.192-2) ...
+2026-11-20T11:21:13.0422223Z #8 69.50 Selecting previously unselected package libcrypt-dev:arm64.
+2026-11-20T11:21:13.1673136Z #8 69.51 Preparing to unpack .../28-libcrypt-dev_1%3a4.4.33-2_arm64.deb ...
+2026-11-20T11:21:13.1675324Z #8 69.63 Unpacking libcrypt-dev:arm64 (1:4.4.33-2) ...
+2026-11-20T11:21:13.4184982Z #8 69.88 Selecting previously unselected package libtirpc-dev:arm64.
+2026-11-20T11:21:13.5718374Z #8 69.88 Preparing to unpack .../29-libtirpc-dev_1.3.3+ds-1_arm64.deb ...
+2026-11-20T11:21:13.5720100Z #8 69.88 Unpacking libtirpc-dev:arm64 (1.3.3+ds-1) ...
+2026-11-20T11:21:13.6781938Z #8 70.14 Selecting previously unselected package libnsl-dev:arm64.
+2026-11-20T11:21:13.8339466Z #8 70.14 Preparing to unpack .../30-libnsl-dev_1.3.0-2_arm64.deb ...
+2026-11-20T11:21:13.8340189Z #8 70.14 Unpacking libnsl-dev:arm64 (1.3.0-2) ...
+2026-11-20T11:21:13.9442224Z #8 70.40 Selecting previously unselected package rpcsvc-proto.
+2026-11-20T11:21:14.0989385Z #8 70.41 Preparing to unpack .../31-rpcsvc-proto_1.4.3-1_arm64.deb ...
+2026-11-20T11:21:14.0991381Z #8 70.41 Unpacking rpcsvc-proto (1.4.3-1) ...
+2026-11-20T11:21:14.1890604Z #8 70.65 Selecting previously unselected package libc6-dev:arm64.
+2026-11-20T11:21:14.3442451Z #8 70.65 Preparing to unpack .../32-libc6-dev_2.36-9+deb12u14_arm64.deb ...
+2026-11-20T11:21:14.3443607Z #8 70.65 Unpacking libc6-dev:arm64 (2.36-9+deb12u14) ...
+2026-11-20T11:21:14.9508469Z #8 71.41 Selecting previously unselected package libstdc++-12-dev:arm64.
+2026-11-20T11:21:15.1080618Z #8 71.41 Preparing to unpack .../33-libstdc++-12-dev_12.2.0-14+deb12u1_arm64.deb ...
+2026-11-20T11:21:15.1083141Z #8 71.42 Unpacking libstdc++-12-dev:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:15.9283174Z #8 72.39 Selecting previously unselected package g++-12.
+2026-11-20T11:21:16.0845059Z #8 72.39 Preparing to unpack .../34-g++-12_12.2.0-14+deb12u1_arm64.deb ...
+2026-11-20T11:21:16.0847278Z #8 72.39 Unpacking g++-12 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:18.5830482Z #8 75.04 Selecting previously unselected package g++.
+2026-11-20T11:21:18.7382204Z #8 75.04 Preparing to unpack .../35-g++_4%3a12.2.0-3_arm64.deb ...
+2026-11-20T11:21:18.7382962Z #8 75.05 Unpacking g++ (4:12.2.0-3) ...
+2026-11-20T11:21:18.7900401Z #8 75.25 Selecting previously unselected package make.
+2026-11-20T11:21:18.9451711Z #8 75.25 Preparing to unpack .../36-make_4.3-4.1_arm64.deb ...
+2026-11-20T11:21:18.9453519Z #8 75.25 Unpacking make (4.3-4.1) ...
+2026-11-20T11:21:19.0761430Z #8 75.53 Setting up media-types (10.0.0) ...
+2026-11-20T11:21:19.2981628Z #8 75.55 Setting up libkeyutils1:arm64 (1.6.3-2) ...
+2026-11-20T11:21:19.2982340Z #8 75.55 Setting up libtirpc-common (1.3.3+ds-1) ...
+2026-11-20T11:21:19.2982852Z #8 75.56 Setting up libsqlite3-0:arm64 (3.40.1-2+deb12u2) ...
+2026-11-20T11:21:19.2983337Z #8 75.56 Setting up binutils-common:arm64 (2.40-2) ...
+2026-11-20T11:21:19.2983808Z #8 75.57 Setting up linux-libc-dev:arm64 (6.1.192-2) ...
+2026-11-20T11:21:19.2984428Z #8 75.57 Setting up libctf-nobfd0:arm64 (2.40-2) ...
+2026-11-20T11:21:19.2984895Z #8 75.57 Setting up libgomp1:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:19.2987922Z #8 75.57 Setting up libjansson4:arm64 (2.14-2) ...
+2026-11-20T11:21:19.2988644Z #8 75.58 Setting up libkrb5support0:arm64 (1.20.1-2+deb12u5) ...
+2026-11-20T11:21:19.2989379Z #8 75.58 Setting up rpcsvc-proto (1.4.3-1) ...
+2026-11-20T11:21:19.2990014Z #8 75.60 Setting up make (4.3-4.1) ...
+2026-11-20T11:21:19.2990370Z #8 75.61 Setting up libmpfr6:arm64 (4.2.0-1) ...
+2026-11-20T11:21:19.2990943Z #8 75.62 Setting up libmpc3:arm64 (1.3.1-1) ...
+2026-11-20T11:21:19.2991633Z #8 75.62 Setting up libatomic1:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:19.2992082Z #8 75.62 Setting up libncursesw6:arm64 (6.4-4) ...
+2026-11-20T11:21:19.2992799Z #8 75.63 Setting up libk5crypto3:arm64 (1.20.1-2+deb12u5) ...
+2026-11-20T11:21:19.2993346Z #8 75.63 Setting up libubsan1:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:19.2993758Z #8 75.63 Setting up libhwasan0:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:19.2994605Z #8 75.63 Setting up libcrypt-dev:arm64 (1:4.4.33-2) ...
+2026-11-20T11:21:19.2995549Z #8 75.76 Setting up libasan8:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:19.4209270Z #8 75.76 Setting up libkrb5-3:arm64 (1.20.1-2+deb12u5) ...
+2026-11-20T11:21:19.4210004Z #8 75.76 Setting up libtsan2:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:19.4211725Z #8 75.77 Setting up libbinutils:arm64 (2.40-2) ...
+2026-11-20T11:21:19.4213115Z #8 75.77 Setting up libisl23:arm64 (0.25-1.1) ...
+2026-11-20T11:21:19.4220355Z #8 75.77 Setting up libc-dev-bin (2.36-9+deb12u14) ...
+2026-11-20T11:21:19.4221160Z #8 75.77 Setting up readline-common (8.2-1.3) ...
+2026-11-20T11:21:19.4221918Z #8 75.83 Setting up libcc1-0:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:19.4222614Z #8 75.83 Setting up liblsan0:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:19.4223292Z #8 75.83 Setting up libitm1:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:19.4224145Z #8 75.84 Setting up libctf0:arm64 (2.40-2) ...
+2026-11-20T11:21:19.4224857Z #8 75.84 Setting up cpp-12 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:19.4225571Z #8 75.84 Setting up libreadline8:arm64 (8.2-1.3) ...
+2026-11-20T11:21:19.4226284Z #8 75.85 Setting up libgprofng0:arm64 (2.40-2) ...
+2026-11-20T11:21:19.4227027Z #8 75.85 Setting up libgcc-12-dev:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:19.4227856Z #8 75.85 Setting up libgssapi-krb5-2:arm64 (1.20.1-2+deb12u5) ...
+2026-11-20T11:21:19.4228449Z #8 75.88 Setting up cpp (4:12.2.0-3) ...
+2026-11-20T11:21:19.6576792Z #8 75.94 Setting up libtirpc3:arm64 (1.3.3+ds-1) ...
+2026-11-20T11:21:19.6578846Z #8 75.95 Setting up binutils-aarch64-linux-gnu (2.40-2) ...
+2026-11-20T11:21:19.6579543Z #8 75.95 Setting up binutils (2.40-2) ...
+2026-11-20T11:21:19.6583523Z #8 75.95 Setting up libtirpc-dev:arm64 (1.3.3+ds-1) ...
+2026-11-20T11:21:19.6584168Z #8 75.95 Setting up gcc-12 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:19.6584560Z #8 75.96 Setting up libnsl2:arm64 (1.3.0-2) ...
+2026-11-20T11:21:19.6584977Z #8 75.96 Setting up libpython3.11-stdlib:arm64 (3.11.2-6+deb12u9) ...
+2026-11-20T11:21:19.6585401Z #8 75.96 Setting up gcc (4:12.2.0-3) ...
+2026-11-20T11:21:19.6609354Z #8 76.12 Setting up libnsl-dev:arm64 (1.3.0-2) ...
+2026-11-20T11:21:19.8210859Z #8 76.12 Setting up libc6-dev:arm64 (2.36-9+deb12u14) ...
+2026-11-20T11:21:19.8211859Z #8 76.13 Setting up libpython3-stdlib:arm64 (3.11.2-1+b1) ...
+2026-11-20T11:21:19.8212562Z #8 76.13 Setting up python3.11 (3.11.2-6+deb12u9) ...
+2026-11-20T11:21:24.1517637Z #8 80.61 Setting up libstdc++-12-dev:arm64 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:24.2883697Z #8 80.63 Setting up python3 (3.11.2-1+b1) ...
+2026-11-20T11:21:24.2884716Z #8 80.75 running python rtupdate hooks for python3.11...
+2026-11-20T11:21:24.4404434Z #8 80.75 running python post-rtupdate hooks for python3.11...
+2026-11-20T11:21:25.3127815Z #8 81.77 Setting up g++-12 (12.2.0-14+deb12u1) ...
+2026-11-20T11:21:25.5367162Z #8 81.77 Setting up g++ (4:12.2.0-3) ...
+2026-11-20T11:21:25.5368203Z #8 81.84 update-alternatives: using /usr/bin/g++ to provide /usr/bin/c++ (c++) in auto mode
+2026-11-20T11:21:25.5369055Z #8 81.84 Processing triggers for libc-bin (2.36-9+deb12u14) ...
+2026-11-20T11:21:27.7414153Z #8 DONE 84.2s
+2026-11-20T11:21:27.9514642Z 
+2026-11-20T11:21:27.9515407Z #13 [deps 3/5] WORKDIR /app
+2026-11-20T11:21:27.9524352Z #13 DONE 0.0s
+2026-11-20T11:21:27.9524540Z 
+2026-11-20T11:21:27.9524728Z #14 [deps 4/5] COPY package.json package-lock.json ./
+2026-11-20T11:21:27.9525126Z #14 DONE 0.0s
+2026-11-20T11:21:27.9525277Z 
+2026-11-20T11:21:27.9525590Z #15 [deps 5/5] RUN npm install --prefer-offline --no-audit --no-fund --legacy-peer-deps
+2026-11-20T11:22:46.5135357Z #15 78.71 npm warn EBADENGINE Unsupported engine {
+2026-11-20T11:22:46.5136135Z #15 78.71 npm warn EBADENGINE   package: '@capacitor/cli@8.6.2',
+2026-11-20T11:22:46.5136711Z #15 78.71 npm warn EBADENGINE   required: { node: '>=22.0.0' },
+2026-11-20T11:22:46.5137306Z #15 78.71 npm warn EBADENGINE   current: { node: 'v20.20.2', npm: '10.8.2' }
+2026-11-20T11:22:46.5137905Z #15 78.71 npm warn EBADENGINE }
+2026-11-20T11:23:21.7884212Z #15 114.0 npm warn deprecated prebuild-install@7.1.3: No longer maintained. Please contact the author of the relevant native addon; alternatives are available.
+2026-11-20T11:23:43.2412216Z #15 135.4 npm warn deprecated eslint@9.39.5: This version is no longer supported. Please see https://eslint.org/version-support for other options.
+2026-11-20T11:23:43.4000467Z #15 135.4 npm warn deprecated recharts@2.15.4: 1.x and 2.x branches are no longer active. Bump to Recharts v3 to receive latest features and bugfixes. See https://github.com/recharts/recharts/wiki/3.0-migration-guide
+2026-11-20T11:24:22.8821079Z #15 175.1 
+2026-11-20T11:24:22.8822329Z #15 175.1 added 777 packages in 3m
+2026-11-20T11:24:23.0535786Z #15 175.1 npm notice
+2026-11-20T11:24:23.0536450Z #15 175.1 npm notice New major version of npm available! 10.8.2 -> 12.2.3
+2026-11-20T11:24:23.0537249Z #15 175.1 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+2026-11-20T11:24:23.0538065Z #15 175.1 npm notice To update run: npm install -g npm@12.2.3
+2026-11-20T11:24:23.0538652Z #15 175.1 npm notice
+2026-11-20T11:24:26.2707085Z #15 DONE 178.5s
+2026-11-20T11:24:29.2032710Z 
+2026-11-20T11:24:29.2033503Z #16 [builder 3/5] COPY --from=deps /app/node_modules ./node_modules
+2026-11-20T11:24:41.9046010Z #16 DONE 12.7s
+2026-11-20T11:24:42.0584481Z 
+2026-11-20T11:24:42.0585048Z #17 [builder 4/5] COPY . .
+2026-11-20T11:24:42.8395165Z #17 DONE 0.9s
+2026-11-20T11:24:42.9919369Z 
+2026-11-20T11:24:42.9920916Z #18 [builder 5/5] RUN npm run build
+2026-11-20T11:24:46.4795386Z #18 3.637 
+2026-11-20T11:24:46.4796566Z #18 3.637 > tessitore-cronache@1.0.0 build
+2026-11-20T11:24:46.4799117Z #18 3.637 > next build
+2026-11-20T11:24:46.4799561Z #18 3.637 
+2026-11-20T11:24:53.9376100Z #18 11.10    ▲ Next.js 15.5.9
+2026-11-20T11:24:54.0940131Z #18 11.10    - Experiments (use with caution):
+2026-11-20T11:24:54.0941269Z #18 11.10      · serverActions
+2026-11-20T11:24:54.0941750Z #18 11.10 
+2026-11-20T11:24:54.3176710Z #18 11.47    Creating an optimized production build ...
+2026-11-20T11:31:23.4241167Z #18 400.6  ✓ Compiled successfully in 6.1min
+2026-11-20T11:31:23.6063515Z #18 400.6    Linting and checking validity of types ...
+2026-11-20T11:34:05.1261596Z #18 562.3 
+2026-11-20T11:34:05.1262459Z #18 562.3 ./src/components/ai-model-selector.tsx
+2026-11-20T11:34:05.1263410Z #18 562.3 214:6  Warning: React Hook useEffect has a missing dependency: 'loadConfig'. Either include it or remove the dependency array.  react-hooks/exhaustive-deps
+2026-11-20T11:34:05.1264237Z #18 562.3 
+2026-11-20T11:34:05.1264483Z #18 562.3 ./src/components/archive-view.tsx
+2026-11-20T11:34:05.1265210Z #18 562.3 62:6  Warning: React Hook useEffect has a missing dependency: 'loadArcs'. Either include it or remove the dependency array.  react-hooks/exhaustive-deps
+2026-11-20T11:34:05.1266384Z #18 562.3 402:8  Warning: React Hook useEffect has a missing dependency: 'load'. Either include it or remove the dependency array.  react-hooks/exhaustive-deps
+2026-11-20T11:34:05.1267058Z #18 562.3 
+2026-11-20T11:34:05.1267306Z #18 562.3 ./src/components/content-importer-new.tsx
+2026-11-20T11:34:05.1268154Z #18 562.3 989:6  Warning: React Hook useEffect has missing dependencies: 'addFilesToQueue' and 'toast'. Either include them or remove the dependency array.  react-hooks/exhaustive-deps
+2026-11-20T11:34:05.1268937Z #18 562.3 
+2026-11-20T11:34:05.1269165Z #18 562.3 ./src/components/equipment-db.tsx
+2026-11-20T11:34:05.1269849Z #18 562.3 371:6  Warning: React Hook useMemo has a missing dependency: 'mode'. Either include it or remove the dependency array.  react-hooks/exhaustive-deps
+2026-11-20T11:34:05.1270507Z #18 562.3 
+2026-11-20T11:34:05.1270761Z #18 562.3 ./src/components/homebrew-compendium.tsx
+2026-11-20T11:34:05.1271564Z #18 562.3 109:6  Warning: React Hook useEffect has a missing dependency: 'loadData'. Either include it or remove the dependency array.  react-hooks/exhaustive-deps
+2026-11-20T11:34:05.1272267Z #18 562.3 
+2026-11-20T11:34:05.1272508Z #18 562.3 ./src/components/image-cropper-modal.tsx
+2026-11-20T11:34:05.1275143Z #18 562.3 169:6  Warning: React Hook useEffect has a missing dependency: 'generateCroppedCanvas'. Either include it or remove the dependency array.  react-hooks/exhaustive-deps
+2026-11-20T11:34:05.1276006Z #18 562.3 
+2026-11-20T11:34:05.1276477Z #18 562.3 ./src/components/manuale-db.tsx
+2026-11-20T11:34:05.1277334Z #18 562.3 225:6  Warning: React Hook useEffect has a missing dependency: 'displayedRules'. Either include it or remove the dependency array.  react-hooks/exhaustive-deps
+2026-11-20T11:34:05.1278175Z #18 562.3 
+2026-11-20T11:34:05.1278431Z #18 562.3 ./src/components/npc-summary.tsx
+2026-11-20T11:34:05.1279122Z #18 562.3 292:6  Warning: React Hook useEffect has a missing dependency: 'npc'. Either include it or remove the dependency array.  react-hooks/exhaustive-deps
+2026-11-20T11:34:05.1280346Z #18 562.3 1147:6  Warning: React Hook useEffect has a missing dependency: 'loadData'. Either include it or remove the dependency array.  react-hooks/exhaustive-deps
+2026-11-20T11:34:05.1281081Z #18 562.3 
+2026-11-20T11:34:05.1281333Z #18 562.3 ./src/components/system-logs-viewer.tsx
+2026-11-20T11:34:05.1282166Z #18 562.3 87:6  Warning: React Hook useEffect has a missing dependency: 'fetchLogs'. Either include it or remove the dependency array.  react-hooks/exhaustive-deps
+2026-11-20T11:34:05.1282850Z #18 562.3 
+2026-11-20T11:34:05.1283119Z #18 562.3 ./src/components/world-architect.tsx
+2026-11-20T11:34:05.1284099Z #18 562.3 81:6  Warning: React Hook useMemo has an unnecessary dependency: 'policyRevision'. Either exclude it or remove the dependency array.  react-hooks/exhaustive-deps
+2026-11-20T11:34:05.1284886Z #18 562.3 
+2026-11-20T11:34:05.1285485Z #18 562.3 info  - Need to disable some ESLint rules? Learn more here: https://nextjs.org/docs/app/api-reference/config/eslint#disabling-rules
+2026-11-20T11:36:05.6441590Z #18 682.8 Failed to compile.
+2026-11-20T11:36:05.6441976Z #18 682.8 
+2026-11-20T11:36:05.7906059Z #18 682.8 ./src/lib/live-sync/payload-filter.ts:210:26
+2026-11-20T11:36:05.7906624Z #18 682.8 Type error: Cannot find name 'Combat'.
+2026-11-20T11:36:05.7907015Z #18 682.8 
+2026-11-20T11:36:05.7907927Z #18 682.8 [0m [90m 208 |[39m     [33m.[39mfilter((l)[33m:[39m l is [33mWorldLocation[39m [33m=>[39m [33mBoolean[39m(l))[33m;[39m
+2026-11-20T11:36:05.7908620Z #18 682.8  [90m 209 |[39m
+2026-11-20T11:36:05.7909255Z #18 682.8 [31m[1m>[22m[39m[90m 210 |[39m   [36mconst[39m filteredCombats[33m:[39m [33mCombat[39m[] [33m=[39m
+2026-11-20T11:36:05.7909945Z #18 682.8  [90m     |[39m                          [31m[1m^[22m[39m
+2026-11-20T11:36:05.7910625Z #18 682.8  [90m 211 |[39m     isPlayer [33m&&[39m blockedSet[33m.[39mhas([32m'combattimenti'[39m)
+2026-11-20T11:36:05.7911168Z #18 682.8  [90m 212 |[39m       [33m?[39m []
+2026-11-20T11:36:05.7911771Z #18 682.8  [90m 213 |[39m       [33m:[39m [33mArray[39m[33m.[39misArray(sourceData[33m?[39m[33m.[39mcombats)[0m
+2026-11-20T11:36:05.7912357Z #18 682.9 Next.js build worker exited with code: 1 and signal: null
+2026-11-20T11:36:06.0359309Z #18 683.0 npm notice
+2026-11-20T11:36:06.0359849Z #18 683.0 npm notice New major version of npm available! 10.8.2 -> 12.2.3
+2026-11-20T11:36:06.0360498Z #18 683.0 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+2026-11-20T11:36:06.0361086Z #18 683.0 npm notice To update run: npm install -g npm@12.2.3
+2026-11-20T11:36:06.0361486Z #18 683.0 npm notice
+2026-11-20T11:36:06.0464546Z #18 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1
+2026-11-20T11:36:06.0590533Z ------
+2026-11-20T11:36:06.0591006Z  > [builder 5/5] RUN npm run build:
+2026-11-20T11:36:06.0591854Z 682.8  [90m     |[39m                          [31m[1m^[22m[39m
+2026-11-20T11:36:06.0592490Z 682.8  [90m 211 |[39m     isPlayer [33m&&[39m blockedSet[33m.[39mhas([32m'combattimenti'[39m)
+2026-11-20T11:36:06.0593067Z 682.8  [90m 212 |[39m       [33m?[39m []
+2026-11-20T11:36:06.0593731Z 682.8  [90m 213 |[39m       [33m:[39m [33mArray[39m[33m.[39misArray(sourceData[33m?[39m[33m.[39mcombats)[0m
+2026-11-20T11:36:06.0595958Z 682.9 Next.js build worker exited with code: 1 and signal: null
+2026-11-20T11:36:06.0596376Z 683.0 npm notice
+2026-11-20T11:36:06.0596746Z 683.0 npm notice New major version of npm available! 10.8.2 -> 12.2.3
+2026-11-20T11:36:06.0601221Z 683.0 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+2026-11-20T11:36:06.0603563Z 683.0 npm notice To update run: npm install -g npm@12.2.3
+2026-11-20T11:36:06.0604232Z 683.0 npm notice
+2026-11-20T11:36:06.0604484Z ------
+2026-11-20T11:36:06.0765232Z Dockerfile:25
+2026-11-20T11:36:06.0765748Z --------------------
+2026-11-20T11:36:06.0766384Z   23 |     ENV BUILD_STANDALONE=true
+2026-11-20T11:36:06.0766872Z   24 |     
+2026-11-20T11:36:06.0767232Z   25 | >>> RUN npm run build
+2026-11-20T11:36:06.0767638Z   26 |     
+2026-11-20T11:36:06.0768019Z   27 |     # ==========================================
+2026-11-20T11:36:06.0768489Z --------------------
+2026-11-20T11:36:06.0769223Z ERROR: failed to build: failed to solve: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1
+2026-11-20T11:36:06.0932342Z ##[group]Reference
+2026-11-20T11:36:06.2170150Z builder-0505b291-9426-4940-8d20-093b134cb3a3/builder-0505b291-9426-4940-8d20-093b134cb3a30/w7740v885avufiwdlw5cpblqr
+2026-11-20T11:36:06.2176574Z ##[endgroup]
+2026-11-20T11:36:06.2177213Z ##[group]Check build summary support
+2026-11-20T11:36:06.2177926Z Build summary supported!
+2026-11-20T11:36:06.2178412Z ##[endgroup]
+2026-11-20T11:36:06.2220651Z ##[error]buildx failed with: ERROR: failed to build: failed to solve: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1
