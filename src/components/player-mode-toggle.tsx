@@ -7,9 +7,10 @@ import {
   isPlayerMode,
   setPlayerMode,
   isPinConfigured,
-  isLiveClientActive,
   openPinConfigDialog,
   getBlockedViews,
+  canPromptMasterFromPlayerMode,
+  setMasterDeviceAuthorized,
 } from '@/lib/pin-storage';
 import { PinPromptDialog } from './pin-prompt-dialog';
 import { useToast } from '@/hooks/use-toast';
@@ -61,23 +62,23 @@ export function PlayerModeToggle({
     if (e.type === 'touchend') {
       e.preventDefault();
     }
-    if (isLiveClientActive()) {
-      toast({
-        title: playerMode ? "Vista Giocatore Gestita dal Master" : "Ruolo Master Abilitato dal Tavolo",
-        description: "Questo dispositivo è collegato al Tavolo Live. Solo il Master può modificare il tuo ruolo da Dispositivi Live.",
-      });
-      return;
-    }
     if (playerMode) {
+      // Se è un dispositivo giocatore e il Master non ha abilitato il passaggio di emergenza, non succede nulla
+      if (!canPromptMasterFromPlayerMode()) {
+        return;
+      }
       // Se non è mai stato impostato il PIN -> fai apparire la scheda di configurazione PIN
       if (!isPinConfigured()) {
         openPinConfigDialog();
         return;
       }
-      // Se è già stato impostato -> chiedi il PIN
+      // Se è già stato impostato -> chiedi il PIN del Master
       setIsPromptOpen(true);
     } else {
-      // Da Master a Giocatore: attiva subito
+      // Da Master a Giocatore: passaggio diretto senza tornare alla schermata iniziale
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('dnd_role_onboarding_done', '1');
+      }
       setPlayerMode(true);
       setPlayerModeState(true);
       toast({
@@ -88,6 +89,7 @@ export function PlayerModeToggle({
   };
 
   const exitPlayerMode = () => {
+    setMasterDeviceAuthorized(true);
     setPlayerMode(false);
     setPlayerModeState(false);
     toast({

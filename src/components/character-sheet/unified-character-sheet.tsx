@@ -12,6 +12,7 @@ import {
 import {
   CLASS_TEMPLATES,
   applyClassTemplateToSheet,
+  inferFeatureLevel,
   materializeClassFeatures,
   syncRangerFeaturesFromList,
 } from '@/lib/class-templates';
@@ -62,6 +63,57 @@ function decrementChargeString(raw?: string | null): string {
   const curr = parseInt(m[1], 10);
   const next = Math.max(0, curr - 1);
   return trimmed.replace(m[1], String(next));
+}
+
+function AutoResizeTextarea({
+  value,
+  onChange,
+  placeholder,
+  className,
+  minRows = 2,
+}: {
+  value: string;
+  onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => void;
+  placeholder?: string;
+  className?: string;
+  minRows?: number;
+}) {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+
+  const adjustHeight = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, []);
+
+  useEffect(() => {
+    adjustHeight();
+  }, [value, adjustHeight]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => adjustHeight());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [adjustHeight]);
+
+  return (
+    <textarea
+      ref={ref}
+      rows={minRows}
+      value={value}
+      onChange={(e) => {
+        const el = e.currentTarget;
+        el.style.height = 'auto';
+        el.style.height = `${el.scrollHeight}px`;
+        onChange(e);
+      }}
+      placeholder={placeholder}
+      className={cn('resize-none overflow-hidden', className)}
+    />
+  );
 }
 
 async function compressPortraitToDataUri(file: File, maxDim = 640): Promise<string> {
@@ -126,7 +178,7 @@ function buildSheetDataFromCharacter(
         } as RangerSheetData;
       }
     } catch (e) {
-      console.warn('Errore parsing sheetData, uso template base 5e:', e);
+      console.warn('Errore parsing sheetData, uso template base:', e);
     }
   }
   return getDefaultRangerSheetData(
@@ -557,6 +609,11 @@ export function UnifiedCharacterSheet({
         current = current[parts[i]];
       }
       current[parts[parts.length - 1]] = val;
+      if (path === 'spellcasting.spellsPreparedCount' && Array.isArray(copy.classFeatures)) {
+        copy.classFeatures = copy.classFeatures.map((f: SheetFeatureItem) =>
+          f.id === 'ranger-spells-lvl1' ? { ...f, maxCount: Number(val) || 0 } : f
+        );
+      }
       return copy;
     });
   };
@@ -758,9 +815,6 @@ export function UnifiedCharacterSheet({
             )}
 
             <div className="flex items-center gap-2 min-w-0">
-              <span className="px-2 py-0.5 rounded bg-primary/15 border border-primary/40 text-primary text-[11px] font-bold uppercase tracking-wider shrink-0">
-                5e
-              </span>
               <h2 className="font-headline text-base sm:text-xl font-bold text-foreground truncate">
                 {data.header.characterName || defaultCharacterName || 'Nuovo Personaggio'}
               </h2>
@@ -826,7 +880,7 @@ export function UnifiedCharacterSheet({
               <span className="font-semibold text-amber-200">
                 {isMasterStructureMode
                   ? 'Modalità Master attiva: puoi modificare classe, dado vita e privilegi di questa scheda.'
-                  : 'Scegli il Modello di Classe 5e per questa scheda:'}
+                  : 'Scegli il Modello di Classe per questa scheda:'}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -893,7 +947,7 @@ export function UnifiedCharacterSheet({
       </div>
 
       {/* ========================================================================= */}
-      {/* PAGINA 1: CORE & PRIVILEGI RANGER 5e */}
+      {/* PAGINA 1: CORE & PRIVILEGI RANGER */}
       {/* ========================================================================= */}
       {activeTab === 'page1' && (
         <div className="space-y-3 sm:space-y-4">
@@ -904,12 +958,9 @@ export function UnifiedCharacterSheet({
                 <span className="text-base sm:text-xl font-bold tracking-wide text-primary font-headline">
                   DUNGEONS & DRAGONS
                 </span>
-                <span className="text-[10px] sm:text-xs font-bold text-primary border border-primary/40 bg-primary/10 px-1.5 py-0.5 rounded">
-                  5e
-                </span>
               </div>
               <span className="text-[11px] font-serif italic text-muted-foreground">
-                Scheda Personaggio • D&D 5e
+                Scheda Personaggio • D&D
               </span>
             </div>
 
@@ -1803,20 +1854,20 @@ export function UnifiedCharacterSheet({
             </div>
           </div>
 
-          {/* RIGA 5: PRIVILEGI DI CLASSE 5e (DINAMICO + EDITOR MASTER) */}
+          {/* RIGA 5: PRIVILEGI DI CLASSE (DINAMICO + EDITOR MASTER) */}
           <div className={sectionCardClass}>
             <div className="flex flex-wrap items-center justify-between border-b border-border/70 pb-2 mb-3 gap-2">
               <div className="flex items-center gap-2 flex-1 min-w-0">
                 <div className="flex items-center gap-2 min-w-0 flex-wrap">
                   {isMasterStructureMode ? (
                     <input
-                      value={data.classFeaturesTitle || `Privilegi di Classe ${data.header.className || ''}`}
+                      value={(data.classFeaturesTitle || `Privilegi di Classe ${data.header.className || ''}`).replace(/\s+5e\b/gi, '')}
                       onChange={(e) => updateField('classFeaturesTitle', e.target.value)}
                       className={cn(inputClass, 'font-headline font-bold text-sm uppercase tracking-wider text-primary max-w-sm')}
                     />
                   ) : (
                     <span className="font-headline font-bold text-sm uppercase tracking-wider text-primary truncate">
-                      {data.classFeaturesTitle || 'Privilegi di Classe'}
+                      {(data.classFeaturesTitle || 'Privilegi di Classe').replace(/\s+5e\b/gi, '')}
                     </span>
                   )}
                   {!playerMode && !isClientConnected && (
@@ -1849,6 +1900,7 @@ export function UnifiedCharacterSheet({
                 <span>⬟ Azione</span>
                 <span>▲ Az. Bonus</span>
                 <span>🗲 Reazione</span>
+                <span>■ Uso Limitato</span>
                 {isMasterStructureMode && (
                   <Button
                     type="button"
@@ -1859,14 +1911,18 @@ export function UnifiedCharacterSheet({
                         ...featuresList,
                         {
                           id: `custom-feat-${Date.now()}`,
+                          level: 1,
                           column: 1,
-                          title: 'Nuovo Privilegio',
-                          badge: '5e',
+                          title: 'Liv. 1 Nuovo Privilegio',
+                          badge: '',
                           description: 'Descrivi effetto e regole del privilegio...',
                           unlocked: false,
                           hasUses: false,
                           usesTotal: 1,
                           usesCurrent: 1,
+                          hasMaxCount: false,
+                          maxCount: 2,
+                          maxCountLabel: 'Max',
                           hasField: false,
                           fieldLabel: '',
                           fieldValue: '',
@@ -1882,235 +1938,343 @@ export function UnifiedCharacterSheet({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs leading-relaxed">
-              {([1, 2, 3] as const).map((colNum) => {
-                const colFeatures = featuresList.filter((f) => (f.column || 1) === colNum);
-                return (
-                  <div key={colNum} className="space-y-2.5">
-                    {colFeatures.map((feat) => {
-                      const featIndex = featuresList.findIndex((x) => x.id === feat.id);
-                      const patchFeature = (patch: Partial<SheetFeatureItem>) => {
-                        if (featIndex < 0) return;
-                        const next = [...featuresList];
-                        next[featIndex] = { ...next[featIndex], ...patch };
-                        updateFeaturesList(next);
-                      };
+            <div className="flex flex-wrap gap-2.5 sm:gap-3 items-stretch text-xs leading-relaxed">
+              {[...featuresList]
+                .sort((a, b) => inferFeatureLevel(a) - inferFeatureLevel(b))
+                .map((feat) => {
+                  const featIndex = featuresList.findIndex((x) => x.id === feat.id);
+                  const patchFeature = (patch: Partial<SheetFeatureItem>) => {
+                    if (featIndex < 0) return;
+                    const next = [...featuresList];
+                    next[featIndex] = { ...next[featIndex], ...patch };
+                    updateFeaturesList(next);
+                  };
 
-                      return (
-                        <div
-                          key={feat.id}
-                          className={cn(
-                            subPanelClass,
-                            'space-y-1.5 transition-all',
-                            feat.unlocked
-                              ? 'border-emerald-500/75 bg-emerald-950/25 shadow-[0_0_12px_rgba(16,185,129,0.14)] ring-1 ring-emerald-500/30'
-                              : ''
+                  const notesLen =
+                    (feat.fieldValue?.length || 0) +
+                    (feat.secondaryFieldValue?.length || 0) +
+                    (feat.description?.length || 0);
+                  const newlineCount =
+                    ((feat.fieldValue || '').match(/\n/g)?.length || 0) +
+                    ((feat.secondaryFieldValue || '').match(/\n/g)?.length || 0) +
+                    ((feat.description || '').match(/\n/g)?.length || 0);
+
+                  const sizeBasisClass = isMasterStructureMode
+                    ? 'flex-[1_1_300px] sm:flex-[1_1_340px]'
+                    : notesLen > 280 || newlineCount >= 5
+                      ? 'basis-full'
+                      : notesLen > 120 ||
+                          newlineCount >= 2 ||
+                          (feat.hasField && Boolean(feat.secondaryFieldLabel))
+                        ? 'flex-[1.6_1_300px] sm:flex-[1.6_1_360px]'
+                        : feat.hasField || feat.hasUses || feat.hasMaxCount
+                          ? 'flex-[1.2_1_250px] sm:flex-[1.2_1_280px]'
+                          : 'flex-[1_1_210px] sm:flex-[1_1_235px]';
+
+                  return (
+                    <div
+                      key={feat.id}
+                      className={cn(
+                        subPanelClass,
+                        sizeBasisClass,
+                        'min-w-0 flex flex-col justify-between gap-2 transition-all',
+                        feat.unlocked
+                          ? 'border-emerald-500/75 bg-emerald-950/25 shadow-[0_0_12px_rgba(16,185,129,0.14)] ring-1 ring-emerald-500/30'
+                          : ''
+                      )}
+                    >
+                      {isMasterStructureMode ? (
+                        <div className="space-y-2">
+                          <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1 shrink-0" title="Livello di sblocco">
+                              <span className="text-[10px] font-bold text-muted-foreground">Liv.</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={20}
+                                value={inferFeatureLevel(feat)}
+                                onChange={(e) =>
+                                  patchFeature({
+                                    level: Math.max(1, Math.min(20, parseInt(e.target.value, 10) || 1)),
+                                  })
+                                }
+                                className="w-11 h-7 rounded border border-border bg-background px-1 text-center font-mono text-[11px] font-bold text-foreground"
+                              />
+                            </div>
+                            <input
+                              value={feat.title}
+                              onChange={(e) => patchFeature({ title: e.target.value })}
+                              className={cn(inputClass, 'font-bold flex-1 min-w-0')}
+                              placeholder="Titolo privilegio..."
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                updateFeaturesList(featuresList.filter((x) => x.id !== feat.id));
+                              }}
+                              className="text-rose-400 hover:text-rose-300 p-1 cursor-pointer shrink-0"
+                              title="Elimina privilegio"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <input
+                              value={feat.badge || ''}
+                              onChange={(e) => patchFeature({ badge: e.target.value })}
+                              className={cn(inputClass, 'text-[10px]')}
+                              placeholder="Etichetta (es. Passivo, Azione)..."
+                            />
+                            <input
+                              value={feat.manualRuleTitle || ''}
+                              onChange={(e) => patchFeature({ manualRuleTitle: e.target.value })}
+                              className={cn(inputClass, 'text-[10px]')}
+                              placeholder="Voce Manuale collegata..."
+                            />
+                          </div>
+
+                          <AutoResizeTextarea
+                            minRows={2}
+                            value={feat.description}
+                            onChange={(e) => patchFeature({ description: e.target.value })}
+                            className="w-full min-h-[54px] bg-background/70 border border-border/80 rounded-md px-2 py-1 text-[11px] text-foreground focus:outline-none focus:border-primary/70"
+                            placeholder="Descrizione precompilata visibile al PG..."
+                          />
+
+                          <div className="flex flex-wrap items-center gap-3 pt-1 border-t border-border/40 text-[10px]">
+                            <label className="flex items-center gap-1 cursor-pointer text-emerald-300">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(feat.unlocked)}
+                                onChange={(e) => patchFeature({ unlocked: e.target.checked })}
+                                className="accent-emerald-500"
+                              />
+                              <span>Ottenuta (Liv. raggiunto)</span>
+                            </label>
+                            <label className="flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(feat.hasUses)}
+                                onChange={(e) =>
+                                  patchFeature({
+                                    hasUses: e.target.checked,
+                                    usesTotal: feat.usesTotal ?? 2,
+                                    usesCurrent: feat.usesCurrent ?? 2,
+                                  })
+                                }
+                                className="accent-amber-500"
+                              />
+                              <span>Contatore Usi</span>
+                            </label>
+                            <label className="flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(feat.hasMaxCount)}
+                                onChange={(e) =>
+                                  patchFeature({
+                                    hasMaxCount: e.target.checked,
+                                    maxCount: feat.maxCount ?? 2,
+                                    maxCountLabel: feat.maxCountLabel || 'Max',
+                                  })
+                                }
+                                className="accent-amber-500"
+                              />
+                              <span>Numero Max</span>
+                            </label>
+                            <label className="flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(feat.hasField)}
+                                onChange={(e) => patchFeature({ hasField: e.target.checked })}
+                                className="accent-amber-500"
+                              />
+                              <span>Campo appunti PG</span>
+                            </label>
+                          </div>
+
+                          {feat.hasUses && (
+                            <div className="flex items-center gap-2 text-[11px] bg-card/60 p-1.5 rounded border border-border/50">
+                              <span>Tot Usi:</span>
+                              <input
+                                type="number"
+                                value={feat.usesTotal ?? 1}
+                                onChange={(e) =>
+                                  patchFeature({ usesTotal: parseInt(e.target.value, 10) || 1 })
+                                }
+                                className="w-12 text-center font-mono font-bold bg-background border border-border rounded h-6 text-xs"
+                              />
+                            </div>
                           )}
-                        >
-                          {isMasterStructureMode ? (
-                            <div className="space-y-2">
-                              <div className="flex items-center gap-1.5">
-                                <input
-                                  value={feat.title}
-                                  onChange={(e) => patchFeature({ title: e.target.value })}
-                                  className={cn(inputClass, 'font-bold flex-1 min-w-0')}
-                                  placeholder="Titolo privilegio..."
-                                />
-                                <select
-                                  value={feat.column || 1}
-                                  onChange={(e) =>
-                                    patchFeature({ column: Number(e.target.value) as 1 | 2 | 3 })
-                                  }
-                                  className="h-7 rounded border border-border bg-background px-1 text-[10px] text-foreground"
-                                  title="Sposta in colonna"
-                                >
-                                  <option value={1}>Col 1</option>
-                                  <option value={2}>Col 2</option>
-                                  <option value={3}>Col 3</option>
-                                </select>
+
+                          {feat.hasMaxCount && (
+                            <div className="flex items-center gap-2 text-[11px] bg-card/60 p-1.5 rounded border border-border/50">
+                              <input
+                                value={feat.maxCountLabel || 'Max'}
+                                onChange={(e) => patchFeature({ maxCountLabel: e.target.value })}
+                                className={cn(inputClass, 'text-[10px] flex-1')}
+                                placeholder="Etichetta Max..."
+                              />
+                              <input
+                                type="number"
+                                min={0}
+                                value={feat.maxCount ?? 2}
+                                onChange={(e) =>
+                                  patchFeature({ maxCount: Math.max(0, parseInt(e.target.value, 10) || 0) })
+                                }
+                                className="w-12 text-center font-mono font-bold bg-background border border-border rounded h-6 text-xs"
+                              />
+                            </div>
+                          )}
+
+                          {feat.hasField && (
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <input
+                                value={feat.fieldLabel || ''}
+                                onChange={(e) => patchFeature({ fieldLabel: e.target.value })}
+                                className={cn(inputClass, 'text-[10px]')}
+                                placeholder="Label campo 1 (opz.)"
+                              />
+                              <input
+                                value={feat.secondaryFieldLabel || ''}
+                                onChange={(e) =>
+                                  patchFeature({ secondaryFieldLabel: e.target.value })
+                                }
+                                className={cn(inputClass, 'text-[10px]')}
+                                placeholder="Label campo 2 (opz.)"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <div className="space-y-1.5">
+                            <div
+                              className={cn(
+                                'font-bold border-b pb-1 flex justify-between items-center gap-1.5',
+                                feat.unlocked ? 'border-emerald-500/40' : 'border-border/50'
+                              )}
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    updateFeaturesList(featuresList.filter((x) => x.id !== feat.id));
-                                  }}
-                                  className="text-rose-400 hover:text-rose-300 p-1 cursor-pointer shrink-0"
-                                  title="Elimina privilegio"
+                                  onClick={() => patchFeature({ unlocked: !feat.unlocked })}
+                                  aria-pressed={Boolean(feat.unlocked)}
+                                  title={
+                                    feat.unlocked
+                                      ? 'Livello raggiunto e abilità ottenuta (clicca per rimuovere)'
+                                      : 'Flagga per evidenziare livello raggiunto e abilità ottenuta'
+                                  }
+                                  className={cn(
+                                    'h-4 w-4 rounded border flex items-center justify-center shrink-0 cursor-pointer transition-all',
+                                    feat.unlocked
+                                      ? 'bg-emerald-500 border-emerald-300 text-slate-950 shadow-sm'
+                                      : 'bg-background/80 border-border hover:border-emerald-400/70 text-transparent'
+                                  )}
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <Check className="h-3 w-3 stroke-[3]" />
                                 </button>
-                              </div>
-
-                              <div className="grid grid-cols-2 gap-1.5">
-                                <input
-                                  value={feat.badge || ''}
-                                  onChange={(e) => patchFeature({ badge: e.target.value })}
-                                  className={cn(inputClass, 'text-[10px]')}
-                                  placeholder="Etichetta (es. 5e, Passivo)..."
+                                <span
+                                  className={cn(
+                                    'truncate transition-colors',
+                                    feat.unlocked ? 'text-emerald-200' : 'text-foreground'
+                                  )}
+                                >
+                                  {feat.title}
+                                </span>
+                                <SheetInfoTrigger
+                                  size="xs"
+                                  title={`Regola: ${feat.title}`}
+                                  onClick={() =>
+                                    setHelpTarget({
+                                      kind: 'manual',
+                                      ruleId: feat.manualRuleId,
+                                      ruleTitle: feat.manualRuleTitle || feat.title,
+                                      fallbackTitle: feat.title,
+                                      fallbackContent: feat.description,
+                                      defaultChapter: `Classi & Privilegi: ${data.header.className || 'Personaggio'}`,
+                                    })
+                                  }
                                 />
-                                <input
-                                  value={feat.manualRuleTitle || ''}
-                                  onChange={(e) => patchFeature({ manualRuleTitle: e.target.value })}
-                                  className={cn(inputClass, 'text-[10px]')}
-                                  placeholder="Voce Manuale collegata..."
-                                />
                               </div>
-
-                              <textarea
-                                value={feat.description}
-                                onChange={(e) => patchFeature({ description: e.target.value })}
-                                className="w-full min-h-[58px] bg-background/70 border border-border/80 rounded-md px-2 py-1 text-[11px] text-foreground focus:outline-none focus:border-primary/70"
-                                placeholder="Descrizione precompilata visibile al PG..."
-                              />
-
-                              <div className="flex flex-wrap items-center gap-3 pt-1 border-t border-border/40 text-[10px]">
-                                <label className="flex items-center gap-1 cursor-pointer text-emerald-300">
-                                  <input
-                                    type="checkbox"
-                                    checked={Boolean(feat.unlocked)}
-                                    onChange={(e) => patchFeature({ unlocked: e.target.checked })}
-                                    className="accent-emerald-500"
-                                  />
-                                  <span>Ottenuta (Liv. raggiunto)</span>
-                                </label>
-                                <label className="flex items-center gap-1 cursor-pointer">
-                                  <input
-                                    type="checkbox"
-                                    checked={Boolean(feat.hasUses)}
-                                    onChange={(e) =>
-                                      patchFeature({
-                                        hasUses: e.target.checked,
-                                        usesTotal: feat.usesTotal ?? 2,
-                                        usesCurrent: feat.usesCurrent ?? 2,
-                                      })
-                                    }
-                                    className="accent-amber-500"
-                                  />
-                                  <span>Contatore Usi</span>
-                                </label>
-                                <label className="flex items-center gap-1 cursor-pointer">
-                                  <input
-                                    type="checkbox"
-                                    checked={Boolean(feat.hasField)}
-                                    onChange={(e) => patchFeature({ hasField: e.target.checked })}
-                                    className="accent-amber-500"
-                                  />
-                                  <span>Campo testo PG</span>
-                                </label>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {feat.unlocked && (
+                                  <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-300">
+                                    Ottenuta
+                                  </span>
+                                )}
+                                {feat.badge && (
+                                  <span className="text-[10px] text-primary font-semibold">
+                                    {feat.badge}
+                                  </span>
+                                )}
                               </div>
-
-                              {feat.hasUses && (
-                                <div className="flex items-center gap-2 text-[11px] bg-card/60 p-1.5 rounded border border-border/50">
-                                  <span>Tot Usi:</span>
-                                  <input
-                                    type="number"
-                                    value={feat.usesTotal ?? 1}
-                                    onChange={(e) =>
-                                      patchFeature({ usesTotal: parseInt(e.target.value, 10) || 1 })
-                                    }
-                                    className="w-12 text-center font-mono font-bold bg-background border border-border rounded h-6 text-xs"
-                                  />
-                                </div>
-                              )}
-
-                              {feat.hasField && (
-                                <div className="grid grid-cols-2 gap-1.5">
-                                  <input
-                                    value={feat.fieldLabel || ''}
-                                    onChange={(e) => patchFeature({ fieldLabel: e.target.value })}
-                                    className={cn(inputClass, 'text-[10px]')}
-                                    placeholder="Label campo 1 (opz.)"
-                                  />
-                                  <input
-                                    value={feat.secondaryFieldLabel || ''}
-                                    onChange={(e) =>
-                                      patchFeature({ secondaryFieldLabel: e.target.value })
-                                    }
-                                    className={cn(inputClass, 'text-[10px]')}
-                                    placeholder="Label campo 2 (opz.)"
-                                  />
-                                </div>
-                              )}
                             </div>
-                          ) : (
-                            <>
-                              <div
+
+                            {feat.description && (
+                              <p
                                 className={cn(
-                                  'font-bold border-b pb-1 flex justify-between items-center gap-1.5',
-                                  feat.unlocked ? 'border-emerald-500/40' : 'border-border/50'
+                                  'text-[11px] leading-snug whitespace-pre-line',
+                                  feat.unlocked ? 'text-emerald-100/85' : 'text-muted-foreground'
                                 )}
                               >
-                                <div className="flex items-center gap-1.5 min-w-0">
+                                {feat.description}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="space-y-1.5">
+                            {feat.hasMaxCount && (
+                              <div className="flex items-center justify-between gap-2 bg-card/60 px-2 py-1 border border-border/60 rounded-md">
+                                <span className="font-semibold text-[11px] uppercase tracking-wide text-muted-foreground">
+                                  {feat.maxCountLabel || 'Max'}:
+                                </span>
+                                <div className="flex items-center gap-1">
                                   <button
                                     type="button"
-                                    onClick={() => patchFeature({ unlocked: !feat.unlocked })}
-                                    aria-pressed={Boolean(feat.unlocked)}
-                                    title={
-                                      feat.unlocked
-                                        ? 'Livello raggiunto e abilità ottenuta (clicca per rimuovere)'
-                                        : 'Flagga per evidenziare livello raggiunto e abilità ottenuta'
-                                    }
-                                    className={cn(
-                                      'h-4 w-4 rounded border flex items-center justify-center shrink-0 cursor-pointer transition-all',
-                                      feat.unlocked
-                                        ? 'bg-emerald-500 border-emerald-300 text-slate-950 shadow-sm'
-                                        : 'bg-background/80 border-border hover:border-emerald-400/70 text-transparent'
-                                    )}
-                                  >
-                                    <Check className="h-3 w-3 stroke-[3]" />
-                                  </button>
-                                  <span
-                                    className={cn(
-                                      'truncate transition-colors',
-                                      feat.unlocked ? 'text-emerald-200' : 'text-foreground'
-                                    )}
-                                  >
-                                    {feat.title}
-                                  </span>
-                                  <SheetInfoTrigger
-                                    size="xs"
-                                    title={`Regola: ${feat.title}`}
                                     onClick={() =>
-                                      setHelpTarget({
-                                        kind: 'manual',
-                                        ruleId: feat.manualRuleId,
-                                        ruleTitle: feat.manualRuleTitle || feat.title,
-                                        fallbackTitle: feat.title,
-                                        fallbackContent: feat.description,
-                                        defaultChapter: `Classi & Privilegi: ${data.header.className || '5e'}`,
+                                      patchFeature({
+                                        maxCount: Math.max(0, (feat.maxCount ?? 2) - 1),
                                       })
                                     }
+                                    className="h-6 w-6 rounded bg-background/80 border border-border hover:bg-muted text-foreground flex items-center justify-center cursor-pointer"
+                                    title="Diminuisci"
+                                  >
+                                    <Minus className="h-3 w-3" />
+                                  </button>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={feat.maxCount ?? 2}
+                                    onChange={(e) =>
+                                      patchFeature({
+                                        maxCount: Math.max(0, parseInt(e.target.value, 10) || 0),
+                                      })
+                                    }
+                                    className="w-11 text-center font-bold font-mono bg-background border border-border rounded h-6 text-xs text-primary"
                                   />
-                                </div>
-                                <div className="flex items-center gap-1 shrink-0">
-                                  {feat.unlocked && (
-                                    <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-300">
-                                      Ottenuta
-                                    </span>
-                                  )}
-                                  {feat.badge && (
-                                    <span className="text-[10px] text-primary font-semibold">
-                                      {feat.badge}
-                                    </span>
-                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      patchFeature({
+                                        maxCount: (feat.maxCount ?? 2) + 1,
+                                      })
+                                    }
+                                    className="h-6 w-6 rounded bg-background/80 border border-border hover:bg-muted text-foreground flex items-center justify-center cursor-pointer"
+                                    title="Aumenta"
+                                  >
+                                    <Plus className="h-3 w-3" />
+                                  </button>
                                 </div>
                               </div>
+                            )}
 
-                              {feat.description && (
-                                <p
-                                  className={cn(
-                                    'text-[11px] leading-snug',
-                                    feat.unlocked ? 'text-emerald-100/85' : 'text-muted-foreground'
-                                  )}
-                                >
-                                  {feat.description}
-                                </p>
-                              )}
-
-                              {feat.hasUses && (
-                                <div className="flex items-center gap-3 bg-card/60 p-1.5 border border-border/60 rounded-md">
-                                  <span className="font-semibold text-[11px] text-muted-foreground">
-                                    Usi:
-                                  </span>
+                            {feat.hasUses && (
+                              <div className="flex items-center justify-between gap-2 bg-card/60 p-1.5 border border-border/60 rounded-md">
+                                <span className="font-semibold text-[11px] text-muted-foreground">
+                                  Usi:
+                                </span>
+                                <div className="flex items-center gap-2.5">
                                   <div className="flex items-center gap-1">
                                     <span className="text-[11px]">Tot:</span>
                                     <input
@@ -2138,50 +2302,57 @@ export function UnifiedCharacterSheet({
                                     />
                                   </div>
                                 </div>
-                              )}
+                              </div>
+                            )}
 
-                              {feat.hasField && (
-                                <div className="space-y-1.5 pt-0.5">
-                                  <div>
-                                    {feat.fieldLabel && (
-                                      <span className="text-[10px] font-semibold uppercase text-muted-foreground block mb-0.5">
-                                        {feat.fieldLabel}
-                                      </span>
+                            {feat.hasField && (
+                              <div className="space-y-1.5 pt-0.5">
+                                <div>
+                                  {feat.fieldLabel && (
+                                    <span className="text-[10px] font-semibold uppercase text-muted-foreground block mb-0.5">
+                                      {feat.fieldLabel}
+                                    </span>
+                                  )}
+                                  <AutoResizeTextarea
+                                    minRows={feat.description ? 2 : 3}
+                                    value={feat.fieldValue || ''}
+                                    onChange={(e) => patchFeature({ fieldValue: e.target.value })}
+                                    className={cn(
+                                      inputClass,
+                                      'leading-snug py-1.5 font-sans'
                                     )}
-                                    <input
-                                      value={feat.fieldValue || ''}
-                                      onChange={(e) => patchFeature({ fieldValue: e.target.value })}
-                                      className={inputClass}
-                                      placeholder={feat.fieldPlaceholder || 'Annota scelta...'}
+                                    placeholder={feat.fieldPlaceholder || 'Scrivi qui i tuoi appunti...'}
+                                  />
+                                </div>
+                                {feat.secondaryFieldLabel && (
+                                  <div>
+                                    <span className="text-[10px] font-semibold uppercase text-muted-foreground block mb-0.5">
+                                      {feat.secondaryFieldLabel}
+                                    </span>
+                                    <AutoResizeTextarea
+                                      minRows={1}
+                                      value={feat.secondaryFieldValue || ''}
+                                      onChange={(e) =>
+                                        patchFeature({ secondaryFieldValue: e.target.value })
+                                      }
+                                      className={cn(
+                                        inputClass,
+                                        'leading-snug py-1.5 font-sans'
+                                      )}
+                                      placeholder={
+                                        feat.secondaryFieldPlaceholder || 'Annota dettagli...'
+                                      }
                                     />
                                   </div>
-                                  {feat.secondaryFieldLabel && (
-                                    <div>
-                                      <span className="text-[10px] font-semibold uppercase text-muted-foreground block mb-0.5">
-                                        {feat.secondaryFieldLabel}
-                                      </span>
-                                      <input
-                                        value={feat.secondaryFieldValue || ''}
-                                        onChange={(e) =>
-                                          patchFeature({ secondaryFieldValue: e.target.value })
-                                        }
-                                        className={inputClass}
-                                        placeholder={
-                                          feat.secondaryFieldPlaceholder || 'Annota dettagli...'
-                                        }
-                                      />
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })}
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
             </div>
           </div>
         </div>
@@ -3002,7 +3173,7 @@ export function UnifiedCharacterSheet({
           <div className={sectionCardClass}>
             <div className="flex items-center justify-between border-b border-border/70 pb-2 mb-2.5">
               <span className="font-headline font-bold text-sm uppercase tracking-wider text-primary">
-                Grimorio Incantesimi 5e
+                Grimorio Incantesimi
               </span>
               <Button
                 type="button"
@@ -3282,7 +3453,7 @@ export function UnifiedCharacterSheet({
             <div className="border-b border-border/70 pb-2 mb-3 flex items-center gap-2">
               <PawPrint className="h-4 w-4 text-emerald-400" />
               <span className="font-headline font-bold text-xs sm:text-sm uppercase tracking-wider text-primary">
-                Compagno Bestiale (Signore delle Bestie 5e)
+                Compagno Bestiale (Signore delle Bestie)
               </span>
               <SheetInfoTrigger
                 size="xs"

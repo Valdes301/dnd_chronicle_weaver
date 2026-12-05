@@ -614,7 +614,7 @@ export function ExperimentalCardGenerator({ allItems, dbSpells, initialSelection
                     width: A4_WIDTH,
                     height: A4_HEIGHT,
                     logging: false
-                });
+                } as any);
 
                 const now = new Date();
                 const dateStr = `${now.getDate().toString().padStart(2, '0')}-${(now.getMonth() + 1).toString().padStart(2, '0')}-${now.getFullYear()}`;

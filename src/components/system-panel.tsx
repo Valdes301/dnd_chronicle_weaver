@@ -44,7 +44,12 @@ import { AssetList } from './asset-list';
 import { SystemAssetsTools } from './system-assets-tools';
 import { SystemMaintenanceTools } from './system-maintenance-tools';
 import { AppGuideView } from './app-guide-view';
-import { isPinConfigured, setIsLocked } from '@/lib/pin-storage';
+import {
+  isPinConfigured,
+  setIsLocked,
+  isPlayerMasterSwitchAllowed,
+  setPlayerMasterSwitchAllowed,
+} from '@/lib/pin-storage';
 import { useToast } from '@/hooks/use-toast';
 import { PlayerPermissionsMatrix } from './player-permissions-matrix';
 import { LiveTableHostPanel } from './live-table-host-panel';
@@ -79,6 +84,7 @@ export function SystemPanel({
   const [activeTab, setActiveTab] = useState<SystemTabId>('control');
   const [assetsRefreshKey, setAssetsRefreshKey] = useState(0);
   const [pinReady, setPinReady] = useState(false);
+  const [allowPlayerMasterSwitch, setAllowPlayerMasterSwitch] = useState(false);
   const { toast } = useToast();
   const [autoCloseSidebar, setAutoCloseSidebar] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
@@ -90,6 +96,7 @@ export function SystemPanel({
 
   useEffect(() => {
     setPinReady(isPinConfigured());
+    setAllowPlayerMasterSwitch(isPlayerMasterSwitchAllowed());
     actions
       .getAppSettingAction('autoCloseSidebar', 'true')
       .then((res) => {
@@ -111,13 +118,22 @@ export function SystemPanel({
     const handlePinChange = () => {
       setPinReady(isPinConfigured());
     };
+    const handleSwitchPermChange = (e: any) => {
+      if (typeof e?.detail?.allowed === 'boolean') {
+        setAllowPlayerMasterSwitch(e.detail.allowed);
+      } else {
+        setAllowPlayerMasterSwitch(isPlayerMasterSwitchAllowed());
+      }
+    };
     window.addEventListener('dnd-setting-changed', handleSettingChange);
     window.addEventListener('dnd-pin-config-changed', handlePinChange);
     window.addEventListener('dnd-pin-changed', handlePinChange);
+    window.addEventListener('dnd-allow-player-master-switch-changed', handleSwitchPermChange);
     return () => {
       window.removeEventListener('dnd-setting-changed', handleSettingChange);
       window.removeEventListener('dnd-pin-config-changed', handlePinChange);
       window.removeEventListener('dnd-pin-changed', handlePinChange);
+      window.removeEventListener('dnd-allow-player-master-switch-changed', handleSwitchPermChange);
     };
   }, []);
 
@@ -288,7 +304,7 @@ export function SystemPanel({
                   Blocca l&apos;app con PIN a 4 cifre e timer di inattività per proteggere appunti e trame dal tavolo.
                 </CardDescription>
               </CardHeader>
-              <CardContent className="p-4 sm:p-5 pt-0">
+              <CardContent className="p-4 sm:p-5 pt-0 space-y-3">
                 <div className="flex flex-col sm:flex-row gap-2">
                   <Button
                     type="button"
@@ -308,6 +324,38 @@ export function SystemPanel({
                     <KeyRound className="h-4 w-4 text-primary shrink-0" />
                     <span>{pinReady ? 'Modifica PIN & Timer' : 'Configura PIN'}</span>
                   </Button>
+                </div>
+
+                <div className="flex items-center justify-between gap-4 p-3 rounded-lg bg-stone-900/60 border border-stone-800">
+                  <div className="space-y-0.5 min-w-0">
+                    <Label
+                      htmlFor="system-allow-player-master-switch"
+                      className="text-xs sm:text-sm font-medium text-foreground cursor-pointer"
+                    >
+                      Passaggio a Master da dispositivi Giocatori
+                    </Label>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      {allowPlayerMasterSwitch
+                        ? 'Attivo · toccando l’icona su un dispositivo giocatore verrà richiesto il PIN del Master.'
+                        : 'Disattivato · toccando l’icona su un dispositivo giocatore non succede nulla.'}
+                    </p>
+                  </div>
+                  <Switch
+                    id="system-allow-player-master-switch"
+                    checked={allowPlayerMasterSwitch}
+                    onCheckedChange={(checked) => {
+                      setAllowPlayerMasterSwitch(checked);
+                      setPlayerMasterSwitchAllowed(checked);
+                      toast({
+                        title: checked
+                          ? 'Passaggio Master da Giocatori Abilitato'
+                          : 'Passaggio Master da Giocatori Disabilitato',
+                        description: checked
+                          ? 'I dispositivi dei giocatori possono ora richiedere il PIN del Master toccando l’icona ruolo.'
+                          : 'L’icona giocatore non richiederà più il PIN Master.',
+                      });
+                    }}
+                  />
                 </div>
               </CardContent>
             </Card>

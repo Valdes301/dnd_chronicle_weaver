@@ -188,12 +188,12 @@ export const SHEET_MANUAL_RULES: SystemRule[] = [
 * **Slot Incantesimo:** spendi uno slot di livello uguale o superiore a quello dell'incantesimo per lanciarlo. Puoi segnare i trucchetti (liv. 0) come sempre pronti senza consumare slot.`,
   },
 
-  // === PRIVILEGI DI CLASSE RANGER 5e ===
+  // === PRIVILEGI DI CLASSE RANGER ===
   {
     id: 'sheet-ranger-incantesimi',
     title: 'Incantesimi del Ranger',
     sourceBook: 'phb',
-    chapterTitle: 'Classi & Privilegi: Ranger 5e',
+    chapterTitle: 'Classi & Privilegi: Ranger',
     tags: ['ranger', 'incantesimi'],
     content: `Fin dal **1° livello**, il Ranger attinge alla magia primordiale della natura.
 
@@ -205,7 +205,7 @@ export const SHEET_MANUAL_RULES: SystemRule[] = [
     id: 'sheet-ranger-nemico-prescelto',
     title: 'Nemico Prescelto & Marchio del Cacciatore',
     sourceBook: 'phb',
-    chapterTitle: 'Classi & Privilegi: Ranger 5e',
+    chapterTitle: 'Classi & Privilegi: Ranger',
     tags: ['ranger', 'marchio del cacciatore', 'nemico prescelto'],
     content: `Hai sempre preparato l'incantesimo **Marchio del Cacciatore** (non conta nel limite di incantesimi preparati).
 
@@ -216,7 +216,7 @@ export const SHEET_MANUAL_RULES: SystemRule[] = [
     id: 'sheet-ranger-padronanza-armi',
     title: "Padronanza d'Armi",
     sourceBook: 'phb',
-    chapterTitle: 'Classi & Privilegi: Ranger 5e',
+    chapterTitle: 'Classi & Privilegi: Ranger',
     tags: ['ranger', 'padronanza', 'armi'],
     content: `L'addestramento marziale ti consente di sfruttare le **Proprietà di Padronanza** delle armi in cui sei competente (di norma 2 armi scelte al 1° livello, modificabili dopo un Riposo Lungo):
 
@@ -227,7 +227,7 @@ export const SHEET_MANUAL_RULES: SystemRule[] = [
     id: 'sheet-ranger-stile-combattimento',
     title: 'Stile di Combattimento',
     sourceBook: 'phb',
-    chapterTitle: 'Classi & Privilegi: Ranger 5e',
+    chapterTitle: 'Classi & Privilegi: Ranger',
     tags: ['ranger', 'stile di combattimento'],
     content: `Al **2° livello** adotti una disciplina marziale o un talento di Stile di Combattimento, ad esempio:
 
@@ -238,7 +238,7 @@ export const SHEET_MANUAL_RULES: SystemRule[] = [
     id: 'sheet-ranger-esploratore-esperto',
     title: 'Esploratore Esperto',
     sourceBook: 'phb',
-    chapterTitle: 'Classi & Privilegi: Ranger 5e',
+    chapterTitle: 'Classi & Privilegi: Ranger',
     tags: ['ranger', 'esploratore esperto', 'maestria'],
     content: `Al **2° livello** perfezioni la tua capacità di sopravvivenza:
 
@@ -249,7 +249,7 @@ export const SHEET_MANUAL_RULES: SystemRule[] = [
     id: 'sheet-ranger-consapevolezza-primordiale',
     title: 'Consapevolezza Primordiale',
     sourceBook: 'phb',
-    chapterTitle: 'Classi & Privilegi: Ranger 5e',
+    chapterTitle: 'Classi & Privilegi: Ranger',
     tags: ['ranger', 'sottoclasse', 'consapevolezza'],
     content: `Dal **3° livello** scegli la tua **Specializzazione / Conclave del Ranger** (es. *Cacciatore*, *Signore delle Bestie*, *Cacciatore delle Tenebre*, *Viandante Fatato*), ottenendo nuovi privilegi ai livelli **3, 7, 11 e 15**.
 
@@ -259,7 +259,7 @@ Usa i campi dedicati nella scheda per annotare le capacità attive della tua sot
     id: 'sheet-ranger-attacco-extra',
     title: 'Attacco Extra',
     sourceBook: 'phb',
-    chapterTitle: 'Classi & Privilegi: Ranger 5e',
+    chapterTitle: 'Classi & Privilegi: Ranger',
     tags: ['ranger', 'attacco extra'],
     content: `A partire dal **5° livello**, quando compi l'**Azione di Attacco** nel tuo turno puoi effettuare **due attacchi** anziché uno.`,
   },
@@ -267,15 +267,23 @@ Usa i campi dedicati nella scheda per annotare le capacità attive della tua sot
     id: 'sheet-ranger-girovago',
     title: 'Girovago',
     sourceBook: 'phb',
-    chapterTitle: 'Classi & Privilegi: Ranger 5e',
+    chapterTitle: 'Classi & Privilegi: Ranger',
     tags: ['ranger', 'girovago', 'velocità'],
     content: `Dal **6° livello** la tua velocità sul terreno aumenta di **+3 metri** (se non indossi un'armatura pesante) e ottieni una **Velocità di Arrampicare** e una **Velocità di Nuotare** pari alla tua velocità sul terreno.`,
+  },
+  {
+    id: 'sheet-ranger-maestria',
+    title: 'Maestria (Liv. 9)',
+    sourceBook: 'phb',
+    chapterTitle: 'Classi & Privilegi: Ranger',
+    tags: ['ranger', 'maestria', 'abilità'],
+    content: `Al **9° livello** guadagni **Maestria** in **due Abilità** in cui sei già competente, raddoppiando il tuo Bonus di Competenza per le prove effettuate con esse.`,
   },
   {
     id: 'sheet-ranger-instancabile',
     title: 'Instancabile',
     sourceBook: 'phb',
-    chapterTitle: 'Classi & Privilegi: Ranger 5e',
+    chapterTitle: 'Classi & Privilegi: Ranger',
     tags: ['ranger', 'instancabile'],
     content: `Dal **10° livello** resisti alle privazioni più estreme:
 
@@ -283,26 +291,50 @@ Usa i campi dedicati nella scheda per annotare le capacità attive della tua sot
 * **Recupero rapido:** ogni volta che completi un **Riposo Breve**, il tuo livello di **Indebolimento** si riduce di **1**.`,
   },
   {
+    id: 'sheet-ranger-cacciatore-implacabile',
+    title: 'Cacciatore Implacabile',
+    sourceBook: 'phb',
+    chapterTitle: 'Classi & Privilegi: Ranger',
+    tags: ['ranger', 'concentrazione', 'marchio del cacciatore'],
+    content: `Dal **13° livello**, subire danni non interrompe la tua **Concentrazione** per mantenere l'incantesimo **Marchio del Cacciatore**.`,
+  },
+  {
     id: 'sheet-ranger-velo-natura',
     title: 'Velo della Natura',
     sourceBook: 'phb',
-    chapterTitle: 'Classi & Privilegi: Ranger 5e',
+    chapterTitle: 'Classi & Privilegi: Ranger',
     tags: ['ranger', 'velo della natura', 'invisibile'],
     content: `Dal **14° livello** puoi attingere alla magia naturale per scomparire alla vista: come **Azione Bonus** diventi **Invisibile** fino alla fine del tuo turno successivo (usi per Riposo Lungo pari al Mod. Saggezza, minimo 1).`,
+  },
+  {
+    id: 'sheet-ranger-precisione-cacciatore',
+    title: 'Precisione del Cacciatore',
+    sourceBook: 'phb',
+    chapterTitle: 'Classi & Privilegi: Ranger',
+    tags: ['ranger', 'vantaggio', 'marchio del cacciatore'],
+    content: `Dal **17° livello** ottieni **Vantaggio** ai tiri per colpire contro qualsiasi creatura attualmente marchiata dal tuo **Marchio del Cacciatore**.`,
   },
   {
     id: 'sheet-ranger-sensi-ferini',
     title: 'Sensi Ferini',
     sourceBook: 'phb',
-    chapterTitle: 'Classi & Privilegi: Ranger 5e',
+    chapterTitle: 'Classi & Privilegi: Ranger',
     tags: ['ranger', 'sensi ferini', 'vista cieca'],
-    content: `Al **18° livello** i tuoi sensi raggiungono una percezione sovrannaturale: ottieni **Vista Cieca entro 9 metri** (o 18m secondo le regole della campagna), permettendoti di percepire ciò che ti circonda senza affidarti alla vista.`,
+    content: `Al **18° livello** i tuoi sensi raggiungono una percezione sovrannaturale: ottieni **Vista Cieca 18m**, permettendoti di percepire ciò che ti circonda senza affidarti alla vista.`,
+  },
+  {
+    id: 'sheet-ranger-dono-epico',
+    title: 'Dono Epico',
+    sourceBook: 'phb',
+    chapterTitle: 'Classi & Privilegi: Ranger',
+    tags: ['ranger', 'dono epico', 'talento'],
+    content: `Al **19° livello** ottieni un **Dono Epico** o un talento epico a tua scelta (secondo i requisiti della classe). Usa il riquadro dedicato per annotare il dono scelto e i suoi effetti.`,
   },
   {
     id: 'sheet-ranger-sterminatore',
     title: 'Sterminatore di Nemici',
     sourceBook: 'phb',
-    chapterTitle: 'Classi & Privilegi: Ranger 5e',
+    chapterTitle: 'Classi & Privilegi: Ranger',
     tags: ['ranger', 'sterminatore'],
     content: `Al **20° livello** la tua letalità contro la preda marchiata è massima: il dado danno bonus del tuo **Marchio del Cacciatore** passa da **1d6 a 1d10**.`,
   },
@@ -310,7 +342,7 @@ Usa i campi dedicati nella scheda per annotare le capacità attive della tua sot
     id: 'sheet-companion-bestia',
     title: 'Compagno Animale (Bestia)',
     sourceBook: 'phb',
-    chapterTitle: 'Classi & Privilegi: Ranger 5e',
+    chapterTitle: 'Classi & Privilegi: Ranger',
     tags: ['ranger', 'compagno', 'bestia'],
     content: `Il **Compagno Animale** agisce al tuo stesso turno in combattimento:
 
@@ -332,7 +364,7 @@ export async function loadAndSeedSheetManualRules(forceSyncMissing = false): Pro
 
       const alreadySeeded =
         typeof window !== 'undefined' &&
-        localStorage.getItem('dnd_sheet_rules_seeded_v1') === 'true';
+        localStorage.getItem('dnd_sheet_rules_seeded_v2') === 'true';
 
       const missing = SHEET_MANUAL_RULES.filter(
         (seed) =>
@@ -346,22 +378,26 @@ export async function loadAndSeedSheetManualRules(forceSyncMissing = false): Pro
       if (missing.length > 0 && (!alreadySeeded || forceSyncMissing)) {
         await actions.importSystemRulesAction(missing);
         if (typeof window !== 'undefined') {
-          localStorage.setItem('dnd_sheet_rules_seeded_v1', 'true');
+          localStorage.setItem('dnd_sheet_rules_seeded_v2', 'true');
         }
         const refreshed = await actions.getSystemRulesAction();
         if (refreshed?.success && Array.isArray(refreshed.data)) {
-          return refreshed.data as SystemRule[];
+          return (refreshed.data as SystemRule[]).map((r) => ({
+            ...r,
+            chapterTitle: r.chapterTitle ? r.chapterTitle.replace(/\s+5e\b/gi, '') : r.chapterTitle,
+          }));
         }
         return [...saved, ...missing];
       }
 
       if (typeof window !== 'undefined' && !alreadySeeded && saved.some((r) => r.id?.startsWith('sheet-'))) {
-        localStorage.setItem('dnd_sheet_rules_seeded_v1', 'true');
+        localStorage.setItem('dnd_sheet_rules_seeded_v2', 'true');
       }
 
-      // Se qualche voce base manca dal JSON ma non vogliamo sovrascrivere cancellazioni forzate,
-      // esponiamo comunque il fallback in sola lettura nel caso il salvataggio non fosse ancora avvenuto
-      const merged = [...saved];
+      const merged = saved.map((r) => ({
+        ...r,
+        chapterTitle: r.chapterTitle ? r.chapterTitle.replace(/\s+5e\b/gi, '') : r.chapterTitle,
+      }));
       for (const seed of SHEET_MANUAL_RULES) {
         if (
           !merged.some(

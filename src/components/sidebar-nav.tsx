@@ -59,6 +59,8 @@ import {
   BlockedBehavior,
   DEFAULT_BLOCKED_VIEWS,
   syncFromDatabase,
+  canPromptMasterFromPlayerMode,
+  setMasterDeviceAuthorized,
 } from '@/lib/pin-storage';
 import { useLiveSession } from '@/lib/live-sync/live-session-context';
 import { PinPromptDialog } from './pin-prompt-dialog';
@@ -77,7 +79,7 @@ const navItems = [
   { id: 'storia', label: 'Storia & Cronache', icon: ScrollText },
   { id: 'quest-creator', label: 'Crea Nuova Quest', icon: Compass },
   { id: 'oracolo-ai', label: 'Oracolo', icon: BrainCircuit },
-  { id: 'party-xp', label: 'Assegna PX Party (5e)', icon: Trophy },
+  { id: 'party-xp', label: 'Assegna PX Party', icon: Trophy },
   { id: 'lore', label: 'Lore & Ambientazione', icon: BookMarked },
   { id: 'scheda-pg', label: 'Scheda PG', icon: FileText },
   { id: 'personaggi', label: 'Personaggi Giocanti', icon: Users },
@@ -267,20 +269,19 @@ export const SidebarNav = memo(function SidebarNav({ activeView, onViewChange, o
     if (e && e.type === 'touchend') {
       e.preventDefault();
     }
-    if (isLiveClientActive()) {
-      toast({
-        title: playerMode ? "Vista Giocatore Gestita dal Master" : "Ruolo Master Abilitato dal Tavolo",
-        description: "Sei connesso al Tavolo Live: il tuo ruolo viene controllato dal Dungeon Master.",
-      });
-      return;
-    }
     if (playerMode) {
+      if (!canPromptMasterFromPlayerMode()) {
+        return;
+      }
       if (!isPinConfigured()) {
         openPinConfigDialog();
       } else {
         setIsExitPlayerPromptOpen(true);
       }
     } else {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('dnd_role_onboarding_done', '1');
+      }
       setPlayerMode(true);
       setPlayerModeState(true);
       toast({ title: "Modalità Giocatore Attiva", description: "Le sezioni riservate sono oscurate." });
@@ -288,10 +289,10 @@ export const SidebarNav = memo(function SidebarNav({ activeView, onViewChange, o
   };
 
   const isItemBlocked = (id: string) => {
-    if (id === 'bacheca') return false;
+    if (id === 'bacheca' || id === 'scheda-pg') return false;
     if (!activePlayerMode) return false;
 
-    // Se il PIN del Master NON è configurato, tutte le altre sezioni sono bloccate per i giocatori
+    // Se il PIN del Master NON è configurato, solo Bacheca e Scheda PG sono accessibili ai giocatori
     if (!hasPin) {
       return true;
     }
@@ -341,10 +342,10 @@ export const SidebarNav = memo(function SidebarNav({ activeView, onViewChange, o
   };
 
   const isItemVisible = (id: string) => {
-    if (id === 'bacheca') return true;
+    if (id === 'bacheca' || id === 'scheda-pg') return true;
     if (!activePlayerMode) return true;
 
-    // Se il PIN del Master NON è configurato, la vista Giocatore deve mostrare SOLO la bacheca
+    // Se il PIN del Master NON è configurato, la vista Giocatore mostra Bacheca e Scheda PG
     if (!hasPin) {
       return false;
     }
@@ -555,6 +556,7 @@ export const SidebarNav = memo(function SidebarNav({ activeView, onViewChange, o
           description="Inserisci il PIN del DM per disattivare la visuale giocatori."
           onSuccess={() => {
             setIsExitPlayerPromptOpen(false);
+            setMasterDeviceAuthorized(true);
             setPlayerMode(false);
             setPlayerModeState(false);
             toast({ title: "Modalità DM Ripristinata", description: "Accesso completo sbloccato." });

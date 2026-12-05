@@ -14,6 +14,8 @@ const STORAGE_KEYS = {
   BLOCKED_BEHAVIOR: 'dnd_master_blocked_behavior',
   COMMS_ALLOW_P2M: 'dnd_comms_allow_player_to_master',
   COMMS_ALLOW_P2P: 'dnd_comms_allow_player_to_player',
+  ALLOW_PLAYER_MASTER_SWITCH: 'dnd_allow_player_master_switch',
+  MASTER_DEVICE_AUTHORIZED: 'dnd_master_device_authorized',
 };
 
 // Funzione di hashing rapida, deterministica e sincrona
@@ -47,6 +49,15 @@ export function isPinConfigured(): boolean {
   return Boolean(localStorage.getItem(STORAGE_KEYS.PIN_HASH));
 }
 
+export function isPasswordConfigured(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean(localStorage.getItem(STORAGE_KEYS.PASSWORD_HASH));
+}
+
+export function isSecurityConfigured(): boolean {
+  return isPinConfigured() && isPasswordConfigured();
+}
+
 export function getIsLocked(): boolean {
   if (typeof window === 'undefined') return false;
   if (!isPinConfigured()) return false;
@@ -64,9 +75,9 @@ export function setIsLocked(locked: boolean): void {
   window.dispatchEvent(new CustomEvent('dnd-lock-state-changed', { detail: { isLocked: locked } }));
 }
 
-export function openPinConfigDialog(): void {
+export function openPinConfigDialog(options?: { onboardingSetup?: boolean }): void {
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('dnd-open-pin-config'));
+    window.dispatchEvent(new CustomEvent('dnd-open-pin-config', { detail: options || {} }));
   }
 }
 
@@ -91,6 +102,7 @@ export function configurePinAndPass(pin: string, password: string, autoLockMinut
   localStorage.setItem(STORAGE_KEYS.AUTOLOCK_MINUTES, String(autoLockMinutes));
   // Salva come Master e sblocca lo schermo quando si configura il PIN
   localStorage.setItem(STORAGE_KEYS.IS_PLAYER_MODE, 'false');
+  localStorage.setItem(STORAGE_KEYS.MASTER_DEVICE_AUTHORIZED, '1');
   localStorage.setItem('dnd_device_last_mode', 'master');
   localStorage.setItem(STORAGE_KEYS.IS_LOCKED, 'false');
   touchActivity();
@@ -290,9 +302,9 @@ export function isPolicyEnforcementReady(): boolean {
 
 export function getVisibleViews(): string[] {
   // Se siamo in Modalità Giocatore e il PIN del Master NON è stato ancora configurato (e non siamo un client Live),
-  // la vista Giocatore deve mostrare ESCLUSIVAMENTE la Bacheca del Gruppo ('bacheca').
+  // la vista Giocatore mostra esclusivamente la Bacheca ('bacheca') e la creazione della propria Scheda PG ('scheda-pg').
   if (isPlayerMode() && !isPolicyEnforcementReady()) {
-    return ['bacheca'];
+    return ['bacheca', 'scheda-pg'];
   }
   if (typeof window === 'undefined') return RECOMMENDED_VISIBLE_VIEWS;
   const raw = localStorage.getItem('dnd_master_visible_views');
@@ -364,9 +376,9 @@ export function setBlockedViews(blocked: string[]): void {
 
 export function isViewBlockedInPlayerMode(viewId: string): boolean {
   if (!isPlayerMode()) return false;
-  if (viewId === 'bacheca') return false;
+  if (viewId === 'bacheca' || viewId === 'scheda-pg') return false;
 
-  // Se il PIN del Master NON è ancora configurato (e non siamo un client Live), la schermata giocatore mostra SOLO la bacheca
+  // Se il PIN del Master NON è ancora configurato (e non siamo un client Live), la schermata giocatore consente solo Bacheca e Scheda PG
   if (!isPolicyEnforcementReady()) {
     return true;
   }
@@ -453,6 +465,15 @@ export function syncFromDatabase(dbSettings: Record<string, string>): void {
     }
   }
 
+  let switchPermChanged = false;
+  if (dbSettings.allow_player_master_switch !== undefined) {
+    const val = dbSettings.allow_player_master_switch === 'true' ? 'true' : 'false';
+    if (localStorage.getItem(STORAGE_KEYS.ALLOW_PLAYER_MASTER_SWITCH) !== val) {
+      localStorage.setItem(STORAGE_KEYS.ALLOW_PLAYER_MASTER_SWITCH, val);
+      switchPermChanged = true;
+    }
+  }
+
   if (changed) {
     window.dispatchEvent(new CustomEvent('dnd-pin-config-changed'));
     window.dispatchEvent(new CustomEvent('dnd-blocked-views-changed', { detail: { blockedViews: getBlockedViews() } }));
@@ -460,6 +481,11 @@ export function syncFromDatabase(dbSettings: Record<string, string>): void {
   }
   if (commsChanged) {
     window.dispatchEvent(new CustomEvent('dnd-comms-permissions-changed', { detail: getCommsPermissionsLocal() }));
+  }
+  if (switchPermChanged) {
+    window.dispatchEvent(new CustomEvent('dnd-allow-player-master-switch-changed', {
+      detail: { allowed: localStorage.getItem(STORAGE_KEYS.ALLOW_PLAYER_MASTER_SWITCH) === 'true' }
+    }));
   }
 }
 
@@ -478,5 +504,41 @@ export function setCommsPermissionsLocal(perms: { allowPlayerToMaster: boolean; 
   localStorage.setItem(STORAGE_KEYS.COMMS_ALLOW_P2M, perms.allowPlayerToMaster ? 'true' : 'false');
   localStorage.setItem(STORAGE_KEYS.COMMS_ALLOW_P2P, perms.allowPlayerToPlayer ? 'true' : 'false');
   window.dispatchEvent(new CustomEvent('dnd-comms-permissions-changed', { detail: perms }));
+}
+
+export function isPlayerMasterSwitchAllowed(): boolean {
+  if (typeof window === 'undefined') return false;
+  return localStorage.getItem(STORAGE_KEYS.ALLOW_PLAYER_MASTER_SWITCH) === 'true';
+}
+
+export function setPlayerMasterSwitchAllowed(allowed: boolean): void {
+  if (typeof window === 'undefined') return;
+  const val = allowed ? 'true' : 'false';
+  localStorage.setItem(STORAGE_KEYS.ALLOW_PLAYER_MASTER_SWITCH, val);
+  window.dispatchEvent(new CustomEvent('dnd-allow-player-master-switch-changed', { detail: { allowed } }));
+
+  if (!isLiveClientActive()) {
+    import('@/lib/platform/client-actions').then(({ saveSystemSetting }) => {
+      saveSystemSetting('allow_player_master_switch', val);
+    }).catch(err => console.error('Errore salvataggio DB allow_player_master_switch:', err));
+  }
+}
+
+export function isMasterDeviceAuthorized(): boolean {
+  if (typeof window === 'undefined') return false;
+  return localStorage.getItem(STORAGE_KEYS.MASTER_DEVICE_AUTHORIZED) === '1';
+}
+
+export function setMasterDeviceAuthorized(authorized: boolean): void {
+  if (typeof window === 'undefined') return;
+  if (authorized) {
+    localStorage.setItem(STORAGE_KEYS.MASTER_DEVICE_AUTHORIZED, '1');
+  } else {
+    localStorage.removeItem(STORAGE_KEYS.MASTER_DEVICE_AUTHORIZED);
+  }
+}
+
+export function canPromptMasterFromPlayerMode(): boolean {
+  return isMasterDeviceAuthorized() || isPlayerMasterSwitchAllowed();
 }
 

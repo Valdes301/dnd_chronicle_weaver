@@ -148,7 +148,7 @@ export function CampaignInitializer({ onCreateCampaign, onCancel, isRestoringBac
       />
       <div className="fixed inset-0 pointer-events-none -z-10 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-black/15 via-black/35 to-black/65" />
 
-      {onCancel && (
+      {onCancel ? (
         <Button 
           variant="ghost" 
           size="sm" 
@@ -156,6 +156,20 @@ export function CampaignInitializer({ onCreateCampaign, onCancel, isRestoringBac
           className="absolute top-4 left-4 z-50 text-muted-foreground hover:text-foreground bg-background/40 backdrop-blur-sm border border-border/30 rounded-xl"
         >
           <ChevronLeft className="mr-2 h-4 w-4" /> Torna alla Campagna
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('dnd-open-role-onboarding'));
+            }
+          }}
+          className="absolute top-4 left-4 z-50 text-stone-300 hover:text-amber-200 bg-background/40 backdrop-blur-sm border border-border/30 rounded-xl"
+        >
+          <ChevronLeft className="mr-1.5 h-4 w-4" /> Cambia Ruolo
         </Button>
       )}
 

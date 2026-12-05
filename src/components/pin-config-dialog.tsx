@@ -31,7 +31,8 @@ import {
   AlertTriangle 
 } from 'lucide-react';
 import { 
-  isPinConfigured, 
+  isPinConfigured,
+  isPasswordConfigured,
   configurePinAndPass, 
   removePinProtection, 
   getAutoLockMinutes, 
@@ -47,9 +48,10 @@ interface PinConfigDialogProps {
   onOpenChange: (open: boolean) => void;
   onConfigSaved?: () => void;
   forceSetup?: boolean;
+  initialSetupMode?: boolean;
 }
 
-export function PinConfigDialog({ open, onOpenChange, onConfigSaved, forceSetup = false }: PinConfigDialogProps) {
+export function PinConfigDialog({ open, onOpenChange, onConfigSaved, forceSetup = false, initialSetupMode = false }: PinConfigDialogProps) {
   const [configured, setConfigured] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<'setup' | 'manage'>('setup');
   const [playerMode, setPlayerMode] = useState<boolean>(false);
@@ -82,7 +84,7 @@ export function PinConfigDialog({ open, onOpenChange, onConfigSaved, forceSetup 
 
   useEffect(() => {
     if (open) {
-      const isConfig = isPinConfigured();
+      const isConfig = !initialSetupMode && isPinConfigured() && isPasswordConfigured();
       setConfigured(isConfig);
       setActiveTab(isConfig ? 'manage' : 'setup');
       setAutoLockMin(String(getAutoLockMinutes()));
@@ -93,7 +95,7 @@ export function PinConfigDialog({ open, onOpenChange, onConfigSaved, forceSetup 
       setErrorMsg(null);
       setRemoveConfirmOpen(false);
     }
-  }, [open]);
+  }, [open, initialSetupMode]);
 
   const handleSaveSetup = () => {
     setErrorMsg(null);
@@ -106,7 +108,7 @@ export function PinConfigDialog({ open, onOpenChange, onConfigSaved, forceSetup 
       }
     }
 
-    // Se stiamo modificando e c'è già un PIN, verifichiamo la credenziale attuale
+    // Se stiamo modificando e c'è già un PIN configurato (e non siamo in setup iniziale), verifichiamo la credenziale attuale
     if (configured) {
       if (!verifyPin(currentSecret) && !verifyPassword(currentSecret)) {
         setErrorMsg('Inserisci il PIN attuale o la Password corretta per autorizzare le modifiche.');
@@ -275,7 +277,7 @@ export function PinConfigDialog({ open, onOpenChange, onConfigSaved, forceSetup 
                   <SelectTrigger className="bg-stone-900 border-stone-800 text-amber-100 text-xs h-10">
                     <SelectValue placeholder="Seleziona tempo" />
                   </SelectTrigger>
-                  <SelectContent className="bg-stone-900 border-stone-800 text-amber-100 text-xs">
+                  <SelectContent className="z-[10000] bg-stone-900 border-stone-800 text-amber-100 text-xs">
                     <SelectItem value="0">Disabilitato (solo blocco manuale)</SelectItem>
                     <SelectItem value="1">Dopo 1 minuto di inattività</SelectItem>
                     <SelectItem value="3">Dopo 3 minuti di inattività</SelectItem>
@@ -439,7 +441,7 @@ export function PinConfigDialog({ open, onOpenChange, onConfigSaved, forceSetup 
                     <SelectTrigger className="bg-stone-900 border-stone-800 text-amber-100 text-xs h-9">
                       <SelectValue placeholder="Seleziona tempo" />
                     </SelectTrigger>
-                    <SelectContent className="bg-stone-900 border-stone-800 text-amber-100 text-xs">
+                    <SelectContent className="z-[10000] bg-stone-900 border-stone-800 text-amber-100 text-xs">
                       <SelectItem value="0">Disabilitato (solo blocco manuale)</SelectItem>
                       <SelectItem value="1">Dopo 1 minuto di inattività</SelectItem>
                       <SelectItem value="3">Dopo 3 minuti di inattività</SelectItem>

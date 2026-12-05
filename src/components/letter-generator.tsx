@@ -316,7 +316,7 @@ export function LetterGenerator({ presets = [] }: { presets: LetterPreset[] }) {
                 width: A4_WIDTH,
                 height: A4_HEIGHT,
                 logging: false
-            });
+            } as any);
 
             const link = document.createElement('a');
             link.download = `Lettera_Missione_${Date.now()}.png`;

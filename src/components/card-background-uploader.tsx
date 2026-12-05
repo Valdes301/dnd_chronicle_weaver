@@ -136,7 +136,7 @@ export function CardBackgroundUploader() {
                 height: 1123,
                 backgroundColor: '#ffffff',
                 logging: false
-            });
+            } as any);
 
             const now = new Date();
             const dateStr = `${now.getDate().toString().padStart(2, '0')}-${(now.getMonth() + 1).toString().padStart(2, '0')}-${now.getFullYear()}`;

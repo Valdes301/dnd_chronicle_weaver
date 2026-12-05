@@ -10,17 +10,17 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: 'Tessitore di Cronache - Archivio e Compendio D&D 5e',
-  description: 'Tessitore di Cronache - Assistente e Compendio per D&D 5e con importatore PDF e catalogazione intelligente del Bestiario.',
+  title: 'Tessitore di Cronache - Archivio e Compendio D&D',
+  description: 'Tessitore di Cronache - Assistente e Compendio per D&D con importatore PDF e catalogazione intelligente del Bestiario.',
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'Tessitore 5e',
+    title: 'Tessitore',
   },
   openGraph: {
-    title: 'Tessitore di Cronache - Archivio e Compendio D&D 5e',
-    description: 'Tessitore di Cronache - Assistente e Compendio per D&D 5e con importatore PDF e catalogazione intelligente del Bestiario.',
+    title: 'Tessitore di Cronache - Archivio e Compendio D&D',
+    description: 'Tessitore di Cronache - Assistente e Compendio per D&D con importatore PDF e catalogazione intelligente del Bestiario.',
   },
 };
 

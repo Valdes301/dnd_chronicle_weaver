@@ -2393,7 +2393,7 @@ function NpcHandoutDialog({
         backgroundColor: "#f4e4bc",
         logging: false,
         windowWidth: 794,
-      });
+      } as any);
 
       const link = document.createElement("a");
       link.download = `Dossier_${npc.name.replace(/\s+/g, "_")}.png`;

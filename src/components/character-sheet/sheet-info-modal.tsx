@@ -229,7 +229,7 @@ export function SheetInfoModal({
         sectionLabel: 'Manuale di Gioco',
         rule,
         title: rule?.title || target.fallbackTitle || target.ruleTitle,
-        chapterTitle: rule?.chapterTitle || target.defaultChapter || 'Regole Scheda 5e',
+        chapterTitle: rule?.chapterTitle || target.defaultChapter || 'Regole Scheda',
         sourceBook: (rule?.sourceBook || 'phb') as 'phb' | 'dmg',
         content:
           rule?.content ||
@@ -457,7 +457,7 @@ export function SheetInfoModal({
           ...(resolved.rule || {}),
           id: ruleId,
           title: draftTitle.trim(),
-          chapterTitle: draftSubtitle.trim() || 'Regole Scheda 5e',
+          chapterTitle: draftSubtitle.trim() || 'Regole Scheda',
           sourceBook: draftSourceBook,
           content: draftContent,
         });

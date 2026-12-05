@@ -158,7 +158,7 @@ export function WorldArchitect({ campaign, savedLocations = [] }: WorldArchitect
             backgroundColor: '#f4e4bc',
             logging: false,
             useCORS: true
-        });
+        } as any);
         const link = document.createElement('a');
         link.download = `planimetria-${(tempLocation.title || 'luogo').toLowerCase().replace(/\s+/g, '-')}.png`;
         link.href = canvas.toDataURL('image/png');

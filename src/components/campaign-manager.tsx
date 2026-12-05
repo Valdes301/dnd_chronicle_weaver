@@ -138,7 +138,7 @@ import {
   BackgroundConfig 
 } from '@/lib/background-storage';
 import { BlockedViewShield } from './blocked-view-shield';
-import { getIsLocked, touchActivity, checkAutoLockExpiry, isPlayerMode, isLiveClientActive, getBlockedViews, isPinConfigured, syncFromDatabase, clearLocalPinProtection, DEFAULT_BLOCKED_VIEWS } from '@/lib/pin-storage';
+import { getIsLocked, touchActivity, checkAutoLockExpiry, isPlayerMode, isLiveClientActive, getBlockedViews, isPinConfigured, isPasswordConfigured, syncFromDatabase, clearLocalPinProtection, DEFAULT_BLOCKED_VIEWS } from '@/lib/pin-storage';
 import { DeviceSyncProvider } from './device-sync-provider';
 import { ArcaneLoadingScreen } from './arcane-loading-screen';
 function SectionDynamicFallback() {
@@ -213,10 +213,10 @@ type CampaignManagerProps = {
 
 const VIEW_METADATA: Record<string, { title: string, desc: string, icon: any }> = {
     'quest-creator': { title: 'Crea Nuova Quest (Granulare)', desc: 'Generatore avanzato per storie, PG, PNG e agganci.', icon: Compass },
-    'oracolo-ai': { title: 'Oracolo', desc: 'Chiedi consigli sulle regole 5e, storia dei Forgotten Realms e pianifica le tue quest.', icon: BrainCircuit },
-    'party-xp': { title: 'Assegnazione PX Party (5e)', desc: 'Calcolo e distribuzione ufficiale dei Punti Esperienza.', icon: Trophy },
+    'oracolo-ai': { title: 'Oracolo', desc: 'Chiedi consigli sulle regole, storia dei Forgotten Realms e pianifica le tue quest.', icon: BrainCircuit },
+    'party-xp': { title: 'Assegnazione PX Party', desc: 'Calcolo e distribuzione ufficiale dei Punti Esperienza.', icon: Trophy },
     'lore': { title: 'Lore & Ambientazione', desc: 'Dossier canonici, fazioni, città e cronologie.', icon: BookMarked },
-    'scheda-pg': { title: 'Scheda PG', desc: 'Scheda personaggio completa D&D 5e.', icon: FileText },
+    'scheda-pg': { title: 'Scheda PG', desc: 'Scheda personaggio completa D&D.', icon: FileText },
     'personaggi': { title: 'Personaggi Giocanti', desc: 'Gestisci gli eroi della tua storia.', icon: Users },
     'taverna': { title: 'Taverna', desc: "L'Oste serve risposte e sussurra segreti...", icon: Beer },
     'biblioteca': { title: 'Biblioteca delle Cronache', desc: 'Ogni volume racchiude un\'era di gesta.', icon: LibraryBig },
@@ -224,7 +224,7 @@ const VIEW_METADATA: Record<string, { title: string, desc: string, icon: any }> 
     'homebrew': { title: 'Compendio Homebrew', desc: 'Regole della tua ambientazione e logiche IA.', icon: Hammer },
     'manuale': { title: 'Manuale di Gioco', desc: 'Consulta le regole del PHB, DMG e del Tesserato.', icon: BookOpen },
     'manuale-importa': { title: 'Importazione Intelligente', desc: 'Estrai dati tecnici dai tuoi manuali con scansione visiva e ritaglio token.', icon: Sparkles },
-    'abilità': { title: 'Abilità', desc: 'Consulta il compendio delle capacità 5e.', icon: BrainCircuit },
+    'abilità': { title: 'Abilità', desc: 'Consulta il compendio delle capacità.', icon: BrainCircuit },
     'zaino': { title: 'Zaino & Equipaggiamento', desc: 'Inventario personale, zaino e oggetti posseduti.', icon: Package },
     'equipaggiamento': { title: 'Armeria', desc: 'Armi, armature e strumenti d\'assedio (magici e non).', icon: Sword },
     'oggetti': { title: 'Oggetti', desc: 'Reliquie, pozioni, oggetti meravigliosi e attrezzatura varia.', icon: Package },
@@ -320,16 +320,27 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
       }, 300);
     };
 
+    const handleNavigateView = (e: any) => {
+      const target = String(e?.detail?.view || '').trim();
+      if (!target || target === 'bacheca') {
+        setOverlayView(null);
+      } else {
+        setOverlayView(target);
+      }
+    };
+
     window.addEventListener('dnd-player-mode-changed', handlePlayerModeChange);
     window.addEventListener('dnd-blocked-views-changed', handleBlockedViewsChange);
     window.addEventListener('dnd-backgrounds-changed', handleBgChange);
     window.addEventListener('dnd-data-updated', handleDataUpdated);
+    window.addEventListener('dnd-navigate-view', handleNavigateView);
 
     return () => {
       window.removeEventListener('dnd-player-mode-changed', handlePlayerModeChange);
       window.removeEventListener('dnd-blocked-views-changed', handleBlockedViewsChange);
       window.removeEventListener('dnd-backgrounds-changed', handleBgChange);
       window.removeEventListener('dnd-data-updated', handleDataUpdated);
+      window.removeEventListener('dnd-navigate-view', handleNavigateView);
     };
   }, [activeCampaign, onReloadData, router]);
 
@@ -828,7 +839,13 @@ export function CampaignManager(props: CampaignManagerProps) {
   const [isRestoringBackup, setIsRestoringBackup] = useState(false);
   const [isLocked, setIsLockedState] = useState<boolean>(false);
   const [isPinDialogOpen, setIsPinDialogOpen] = useState<boolean>(false);
+  const [pinConfigOnboardingMode, setPinConfigOnboardingMode] = useState<boolean>(false);
   const [forcePinSetup, setForcePinSetup] = useState<boolean>(false);
+  const [pendingTargetView, setPendingTargetView] = useState<string | null>(null);
+  const activeCampaignRef = useRef(activeCampaign);
+  activeCampaignRef.current = activeCampaign;
+  const onReloadDataRef = useRef(onReloadData);
+  onReloadDataRef.current = onReloadData;
   const { toast } = useToast();
 
   useEffect(() => {
@@ -877,20 +894,63 @@ export function CampaignManager(props: CampaignManagerProps) {
     };
     window.addEventListener('dnd-lock-state-changed', handleLock);
 
-    const handleOpenPinConfig = () => {
+    const handleOpenPinConfig = (e: any) => {
+      const isOnboardingSetup = Boolean(e?.detail?.onboardingSetup);
+      setPinConfigOnboardingMode(isOnboardingSetup);
       setIsPinDialogOpen(true);
     };
     window.addEventListener('dnd-open-pin-config', handleOpenPinConfig);
 
     const handleMasterUnlockedFromOnboarding = () => {
-      if (!hasPopulatedCampaign || !isPinConfigured()) {
+      if (!hasPopulatedCampaign || !isPinConfigured() || !isPasswordConfigured()) {
         setIsCreating(true);
       }
     };
     window.addEventListener('dnd-master-unlocked-from-onboarding', handleMasterUnlockedFromOnboarding);
 
+    const handlePlayerOnboardingComplete = async (e: any) => {
+      const targetView = e?.detail?.targetView === 'scheda-pg' ? 'scheda-pg' : 'bacheca';
+      setPendingTargetView(targetView);
+
+      if (!activeCampaignRef.current) {
+        setLoading(true);
+        try {
+          const res = await createCampaign({
+            name: 'Cronache del Reame',
+            setting: 'Forgotten Realms',
+            description: 'Campagna principale generata automaticamente.',
+          });
+          const createdId = res?.data?.campaign?.id || res?.data?.id;
+          if (res?.success && createdId) {
+            if (typeof window !== 'undefined') {
+              try {
+                localStorage.setItem(LAST_CAMPAIGN_KEY, createdId);
+              } catch {}
+            }
+            if (onReloadDataRef.current) {
+              await onReloadDataRef.current();
+            } else {
+              triggerBootstrapReload();
+            }
+          }
+        } catch (err) {
+          console.error('Errore creazione campagna base per giocatore:', err);
+        } finally {
+          setLoading(false);
+        }
+      }
+
+      setIsCreating(false);
+      if (typeof window !== 'undefined') {
+        setTimeout(() => {
+          window.dispatchEvent(new CustomEvent('dnd-navigate-view', { detail: { view: targetView } }));
+        }, 0);
+      }
+    };
+    window.addEventListener('dnd-player-onboarding-complete', handlePlayerOnboardingComplete);
+
     const handlePinConfigChanged = () => {
-      if (isPinConfigured()) {
+      if (isPinConfigured() && isPasswordConfigured()) {
         try {
           localStorage.removeItem(REQUIRE_MASTER_PIN_KEY);
         } catch {}
@@ -914,6 +974,7 @@ export function CampaignManager(props: CampaignManagerProps) {
       window.removeEventListener('dnd-lock-state-changed', handleLock);
       window.removeEventListener('dnd-open-pin-config', handleOpenPinConfig);
       window.removeEventListener('dnd-master-unlocked-from-onboarding', handleMasterUnlockedFromOnboarding);
+      window.removeEventListener('dnd-player-onboarding-complete', handlePlayerOnboardingComplete);
       window.removeEventListener('dnd-pin-config-changed', handlePinConfigChanged);
       window.removeEventListener('mousemove', recordActivity);
       window.removeEventListener('touchstart', recordActivity);
@@ -934,7 +995,7 @@ export function CampaignManager(props: CampaignManagerProps) {
     try {
       requireFlag = localStorage.getItem(REQUIRE_MASTER_PIN_KEY) === '1';
     } catch {}
-    const hasPin = isPinConfigured() || Boolean(props.dbSettings?.master_pin_hash);
+    const hasPin = (isPinConfigured() && isPasswordConfigured()) || (Boolean(props.dbSettings?.master_pin_hash) && Boolean(props.dbSettings?.master_password_hash));
     if (hasPin) {
       try {
         localStorage.removeItem(REQUIRE_MASTER_PIN_KEY);
@@ -944,6 +1005,7 @@ export function CampaignManager(props: CampaignManagerProps) {
     }
     if (requireFlag && activeCampaign && !isCreating && !isLiveClientActive() && !isPlayerMode()) {
       setForcePinSetup(true);
+      setPinConfigOnboardingMode(false);
       setIsPinDialogOpen(true);
     }
   }, [activeCampaign, isCreating, isRestoringBackup, props.dbSettings]);
@@ -978,10 +1040,27 @@ export function CampaignManager(props: CampaignManagerProps) {
       const createdId = result?.data?.campaign?.id || result?.data?.id;
       if (result.success && createdId) {
         if (typeof window !== 'undefined') {
-          const hasPin = isPinConfigured() || Boolean(props.dbSettings?.master_pin_hash);
+          let dbHasPin = Boolean(props.dbSettings?.master_pin_hash && props.dbSettings?.master_password_hash);
+          try {
+            const freshSettings = await actions.getSystemSettings();
+            if (freshSettings && Object.keys(freshSettings).length > 0) {
+              dbHasPin = Boolean(freshSettings.master_pin_hash && freshSettings.master_password_hash);
+            }
+          } catch {}
+          const localPinHash = localStorage.getItem('dnd_master_pin_hash') || '';
+          const localPwdHash = localStorage.getItem('dnd_master_pwd_hash') || '';
+          const localAutoLock = localStorage.getItem('dnd_master_autolock_min') || '0';
           localStorage.setItem('dnd_master_is_player_mode', 'false');
           localStorage.setItem('dnd_device_last_mode', 'master');
-          if (!hasPin) {
+          localStorage.setItem('dnd_role_onboarding_done', '1');
+          if (!dbHasPin && localPinHash && localPwdHash) {
+            try {
+              await actions.saveSystemSetting('master_pin_hash', localPinHash);
+              await actions.saveSystemSetting('master_password_hash', localPwdHash);
+              await actions.saveSystemSetting('autolock_minutes', localAutoLock);
+            } catch {}
+            localStorage.removeItem(REQUIRE_MASTER_PIN_KEY);
+          } else if (!dbHasPin) {
             localStorage.setItem(REQUIRE_MASTER_PIN_KEY, '1');
           } else {
             localStorage.removeItem(REQUIRE_MASTER_PIN_KEY);
@@ -1161,6 +1240,7 @@ export function CampaignManager(props: CampaignManagerProps) {
         if (typeof window !== 'undefined' && preserveMaster) {
           localStorage.setItem('dnd_master_is_player_mode', 'false');
           localStorage.setItem('dnd_device_last_mode', 'master');
+          localStorage.setItem('dnd_role_onboarding_done', '1');
           window.dispatchEvent(
             new CustomEvent('dnd-player-mode-changed', { detail: { isPlayerMode: false } })
           );
@@ -1186,14 +1266,22 @@ export function CampaignManager(props: CampaignManagerProps) {
         let restoredHasPin = false;
         try {
           const freshSettings = await actions.getSystemSettings();
-          if (freshSettings && freshSettings.master_pin_hash) {
+          if (freshSettings && freshSettings.master_pin_hash && freshSettings.master_password_hash) {
             syncFromDatabase(freshSettings);
+            restoredHasPin = true;
+          } else if (typeof window !== 'undefined' && localStorage.getItem('dnd_master_pin_hash') && localStorage.getItem('dnd_master_pwd_hash')) {
+            const localPinHash = localStorage.getItem('dnd_master_pin_hash') || '';
+            const localPwdHash = localStorage.getItem('dnd_master_pwd_hash') || '';
+            const localAutoLock = localStorage.getItem('dnd_master_autolock_min') || '0';
+            await actions.saveSystemSetting('master_pin_hash', localPinHash);
+            await actions.saveSystemSetting('master_password_hash', localPwdHash);
+            await actions.saveSystemSetting('autolock_minutes', localAutoLock);
             restoredHasPin = true;
           } else {
             clearLocalPinProtection();
           }
         } catch {
-          restoredHasPin = isPinConfigured();
+          restoredHasPin = isPinConfigured() && isPasswordConfigured();
         }
 
         if (typeof window !== 'undefined') {
@@ -1203,6 +1291,7 @@ export function CampaignManager(props: CampaignManagerProps) {
           } else if (preserveMaster || !isPlayerMode()) {
             localStorage.setItem(REQUIRE_MASTER_PIN_KEY, '1');
             setForcePinSetup(true);
+            setPinConfigOnboardingMode(false);
             setIsPinDialogOpen(true);
           }
           (window as any).__dndRestoreInProgress = false;
@@ -1251,7 +1340,7 @@ export function CampaignManager(props: CampaignManagerProps) {
 
   return (
     <SidebarProvider>
-      <DeviceSyncProvider campaignId={activeCampaign?.id || undefined}>
+      <DeviceSyncProvider campaignId={activeCampaign?.id || undefined} hasPopulatedCampaign={hasPopulatedCampaign}>
       <input 
         id="restore-backup-input" 
         type="file" 
@@ -1284,8 +1373,10 @@ export function CampaignManager(props: CampaignManagerProps) {
       ) : activeCampaign ? (
         <ManagerContent 
             {...props}
+            initialView={pendingTargetView || initialView}
             onRequestNewCampaign={() => setIsCreating(true)}
             onOpenPinConfig={() => {
+              setPinConfigOnboardingMode(false);
               setIsPinDialogOpen(true);
             }}
         />
@@ -1309,7 +1400,10 @@ export function CampaignManager(props: CampaignManagerProps) {
       {isLocked && (
         <LockOverlay 
           onUnlock={() => setIsLockedState(false)} 
-          onOpenPinSettings={() => setIsPinDialogOpen(true)}
+          onOpenPinSettings={() => {
+            setPinConfigOnboardingMode(false);
+            setIsPinDialogOpen(true);
+          }}
         />
       )}
 
@@ -1317,15 +1411,23 @@ export function CampaignManager(props: CampaignManagerProps) {
       <PinConfigDialog 
         open={isPinDialogOpen} 
         onOpenChange={(nextOpen) => {
-          if (!nextOpen && forcePinSetup && !isPinConfigured()) return;
+          if (!nextOpen && forcePinSetup && !(isPinConfigured() && isPasswordConfigured())) return;
+          if (!nextOpen) setPinConfigOnboardingMode(false);
           setIsPinDialogOpen(nextOpen);
         }}
         forceSetup={forcePinSetup}
+        initialSetupMode={pinConfigOnboardingMode}
         onConfigSaved={() => {
           try {
             localStorage.removeItem(REQUIRE_MASTER_PIN_KEY);
           } catch {}
           setForcePinSetup(false);
+          if (pinConfigOnboardingMode) {
+            setPinConfigOnboardingMode(false);
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('dnd-master-pin-onboarding-saved'));
+            }
+          }
         }}
       />
       </DeviceSyncProvider>

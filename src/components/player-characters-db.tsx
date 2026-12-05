@@ -290,7 +290,7 @@ const CharacterFormDialog = ({ character, onSave, onDelete, trigger, campaignId,
                                     </div>
                                     {!character?.id && (
                                         <div className="space-y-1.5 rounded-lg border border-primary/25 bg-primary/5 p-2.5">
-                                            <Label className="text-xs font-semibold text-primary">Template Scheda Classe 5e</Label>
+                                            <Label className="text-xs font-semibold text-primary">Template Scheda Classe</Label>
                                             <select
                                                 value={selectedTemplateId}
                                                 onChange={(e) => {
@@ -768,7 +768,7 @@ export function PlayerCharactersDb({ campaignId, initialCharacters, compendia, o
                                     className="w-full h-8 px-2.5 text-xs font-semibold gap-1.5 border-emerald-600/40 text-emerald-300 bg-emerald-950/40 hover:bg-emerald-900/60 hover:text-emerald-100 justify-center shadow-sm"
                                 >
                                     <Compass className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                                    <span>Scheda Completa 5e</span>
+                                    <span>Scheda Completa</span>
                                 </Button>
                             </div>
                         </div>

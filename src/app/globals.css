@@ -1,8 +1,9 @@
-/* Caricamento font tramite Google Fonts standard per bypassare il build-time download di Next.js */
+/* Caricamento font tramite Google Fonts standard per bypassare il build-time download di Next.js (Tailwind v3) */
 @import url('https://fonts.googleapis.com/css2?family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,700;1,7..72,400;1,7..72,700&family=Belleza&family=Great+Vibes&family=Dancing+Script:wght@400;700&family=Alex+Brush&family=Cinzel:wght@400;700&family=Pirata+One&family=Special+Elite&family=Fondamento&family=MedievalSharp&family=Playfair+Display:ital,wght@0,400;0,700;1,400;1,700&family=Uncial+Antiqua&display=swap');
 
-@import "tailwindcss";
-@config "../../tailwind.config.ts";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
 
 @layer base {
   :root {

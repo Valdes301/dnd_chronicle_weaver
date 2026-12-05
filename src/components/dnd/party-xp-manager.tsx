@@ -170,9 +170,6 @@ export function PartyXpManager({
           <div>
             <h2 className="text-lg sm:text-xl font-bold font-headline text-foreground flex items-center gap-2">
               Assegnazione PX
-              <Badge variant="outline" className="text-[10px] border-primary/30 text-primary bg-primary/10 font-mono">
-                5e
-              </Badge>
             </h2>
           </div>
         </div>

@@ -4,14 +4,35 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { registerDeviceAction, unlockDeviceToMasterAction } from '@/lib/platform/client-actions';
 import { triggerBootstrapReload } from '@/lib/platform/actions-adapter';
 import { isStandaloneMobileRuntime } from '@/lib/platform/runtime';
-import { isPinConfigured, setPlayerMode, syncFromDatabase, verifyPassword, verifyPin } from '@/lib/pin-storage';
-import { Crown, RefreshCw, ShieldAlert, Smartphone, User } from 'lucide-react';
+import {
+  isPinConfigured,
+  isPasswordConfigured,
+  isLiveClientActive,
+  openPinConfigDialog,
+  setMasterDeviceAuthorized,
+  setPlayerMode,
+  syncFromDatabase,
+  verifyPassword,
+  verifyPin,
+} from '@/lib/pin-storage';
+import { useLiveSession } from '@/lib/live-sync/live-session-context';
+import {
+  ArrowLeft,
+  Compass,
+  Crown,
+  FileText,
+  Radio,
+  RefreshCw,
+  ShieldAlert,
+  Smartphone,
+  User,
+} from 'lucide-react';
 import { Button } from './ui/button';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from './ui/card';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { useToast } from '@/hooks/use-toast';
+import { Icons } from './icons';
 
 interface DeviceSyncContextProps {
   deviceId: string;
@@ -33,17 +54,27 @@ export function useDeviceSync() {
   return context;
 }
 
-export function DeviceSyncProvider({ children, campaignId }: { children: React.ReactNode, campaignId?: string }) {
+export function DeviceSyncProvider({
+  children,
+  campaignId,
+  hasPopulatedCampaign = false,
+}: {
+  children: React.ReactNode;
+  campaignId?: string;
+  hasPopulatedCampaign?: boolean;
+}) {
   const [deviceId, setDeviceId] = useState('');
   const [deviceName, setDeviceNameState] = useState('');
   const [characterName, setCharacterNameState] = useState('');
   const [isBlocked, setIsBlocked] = useState(false);
   const [isEditingName, setIsEditingName] = useState(false);
   const [newNameInput, setNewNameInput] = useState('');
-  const [showPgOnboarding, setShowPgOnboarding] = useState(false);
+  const [showRoleOnboarding, setShowRoleOnboarding] = useState(false);
+  const [onboardingStep, setOnboardingStep] = useState<'choose' | 'master-pin' | 'player'>('choose');
   const [pgOnboardingInput, setPgOnboardingInput] = useState('');
-  const [showMasterUnlock, setShowMasterUnlock] = useState(false);
   const [masterPinInput, setMasterPinInput] = useState('');
+  const completeMasterOnboardingRef = React.useRef<(title: string) => void>(() => {});
+  const { setJoinDialogOpen } = useLiveSession();
   const { toast } = useToast();
 
   useEffect(() => {
@@ -75,6 +106,8 @@ export function DeviceSyncProvider({ children, campaignId }: { children: React.R
     setDeviceNameState(name);
     setNewNameInput(name);
 
+    const roleDone = localStorage.getItem('dnd_role_onboarding_done') === '1';
+
     // Leggi ?pg=... o ?join=server dall'URL se presenti
     try {
       const url = new URL(window.location.href);
@@ -82,6 +115,7 @@ export function DeviceSyncProvider({ children, campaignId }: { children: React.R
       const joinParam = url.searchParams.get('join');
       if (pgParam) {
         localStorage.setItem('dnd_player_character_name', pgParam);
+        localStorage.setItem('dnd_role_onboarding_done', '1');
         setCharacterNameState(pgParam);
         setPgOnboardingInput(pgParam);
         window.dispatchEvent(new CustomEvent('dnd-player-character-name-changed', { detail: { characterName: pgParam } }));
@@ -91,7 +125,11 @@ export function DeviceSyncProvider({ children, campaignId }: { children: React.R
           setCharacterNameState(storedChar);
           setPgOnboardingInput(storedChar);
         } else if (joinParam === 'server' && !isStandaloneMobileRuntime()) {
-          setShowPgOnboarding(true);
+          setOnboardingStep('player');
+          setShowRoleOnboarding(true);
+        } else if (!isStandaloneMobileRuntime() && !isLiveClientActive() && !roleDone) {
+          setOnboardingStep('choose');
+          setShowRoleOnboarding(true);
         }
       }
       if (pgParam || joinParam) {
@@ -104,6 +142,9 @@ export function DeviceSyncProvider({ children, campaignId }: { children: React.R
       if (storedChar) {
         setCharacterNameState(storedChar);
         setPgOnboardingInput(storedChar);
+      } else if (!isStandaloneMobileRuntime() && !isLiveClientActive() && !roleDone) {
+        setOnboardingStep('choose');
+        setShowRoleOnboarding(true);
       }
     }
 
@@ -112,10 +153,21 @@ export function DeviceSyncProvider({ children, campaignId }: { children: React.R
       setCharacterNameState(clean);
       if (clean) {
         setPgOnboardingInput(clean);
-        setShowPgOnboarding(false);
       }
     };
     window.addEventListener('dnd-player-character-name-changed', handleCharNameChanged);
+
+    const handleOpenRoleOnboarding = () => {
+      onboardingDismissedRef.current = false;
+      setOnboardingStep('choose');
+      setShowRoleOnboarding(true);
+    };
+    window.addEventListener('dnd-open-role-onboarding', handleOpenRoleOnboarding);
+
+    const handleMasterPinOnboardingSaved = () => {
+      completeMasterOnboardingRef.current('PIN e Password Master configurati!');
+    };
+    window.addEventListener('dnd-master-pin-onboarding-saved', handleMasterPinOnboardingSaved);
 
     // Gestione automatica del disallineamento Server Action in caso di nuovo deployment
     const handleRejection = (event: PromiseRejectionEvent) => {
@@ -146,6 +198,8 @@ export function DeviceSyncProvider({ children, campaignId }: { children: React.R
     window.addEventListener('unhandledrejection', handleRejection);
     return () => {
       window.removeEventListener('dnd-player-character-name-changed', handleCharNameChanged);
+      window.removeEventListener('dnd-open-role-onboarding', handleOpenRoleOnboarding);
+      window.removeEventListener('dnd-master-pin-onboarding-saved', handleMasterPinOnboardingSaved);
       window.removeEventListener('unhandledrejection', handleRejection);
     };
   }, []);
@@ -256,6 +310,9 @@ export function DeviceSyncProvider({ children, campaignId }: { children: React.R
           const currentLocalIsPlayer = storedRaw !== 'false';
 
           if (currentLocalIsPlayer !== serverIsPlayer) {
+            if (serverIsPlayer) {
+              setMasterDeviceAuthorized(false);
+            }
             localStorage.setItem('dnd_master_is_player_mode', serverIsPlayer ? 'true' : 'false');
             window.dispatchEvent(new CustomEvent('dnd-player-mode-changed', { 
               detail: { isPlayerMode: serverIsPlayer, source: 'server-sync' } 
@@ -265,18 +322,22 @@ export function DeviceSyncProvider({ children, campaignId }: { children: React.R
           }
         }
 
-        // 4. Su Server/LAN in modalità giocatore, se manca il nome PG, chiedilo una volta senza mai bloccare il Master
+        // 4. Su Server/LAN al primo avvio in modalità giocatore, mostra la schermata iniziale di scelta ruolo
+        // (se il Master ha già completato la scelta ruolo e passa a Giocatore, NON riaprire la schermata iniziale)
         const resolvedCharName = (localStorage.getItem('dnd_player_character_name') || dbCharName || '').trim();
+        const roleAlreadyChosen = localStorage.getItem('dnd_role_onboarding_done') === '1';
         if (
           !isStandaloneMobileRuntime() &&
           device.mode === 'player' &&
           !nowBlocked &&
           !resolvedCharName &&
-          !onboardingDismissedRef.current
+          !roleAlreadyChosen &&
+          !onboardingDismissedRef.current &&
+          noPendingLocalSwitch
         ) {
-          setShowPgOnboarding(true);
-        } else if (device.mode === 'master') {
-          setShowPgOnboarding(false);
+          setShowRoleOnboarding(true);
+        } else if (device.mode === 'master' && noPendingLocalSwitch && roleAlreadyChosen) {
+          setShowRoleOnboarding(false);
         }
 
         // 5. Aggiornamento automatico schede PG su Master/Client quando cambia latest_pc_stamp
@@ -455,63 +516,84 @@ export function DeviceSyncProvider({ children, campaignId }: { children: React.R
     };
   }, [deviceId, deviceName, campaignId, syncDevice]);
 
-  const handleConfirmPgOnboarding = async () => {
+  const handleConfirmPlayerChoice = (targetView: 'scheda-pg' | 'bacheca') => {
     const clean = pgOnboardingInput.trim();
     if (!clean) {
       toast({
         variant: 'destructive',
         title: 'Nome PG Obbligatorio',
-        description: 'Inserisci il nome del tuo personaggio per entrare al tavolo.',
+        description: 'Inserisci il nome del tuo personaggio prima di proseguire.',
       });
       return;
     }
     changeCharacterName(clean);
+    setMasterDeviceAuthorized(false);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('dnd_role_onboarding_done', '1');
+    }
     onboardingDismissedRef.current = true;
-    setShowPgOnboarding(false);
-    await syncDevice();
-    triggerBootstrapReload();
+    modeEpochRef.current += 1;
+    setShowRoleOnboarding(false);
+    setOnboardingStep('choose');
+    setPlayerMode(true);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('dnd-player-onboarding-complete', {
+          detail: { targetView, characterName: clean },
+        })
+      );
+    }
+    void syncDevice('player');
     toast({
       title: `Benvenuto, ${clean}!`,
-      description: 'Vai in Personaggi Giocanti per creare la tua scheda.',
+      description:
+        targetView === 'scheda-pg'
+          ? 'Apertura della creazione scheda personaggio...'
+          : 'Benvenuto nella Bacheca del Gruppo.',
     });
   };
 
+  const completeMasterOnboarding = (title: string) => {
+    setMasterDeviceAuthorized(true);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('dnd_role_onboarding_done', '1');
+    }
+    onboardingDismissedRef.current = true;
+    modeEpochRef.current += 1;
+    setShowRoleOnboarding(false);
+    setOnboardingStep('choose');
+    setMasterPinInput('');
+    setPlayerMode(false);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('dnd-master-unlocked-from-onboarding'));
+    }
+    void syncDevice('master');
+    toast({ title });
+  };
+  completeMasterOnboardingRef.current = completeMasterOnboarding;
+
   const handleUnlockAsMasterFromModal = async () => {
     const pinOrPass = masterPinInput.trim();
-    const completeMasterUnlock = (title: string) => {
-      onboardingDismissedRef.current = true;
-      modeEpochRef.current += 1;
-      setShowPgOnboarding(false);
-      setShowMasterUnlock(false);
-      setMasterPinInput('');
-      setPlayerMode(false);
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('dnd-master-unlocked-from-onboarding'));
-      }
-      void syncDevice('master');
-      toast({ title });
-    };
-
-    if (!isPinConfigured()) {
-      completeMasterUnlock('Modalità Dungeon Master attiva');
+    if (!hasPopulatedCampaign || !isPinConfigured() || !isPasswordConfigured()) {
+      openPinConfigDialog({ onboardingSetup: true });
       return;
     }
     if (!pinOrPass) return;
 
     const validLocal = verifyPin(pinOrPass) || verifyPassword(pinOrPass);
     if (validLocal) {
-      completeMasterUnlock('Accesso Dungeon Master confermato!');
+      completeMasterOnboarding('Accesso Dungeon Master confermato!');
       return;
     }
 
     const res = await unlockDeviceToMasterAction(deviceId, pinOrPass);
     if (res?.success) {
-      completeMasterUnlock('Accesso Dungeon Master confermato!');
+      completeMasterOnboarding('Accesso Dungeon Master confermato!');
     } else {
       toast({
         variant: 'destructive',
         title: 'PIN o Password errati',
-        description: 'Verifica il PIN del Master oppure inserisci il nome del tuo PG.',
+        description: 'Verifica il PIN o la Password di recupero del Master oppure torna indietro.',
       });
     }
   };
@@ -571,104 +653,209 @@ export function DeviceSyncProvider({ children, campaignId }: { children: React.R
     >
       {children}
 
-      {/* Onboarding PG su Browser / Server Docker / LAN (solo dispositivi in modalità Giocatore senza nome PG) */}
-      <Dialog
-        open={showPgOnboarding}
-        onOpenChange={(open) => {
-          if (!open && pgOnboardingInput.trim()) {
-            setShowPgOnboarding(false);
-          }
-        }}
-      >
-        <DialogContent className="sm:max-w-md w-[94vw] border-amber-500/35 bg-stone-950 text-stone-100 rounded-2xl">
-          <DialogHeader className="pr-9 text-left">
-            <DialogTitle className="font-headline text-xl flex items-center gap-2 text-amber-300">
-              <User className="h-5 w-5 text-emerald-400 shrink-0" />
-              <span>Benvenuto al Tavolo del Master</span>
-            </DialogTitle>
-            <DialogDescription className="text-xs text-stone-400">
-              Inserisci il nome del tuo Personaggio (PG) prima di accedere alla campagna. Le schede degli altri giocatori resteranno nascoste.
-            </DialogDescription>
-          </DialogHeader>
+      {/* Nuova Schermata Iniziale a tutto schermo: Scelta Ruolo (Master / Giocatore) */}
+      {showRoleOnboarding && (
+        <div className="fixed inset-0 z-[9000] overflow-y-auto bg-stone-950 text-stone-100 flex items-center justify-center p-4 sm:p-6">
+          <div
+            className="fixed inset-0 pointer-events-none bg-cover bg-center opacity-40"
+            style={{ backgroundImage: "url('/hero-dnd-bg.jpg'), url('/api/assets/hero-dnd-bg.jpg')" }}
+          />
+          <div className="fixed inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_center,_rgba(12,10,9,0.45)_0%,_rgba(12,10,9,0.92)_100%)]" />
 
-          <div className="space-y-4 py-2">
-            <div className="space-y-2">
-              <Label htmlFor="server-pg-name" className="text-xs uppercase font-semibold tracking-wider text-amber-300">
-                Nome del tuo Personaggio (PG) *
-              </Label>
-              <Input
-                id="server-pg-name"
-                placeholder="es. Tharion Swiftwind"
-                value={pgOnboardingInput}
-                onChange={(e) => setPgOnboardingInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && void handleConfirmPgOnboarding()}
-                className="bg-stone-900 border-stone-700 text-stone-100"
-                autoFocus
-              />
+          <div className="relative z-10 w-full max-w-2xl mx-auto my-auto space-y-6">
+            <div className="text-center space-y-3">
+              <div className="mx-auto h-14 w-14 rounded-2xl bg-amber-950/60 border border-amber-500/40 flex items-center justify-center shadow-lg shadow-amber-950/40">
+                <Icons.logo className="h-8 w-8 text-amber-300" />
+              </div>
+              <h1 className="font-headline text-3xl sm:text-5xl font-bold tracking-wide text-amber-100 drop-shadow-[0_3px_10px_rgba(0,0,0,0.85)]">
+                Tessitore di Cronache
+              </h1>
+              <p className="text-sm sm:text-base text-stone-300 max-w-md mx-auto">
+                {onboardingStep === 'choose'
+                  ? 'Scegli il tuo ruolo al tavolo per iniziare la sessione.'
+                  : onboardingStep === 'master-pin'
+                    ? 'Inserisci il PIN o la Password di recupero del Dungeon Master.'
+                    : 'Inserisci il nome del tuo personaggio e scegli cosa fare.'}
+              </p>
             </div>
 
-            <Button
-              type="button"
-              onClick={() => void handleConfirmPgOnboarding()}
-              disabled={!pgOnboardingInput.trim()}
-              className="w-full bg-emerald-600 hover:bg-emerald-500 text-stone-950 font-bold"
-            >
-              Conferma Nome PG &amp; Entra
-            </Button>
-
-            <div className="pt-2 border-t border-stone-800/80 text-center">
-              {!showMasterUnlock ? (
+            {onboardingStep === 'choose' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() => {
-                    if (!isPinConfigured()) {
-                      void handleUnlockAsMasterFromModal();
+                    if (!hasPopulatedCampaign || !isPinConfigured() || !isPasswordConfigured()) {
+                      openPinConfigDialog({ onboardingSetup: true });
                     } else {
-                      setShowMasterUnlock(true);
+                      setMasterPinInput('');
+                      setOnboardingStep('master-pin');
                     }
                   }}
-                  className="w-full h-11 border-amber-500/50 bg-amber-950/35 hover:bg-amber-900/50 text-amber-200 hover:text-amber-100 font-semibold text-sm gap-2"
+                  className="h-auto py-7 px-6 rounded-2xl border-amber-500/50 bg-stone-900/85 hover:bg-amber-950/70 hover:border-amber-400 text-amber-100 flex flex-col items-center justify-center gap-3 shadow-2xl transition-all whitespace-normal"
                 >
-                  <Crown className="h-4 w-4 text-amber-400 shrink-0" />
-                  <span>Sono il Dungeon Master</span>
+                  <div className="p-3.5 rounded-full bg-amber-500/15 border border-amber-500/40">
+                    <Crown className="h-7 w-7 text-amber-400" />
+                  </div>
+                  <div className="space-y-1 text-center">
+                    <div className="font-headline text-xl font-bold text-amber-200">
+                      Sono il Master
+                    </div>
+                    <p className="text-xs text-stone-300 font-normal leading-relaxed">
+                      Crea una nuova campagna o ripristina un backup e gestisci il tavolo.
+                    </p>
+                  </div>
                 </Button>
-              ) : (
-                <div className="space-y-2 text-left bg-stone-900/70 p-3 rounded-lg border border-stone-800">
-                  <Label className="text-[11px] text-amber-300 flex items-center gap-1.5">
-                    <Crown className="h-3.5 w-3.5" />
-                    {isPinConfigured() ? 'Inserisci il PIN Master per sbloccare questo dispositivo' : 'Nessun PIN configurato: attiva vista Master'}
-                  </Label>
-                  <div className="flex gap-2">
-                    {isPinConfigured() && (
-                      <Input
-                        type="password"
-                        placeholder="PIN / Password Master"
-                        value={masterPinInput}
-                        onChange={(e) => setMasterPinInput(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && void handleUnlockAsMasterFromModal()}
-                        className="h-8 text-xs bg-stone-950 border-stone-700"
-                        autoFocus
-                      />
-                    )}
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setOnboardingStep('player')}
+                  className="h-auto py-7 px-6 rounded-2xl border-emerald-500/50 bg-stone-900/85 hover:bg-emerald-950/60 hover:border-emerald-400 text-emerald-100 flex flex-col items-center justify-center gap-3 shadow-2xl transition-all whitespace-normal"
+                >
+                  <div className="p-3.5 rounded-full bg-emerald-500/15 border border-emerald-500/40">
+                    <User className="h-7 w-7 text-emerald-400" />
+                  </div>
+                  <div className="space-y-1 text-center">
+                    <div className="font-headline text-xl font-bold text-emerald-200">
+                      Sono un Giocatore
+                    </div>
+                    <p className="text-xs text-stone-300 font-normal leading-relaxed">
+                      Inserisci il tuo nome, crea la scheda del PG o esplora la Bacheca.
+                    </p>
+                  </div>
+                </Button>
+              </div>
+            )}
+
+            {onboardingStep === 'master-pin' && (
+              <Card className="border-amber-500/40 bg-stone-900/90 backdrop-blur-md text-stone-100 rounded-2xl shadow-2xl">
+                <CardContent className="p-5 sm:p-6 space-y-4">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setOnboardingStep('choose');
+                      setMasterPinInput('');
+                    }}
+                    className="text-stone-400 hover:text-amber-200 -ml-2 gap-1.5"
+                  >
+                    <ArrowLeft className="h-4 w-4" /> Torna indietro
+                  </Button>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="onboarding-master-pin" className="text-xs uppercase font-semibold tracking-wider text-amber-300 flex items-center gap-1.5">
+                      <Crown className="h-4 w-4" /> PIN o Password di recupero del Master
+                    </Label>
+                    <Input
+                      id="onboarding-master-pin"
+                      type="password"
+                      placeholder="Inserisci PIN o Password di recupero..."
+                      value={masterPinInput}
+                      onChange={(e) => setMasterPinInput(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && void handleUnlockAsMasterFromModal()}
+                      className="h-11 bg-stone-950 border-stone-700 text-stone-100"
+                      autoFocus
+                    />
+                    <p className="text-[11px] text-stone-400">
+                      Se hai dimenticato il PIN, inserisci qui la tua Password di recupero.
+                    </p>
+                  </div>
+
+                  <Button
+                    type="button"
+                    onClick={() => void handleUnlockAsMasterFromModal()}
+                    disabled={!masterPinInput.trim()}
+                    className="w-full h-11 bg-amber-600 hover:bg-amber-500 text-stone-950 font-bold text-sm gap-2"
+                  >
+                    <Crown className="h-4 w-4" /> Accedi come Master
+                  </Button>
+                </CardContent>
+              </Card>
+            )}
+
+            {onboardingStep === 'player' && (
+              <Card className="border-emerald-500/40 bg-stone-900/90 backdrop-blur-md text-stone-100 rounded-2xl shadow-2xl">
+                <CardContent className="p-5 sm:p-6 space-y-5">
+                  <div className="flex items-center justify-between gap-2">
                     <Button
                       type="button"
+                      variant="ghost"
                       size="sm"
-                      variant="outline"
-                      onClick={() => void handleUnlockAsMasterFromModal()}
-                      className="h-8 text-xs border-amber-500/40 text-amber-300 hover:bg-amber-950/40 shrink-0"
+                      onClick={() => setOnboardingStep('choose')}
+                      className="text-stone-400 hover:text-emerald-200 -ml-2 gap-1.5"
                     >
-                      Attiva Master
+                      <ArrowLeft className="h-4 w-4" /> Torna indietro
+                    </Button>
+                    <span className="text-[11px] text-emerald-300/80 font-medium">
+                      Modalità Giocatore
+                    </span>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="onboarding-pg-name" className="text-xs uppercase font-semibold tracking-wider text-emerald-300">
+                      Nome del tuo Giocatore / Personaggio (PG) *
+                    </Label>
+                    <Input
+                      id="onboarding-pg-name"
+                      placeholder="es. Tharion Swiftwind"
+                      value={pgOnboardingInput}
+                      onChange={(e) => setPgOnboardingInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          handleConfirmPlayerChoice('scheda-pg');
+                        }
+                      }}
+                      className="h-11 bg-stone-950 border-stone-700 text-stone-100 text-base"
+                      autoFocus
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <Button
+                      type="button"
+                      onClick={() => handleConfirmPlayerChoice('scheda-pg')}
+                      disabled={!pgOnboardingInput.trim()}
+                      className="h-12 bg-emerald-600 hover:bg-emerald-500 text-stone-950 font-bold text-sm gap-2"
+                    >
+                      <FileText className="h-4 w-4 shrink-0" />
+                      <span>Crea la tua Scheda</span>
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => handleConfirmPlayerChoice('bacheca')}
+                      disabled={!pgOnboardingInput.trim()}
+                      className="h-12 border-amber-500/50 bg-stone-950/70 hover:bg-amber-950/50 text-amber-200 hover:text-amber-100 font-semibold text-sm gap-2"
+                    >
+                      <Compass className="h-4 w-4 shrink-0 text-amber-400" />
+                      <span>Esplora l&apos;App</span>
                     </Button>
                   </div>
-                </div>
-              )}
-            </div>
-          </div>
 
-          <DialogFooter className="hidden" />
-        </DialogContent>
-      </Dialog>
+                  <div className="pt-2 border-t border-stone-800/80 flex justify-center">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setShowRoleOnboarding(false);
+                        setJoinDialogOpen(true);
+                      }}
+                      className="text-xs text-stone-400 hover:text-emerald-300 gap-1.5"
+                    >
+                      <Radio className="h-3.5 w-3.5 text-emerald-400" />
+                      Hai un codice Tavolo Live? Unisciti al Master
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+          </div>
+        </div>
+      )}
 
       {deviceId && (
         <div className="fixed bottom-3 right-3 z-50 flex items-center gap-1.5 opacity-60 hover:opacity-100 transition-opacity bg-background/80 backdrop-blur-xs border border-muted py-1 px-2.5 rounded-full shadow-xs text-[10px]">

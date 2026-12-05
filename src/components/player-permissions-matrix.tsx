@@ -35,7 +35,7 @@ import {
   User,
   PlusCircle,
   Search,
-  LockOpen,
+  Unlock,
   Check,
   Crown,
   ShieldAlert,
@@ -1175,7 +1175,7 @@ export function PlayerPermissionsMatrix({ campaignId }: { campaignId?: string })
                             </div>
                           ) : dev.mode === 'master' ? (
                             <div className="p-4 border border-emerald-500/30 bg-emerald-950/10 text-emerald-400 rounded-lg flex items-center gap-3 text-xs leading-relaxed">
-                              <LockOpen className="h-5 w-5 shrink-0" />
+                              <Unlock className="h-5 w-5 shrink-0" />
                               <div>
                                 <span className="font-bold">Ruolo Master:</span> Questo dispositivo ha pieni privilegi di Dungeon Master. Ha accesso a tutti i contenuti segreti, note, e strumenti del DM.
                               </div>

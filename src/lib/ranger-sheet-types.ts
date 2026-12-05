@@ -1,6 +1,7 @@
 export interface SheetFeatureItem {
   id: string;
-  column: 1 | 2 | 3;
+  level?: number;
+  column?: 1 | 2 | 3;
   title: string;
   badge?: string;
   description: string;
@@ -8,6 +9,9 @@ export interface SheetFeatureItem {
   hasUses?: boolean;
   usesTotal?: number;
   usesCurrent?: number;
+  hasMaxCount?: boolean;
+  maxCount?: number;
+  maxCountLabel?: string;
   hasField?: boolean;
   fieldLabel?: string;
   fieldValue?: string;
@@ -146,6 +150,7 @@ export interface RangerSheetData {
       languages: string;
     };
     primalAwareness: string;
+    expertiseLvl9?: string;
     subclassFeatures: {
       lvl3: string;
       lvl7: string;
@@ -468,6 +473,7 @@ export function getDefaultRangerSheetData(pc?: Partial<any>): RangerSheetData {
         languages: 'Comune, Elfico, Silvano',
       },
       primalAwareness: '',
+      expertiseLvl9: '',
       subclassFeatures: {
         lvl3: '',
         lvl7: '',

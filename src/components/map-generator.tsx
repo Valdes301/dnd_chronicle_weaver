@@ -133,7 +133,7 @@ export function MapGenerator() {
                              visualStyle === 'night' ? '#0a0a0a' : '#ffffff',
             logging: false,
             useCORS: true
-        });
+        } as any);
 
         const link = document.createElement('a');
         link.download = `mappa-${mapType.toLowerCase()}-${Date.now()}.png`;
