@@ -1938,7 +1938,7 @@ export function UnifiedCharacterSheet({
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-2.5 sm:gap-3 items-stretch text-xs leading-relaxed">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-stretch text-xs leading-relaxed">
               {[...featuresList]
                 .sort((a, b) => inferFeatureLevel(a) - inferFeatureLevel(b))
                 .map((feat) => {
@@ -1950,34 +1950,12 @@ export function UnifiedCharacterSheet({
                     updateFeaturesList(next);
                   };
 
-                  const notesLen =
-                    (feat.fieldValue?.length || 0) +
-                    (feat.secondaryFieldValue?.length || 0) +
-                    (feat.description?.length || 0);
-                  const newlineCount =
-                    ((feat.fieldValue || '').match(/\n/g)?.length || 0) +
-                    ((feat.secondaryFieldValue || '').match(/\n/g)?.length || 0) +
-                    ((feat.description || '').match(/\n/g)?.length || 0);
-
-                  const sizeBasisClass = isMasterStructureMode
-                    ? 'flex-[1_1_300px] sm:flex-[1_1_340px]'
-                    : notesLen > 280 || newlineCount >= 5
-                      ? 'basis-full'
-                      : notesLen > 120 ||
-                          newlineCount >= 2 ||
-                          (feat.hasField && Boolean(feat.secondaryFieldLabel))
-                        ? 'flex-[1.6_1_300px] sm:flex-[1.6_1_360px]'
-                        : feat.hasField || feat.hasUses || feat.hasMaxCount
-                          ? 'flex-[1.2_1_250px] sm:flex-[1.2_1_280px]'
-                          : 'flex-[1_1_210px] sm:flex-[1_1_235px]';
-
                   return (
                     <div
                       key={feat.id}
                       className={cn(
                         subPanelClass,
-                        sizeBasisClass,
-                        'min-w-0 flex flex-col justify-between gap-2 transition-all',
+                        'min-w-0 h-full flex flex-col justify-between gap-2.5 transition-all',
                         feat.unlocked
                           ? 'border-emerald-500/75 bg-emerald-950/25 shadow-[0_0_12px_rgba(16,185,129,0.14)] ring-1 ring-emerald-500/30'
                           : ''
@@ -2147,15 +2125,15 @@ export function UnifiedCharacterSheet({
                           )}
                         </div>
                       ) : (
-                        <>
+                        <div className="h-full flex flex-col justify-between gap-2">
                           <div className="space-y-1.5">
                             <div
                               className={cn(
-                                'font-bold border-b pb-1 flex justify-between items-center gap-1.5',
+                                'font-bold border-b pb-1 flex justify-between items-center gap-2',
                                 feat.unlocked ? 'border-emerald-500/40' : 'border-border/50'
                               )}
                             >
-                              <div className="flex items-center gap-1.5 min-w-0">
+                              <div className="flex items-center gap-1.5 min-w-0 flex-1">
                                 <button
                                   type="button"
                                   onClick={() => patchFeature({ unlocked: !feat.unlocked })}
@@ -2176,7 +2154,7 @@ export function UnifiedCharacterSheet({
                                 </button>
                                 <span
                                   className={cn(
-                                    'truncate transition-colors',
+                                    'font-headline font-bold text-xs leading-tight transition-colors',
                                     feat.unlocked ? 'text-emerald-200' : 'text-foreground'
                                   )}
                                 >
@@ -2197,18 +2175,11 @@ export function UnifiedCharacterSheet({
                                   }
                                 />
                               </div>
-                              <div className="flex items-center gap-1 shrink-0">
-                                {feat.unlocked && (
-                                  <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-300">
-                                    Ottenuta
-                                  </span>
-                                )}
-                                {feat.badge && (
-                                  <span className="text-[10px] text-primary font-semibold">
-                                    {feat.badge}
-                                  </span>
-                                )}
-                              </div>
+                              {feat.badge && (
+                                <span className="text-[10px] text-primary font-semibold shrink-0">
+                                  {feat.badge}
+                                </span>
+                              )}
                             </div>
 
                             {feat.description && (
@@ -2223,7 +2194,7 @@ export function UnifiedCharacterSheet({
                             )}
                           </div>
 
-                          <div className="space-y-1.5">
+                          <div className="space-y-1.5 pt-1">
                             {feat.hasMaxCount && (
                               <div className="flex items-center justify-between gap-2 bg-card/60 px-2 py-1 border border-border/60 rounded-md">
                                 <span className="font-semibold text-[11px] uppercase tracking-wide text-muted-foreground">
@@ -2348,7 +2319,7 @@ export function UnifiedCharacterSheet({
                               </div>
                             )}
                           </div>
-                        </>
+                        </div>
                       )}
                     </div>
                   );
