@@ -125,7 +125,7 @@ export function CampaignInitializer({ onCreateCampaign, onCancel, isRestoringBac
   const bgStyle = resolveBackgroundStyle('main', bgConfig);
 
   return (
-    <div className="relative min-h-[100dvh] w-full flex flex-col justify-center items-center overflow-x-hidden">
+    <div className="relative min-h-[100dvh] w-full flex flex-col justify-start items-center overflow-x-hidden pt-10 sm:pt-16 md:pt-20">
       {/* Sfondo D&D Fantasy con accelerazione hardware fissa per eliminare ogni lag di scorrimento */}
       <div 
         suppressHydrationWarning
@@ -173,7 +173,7 @@ export function CampaignInitializer({ onCreateCampaign, onCancel, isRestoringBac
         </Button>
       )}
 
-      <div className="flex flex-col items-center justify-center p-4 sm:p-6 py-12 sm:py-16 md:py-20 text-center mx-auto w-full max-w-4xl my-auto">
+      <div className="flex flex-col items-center justify-center p-4 sm:p-6 text-center mx-auto w-full max-w-4xl">
         <h1 className="font-headline text-4xl sm:text-6xl md:text-7xl font-bold mb-4 bg-clip-text text-transparent bg-gradient-to-b from-white via-neutral-100 to-neutral-300 leading-tight shrink-0 tracking-wide drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)]">
           Tessitore di Cronache
         </h1>
@@ -210,18 +210,7 @@ export function CampaignInitializer({ onCreateCampaign, onCancel, isRestoringBac
             </Button>
           </div>
 
-          <div className="w-full flex justify-center">
-            <Button
-              type="button"
-              size="lg"
-              variant="outline"
-              onClick={() => setJoinDialogOpen(true)}
-              className="w-full sm:w-auto h-12 sm:h-14 px-8 rounded-xl border-emerald-500/40 bg-emerald-950/35 hover:bg-emerald-950/60 text-emerald-200 backdrop-blur-md transition-all text-base sm:text-lg shadow-lg gap-2"
-            >
-              <Radio className="h-5 w-5 text-emerald-400" />
-              Unisciti al Tavolo del Master (Live)
-            </Button>
-          </div>
+
           
           <div className="w-full max-w-lg space-y-2 mt-2">
               <p className="text-xs sm:text-[13px] text-muted-foreground italic leading-relaxed text-center px-6 py-3.5 bg-background/50 backdrop-blur-md border border-border/30 rounded-2xl shadow-xl">

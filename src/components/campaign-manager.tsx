@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { SectionErrorBoundary } from '@/components/ui/section-error-boundary';
+import { ApiKeyGuidedModal } from '@/components/api-key-guided-modal';
 import type { Campaign, CampaignWithRelations, Session, MagicItem, Monster, Spell, Skill, PlayerCharacter, Weapon, Armor, LetterPreset, Shop, WorldLocation, Npc, Combat } from '@/lib/types';
 import { CampaignHub } from '@/components/campaign-hub';
 import { isStandaloneMobileRuntime } from '@/lib/platform/runtime';
@@ -594,6 +595,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
 
   return (
     <>
+        <ApiKeyGuidedModal onNavigateToAiTab={() => setOverlayView('sistema')} />
         <SidebarNav 
           activeView={overlayView || "bacheca"} 
           onViewChange={handleViewChange} 
@@ -626,9 +628,9 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
 
             <main className="w-full p-0 relative z-0">
                 {(overlayView && overlayView !== 'bacheca') && (
-                    <header className="flex flex-col border-b pb-3 mb-3 sm:pb-6 sm:mb-8 relative group w-full px-4 sm:px-8 pt-1 sm:pt-2">
+                    <header className="flex flex-col border-b pb-1.5 mb-1.5 sm:pb-2 sm:mb-2.5 relative group w-full px-4 sm:px-6 pt-0.5 sm:pt-1">
                         {/* Barra superiore orizzontale uniforme su tutte le sezioni: Dado a sinistra, Profilo & Blocco a destra */}
-                        <div className="relative z-20 flex items-center justify-between w-full pt-1 pb-2 border-b border-border/40 mb-2 sm:mb-3">
+                        <div className="relative z-20 flex items-center justify-between w-full pt-0.5 pb-1 border-b border-border/40 mb-1 sm:mb-1.5">
                             <div className="flex items-center gap-2">
                                 <Button 
                                     type="button"
@@ -656,22 +658,22 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
                             </div>
                         </div>
 
-                        <div className="flex flex-col items-center justify-center text-center gap-0.5 sm:gap-1 w-full max-w-4xl mx-auto px-4 md:px-10">
+                        <div className="flex flex-col items-center justify-center text-center gap-0.5 w-full max-w-4xl mx-auto px-4 md:px-10">
                             <div className="relative flex items-center justify-center w-full">
-                                <h1 className="font-headline text-2xl sm:text-3xl md:text-5xl font-bold text-primary leading-tight text-center px-2">
+                                <h1 className="font-headline text-xl sm:text-2xl md:text-4xl font-bold text-primary leading-tight text-center px-2">
                                     {activeCampaign?.name}
                                 </h1>
                                 <div className="absolute right-0 top-1/2 -translate-y-1/2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                                     {!playerModeActive && (
-                                        <Button variant="ghost" size="icon" className="h-8 w-8 sm:h-10 sm:w-10 shrink-0" onClick={() => setIsEditingCampaign(true)}>
-                                            <Pencil className="h-4 w-4 sm:h-5 sm:w-5" />
+                                        <Button variant="ghost" size="icon" className="h-8 w-8 sm:h-9 sm:w-9 shrink-0" onClick={() => setIsEditingCampaign(true)}>
+                                            <Pencil className="h-4 w-4" />
                                         </Button>
                                     )}
                                     {campaigns.length > 1 && (
                                         <DropdownMenu>
                                             <DropdownMenuTrigger asChild>
-                                                <Button variant="ghost" size="icon" className="h-8 w-8 sm:h-10 sm:w-10 shrink-0">
-                                                    <ChevronsUpDown className="h-4 w-4 sm:h-5 sm:w-5" />
+                                                <Button variant="ghost" size="icon" className="h-8 w-8 sm:h-9 sm:w-9 shrink-0">
+                                                    <ChevronsUpDown className="h-4 w-4" />
                                                 </Button>
                                             </DropdownMenuTrigger>
                                             <DropdownMenuContent align="end">
@@ -687,7 +689,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
                                     )}
                                 </div>
                             </div>
-                            <p className="text-[10px] md:text-base text-muted-foreground tracking-[0.2em] uppercase font-light italic mt-1 sm:mt-2">
+                            <p className="text-[10px] md:text-sm text-muted-foreground tracking-[0.2em] uppercase font-light italic mt-0.5">
                                 {activeCampaign?.setting}
                             </p>
                         </div>

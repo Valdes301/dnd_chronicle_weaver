@@ -791,9 +791,9 @@ export function UnifiedCharacterSheet({
   const inputClass =
     'w-full bg-background/70 border border-border/80 rounded-md px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-primary/70 transition-colors';
   const sectionCardClass =
-    'rounded-xl border border-border/80 bg-card/75 backdrop-blur-md p-3 sm:p-4 shadow-lg';
+    'rounded-xl border border-border/80 bg-card/75 backdrop-blur-md p-2 sm:p-2.5 sm:p-3 shadow-lg';
   const subPanelClass =
-    'rounded-lg border border-border/60 bg-background/50 p-2 sm:p-2.5';
+    'rounded-lg border border-border/60 bg-background/50 p-1.5 sm:p-2';
 
   return (
     <div className="w-full max-w-full overflow-x-hidden space-y-3 sm:space-y-4">
@@ -1096,13 +1096,12 @@ export function UnifiedCharacterSheet({
             </div>
           </div>
 
-          {/* RIGA 2: ISPIRAZIONE / COMPETENZE + 6 CARATTERISTICHE */}
-          <div className="grid grid-cols-3 lg:grid-cols-7 gap-1.5 sm:gap-2.5">
-            {/* COLONNA ISPIRAZIONE / COMPETENZA / PERCEZIONE / VELOCITÀ / COMPETENZE */}
-            <div className={cn(sectionCardClass, 'col-span-3 lg:col-span-1 p-2 sm:p-2.5 flex flex-col justify-between gap-2')}>
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-1 gap-2">
+          {/* BOX ISPIRAZIONE / COMPETENZE + 6 CARATTERISTICHE SOPRA */}
+          <div className="space-y-2 sm:space-y-2.5">
+            <div className={cn(sectionCardClass, 'p-2.5 sm:p-3 grid grid-cols-1 md:grid-cols-12 gap-3 items-stretch')}>
+              <div className="md:col-span-7 lg:col-span-8 grid grid-cols-2 sm:grid-cols-4 gap-2 items-center">
                 {/* Ispirazione Eroica */}
-                <div className={cn(subPanelClass, 'text-center flex flex-col items-center justify-center gap-1 relative')}>
+                <div className={cn(subPanelClass, 'text-center flex flex-col items-center justify-center gap-1 relative h-full')}>
                   <div className="flex items-center justify-center gap-1">
                     <span className="text-[10px] font-bold uppercase text-muted-foreground">Ispirazione</span>
                     <SheetInfoTrigger
@@ -1132,7 +1131,7 @@ export function UnifiedCharacterSheet({
                 </div>
 
                 {/* Competenza */}
-                <div className={cn(subPanelClass, 'text-center flex flex-col items-center justify-center')}>
+                <div className={cn(subPanelClass, 'text-center flex flex-col items-center justify-center h-full')}>
                   <div className="flex items-center justify-center gap-1">
                     <span className="text-[10px] font-bold uppercase text-muted-foreground">Competenza</span>
                     <SheetInfoTrigger
@@ -1151,7 +1150,7 @@ export function UnifiedCharacterSheet({
                 </div>
 
                 {/* Percezione Passiva */}
-                <div className={cn(subPanelClass, 'text-center flex flex-col items-center justify-center')}>
+                <div className={cn(subPanelClass, 'text-center flex flex-col items-center justify-center h-full')}>
                   <div className="flex items-center justify-center gap-1">
                     <span className="text-[10px] font-bold uppercase text-muted-foreground">Perc. Passiva</span>
                     <SheetInfoTrigger
@@ -1175,7 +1174,7 @@ export function UnifiedCharacterSheet({
                 </div>
 
                 {/* Velocità */}
-                <div className={cn(subPanelClass, 'text-center flex flex-col items-center justify-center')}>
+                <div className={cn(subPanelClass, 'text-center flex flex-col items-center justify-center h-full')}>
                   <span className="text-[10px] font-bold uppercase text-muted-foreground">Velocità</span>
                   <input
                     value={data.speed}
@@ -1187,18 +1186,18 @@ export function UnifiedCharacterSheet({
               </div>
 
               {/* Competenze */}
-              <div className={cn(subPanelClass, 'space-y-1.5 text-[11px]')}>
+              <div className={cn(subPanelClass, 'md:col-span-5 lg:col-span-4 space-y-1.5 text-[11px] flex flex-col justify-center')}>
                 <span className="block font-bold uppercase text-[10px] border-b border-border/60 pb-1 text-center text-primary">
                   Competenze
                 </span>
-                <div className="grid grid-cols-4 lg:grid-cols-2 gap-1">
+                <div className="grid grid-cols-4 gap-1">
                   {[
                     { key: 'light', label: 'Leg.' },
                     { key: 'medium', label: 'Med.' },
                     { key: 'heavy', label: 'Pes.' },
                     { key: 'shields', label: 'Scudi' },
                   ].map(({ key, label }) => (
-                    <label key={key} className="flex items-center gap-1 cursor-pointer text-foreground/90">
+                    <label key={key} className="flex items-center gap-1 cursor-pointer text-foreground/90 justify-center">
                       <input
                         type="checkbox"
                         checked={Boolean((data.proficiencies.armor as any)[key])}
@@ -1210,9 +1209,9 @@ export function UnifiedCharacterSheet({
                   ))}
                 </div>
 
-                <div className="pt-1 border-t border-border/50">
-                  <span className="block font-semibold text-[10px] text-muted-foreground mb-1">Armi:</span>
-                  <div className="flex gap-3 lg:gap-2">
+                <div className="pt-1 border-t border-border/50 flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[10px] text-muted-foreground shrink-0">Armi:</span>
+                  <div className="flex gap-3">
                     <label className="flex items-center gap-1 cursor-pointer">
                       <input
                         type="checkbox"
@@ -1234,8 +1233,8 @@ export function UnifiedCharacterSheet({
                   </div>
                 </div>
 
-                <div className="pt-1 border-t border-border/50">
-                  <span className="block font-semibold text-[10px] text-muted-foreground mb-0.5">Strumenti:</span>
+                <div className="pt-1 border-t border-border/50 flex items-center gap-2">
+                  <span className="font-semibold text-[10px] text-muted-foreground shrink-0">Strumenti:</span>
                   <input
                     value={data.proficiencies.tools}
                     onChange={(e) => updateField('proficiencies.tools', e.target.value)}
@@ -1246,192 +1245,194 @@ export function UnifiedCharacterSheet({
               </div>
             </div>
 
-            {/* 6 CARATTERISTICHE */}
-            {[
-              {
-                key: 'strength',
-                label: 'FORZA',
-                mod: strMod,
-                saveKey: 'str',
-                skills: [{ key: 'athletics', label: 'Atletica' }],
-              },
-              {
-                key: 'dexterity',
-                label: 'DESTREZZA',
-                mod: dexMod,
-                saveKey: 'dex',
-                skills: [
-                  { key: 'acrobatics', label: 'Acrobazia' },
-                  { key: 'stealth', label: 'Furtività' },
-                  { key: 'sleightOfHand', label: 'Rapidità' },
-                ],
-              },
-              {
-                key: 'constitution',
-                label: 'COSTITUZIONE',
-                mod: conMod,
-                saveKey: 'con',
-                skills: [],
-              },
-              {
-                key: 'intelligence',
-                label: 'INTELLIGENZA',
-                mod: intMod,
-                saveKey: 'int',
-                skills: [
-                  { key: 'arcana', label: 'Arcano' },
-                  { key: 'investigation', label: 'Indagare' },
-                  { key: 'nature', label: 'Natura' },
-                  { key: 'religion', label: 'Religione' },
-                  { key: 'history', label: 'Storia' },
-                ],
-              },
-              {
-                key: 'wisdom',
-                label: 'SAGGEZZA',
-                mod: wisMod,
-                saveKey: 'wis',
-                skills: [
-                  { key: 'animalHandling', label: 'Addestrare' },
-                  { key: 'insight', label: 'Intuizione' },
-                  { key: 'medicine', label: 'Medicina' },
-                  { key: 'perception', label: 'Percezione' },
-                  { key: 'survival', label: 'Sopravv.' },
-                ],
-              },
-              {
-                key: 'charisma',
-                label: 'CARISMA',
-                mod: chaMod,
-                saveKey: 'cha',
-                skills: [
-                  { key: 'deception', label: 'Inganno' },
-                  { key: 'intimidation', label: 'Intimidire' },
-                  { key: 'performance', label: 'Intratt.' },
-                  { key: 'persuasion', label: 'Persuasione' },
-                ],
-              },
-            ].map(({ key, label, mod, saveKey, skills }) => {
-              const statVal = (data.stats as any)[key];
-              const isSaveProf = (data.savingThrows as any)[saveKey];
-              const statRuleId = `sheet-stat-${key}`;
+            {/* 6 CARATTERISTICHE IN GRIGLIA A 6 COLONNE */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 sm:gap-2.5">
+              {[
+                {
+                  key: 'strength',
+                  label: 'FORZA',
+                  mod: strMod,
+                  saveKey: 'str',
+                  skills: [{ key: 'athletics', label: 'Atletica' }],
+                },
+                {
+                  key: 'dexterity',
+                  label: 'DESTREZZA',
+                  mod: dexMod,
+                  saveKey: 'dex',
+                  skills: [
+                    { key: 'acrobatics', label: 'Acrobazia' },
+                    { key: 'stealth', label: 'Furtività' },
+                    { key: 'sleightOfHand', label: 'Rapidità' },
+                  ],
+                },
+                {
+                  key: 'constitution',
+                  label: 'COSTITUZIONE',
+                  mod: conMod,
+                  saveKey: 'con',
+                  skills: [],
+                },
+                {
+                  key: 'intelligence',
+                  label: 'INTELLIGENZA',
+                  mod: intMod,
+                  saveKey: 'int',
+                  skills: [
+                    { key: 'arcana', label: 'Arcano' },
+                    { key: 'investigation', label: 'Indagare' },
+                    { key: 'nature', label: 'Natura' },
+                    { key: 'religion', label: 'Religione' },
+                    { key: 'history', label: 'Storia' },
+                  ],
+                },
+                {
+                  key: 'wisdom',
+                  label: 'SAGGEZZA',
+                  mod: wisMod,
+                  saveKey: 'wis',
+                  skills: [
+                    { key: 'animalHandling', label: 'Addestrare' },
+                    { key: 'insight', label: 'Intuizione' },
+                    { key: 'medicine', label: 'Medicina' },
+                    { key: 'perception', label: 'Percezione' },
+                    { key: 'survival', label: 'Sopravv.' },
+                  ],
+                },
+                {
+                  key: 'charisma',
+                  label: 'CARISMA',
+                  mod: chaMod,
+                  saveKey: 'cha',
+                  skills: [
+                    { key: 'deception', label: 'Inganno' },
+                    { key: 'intimidation', label: 'Intimidire' },
+                    { key: 'performance', label: 'Intratt.' },
+                    { key: 'persuasion', label: 'Persuasione' },
+                  ],
+                },
+              ].map(({ key, label, mod, saveKey, skills }) => {
+                const statVal = (data.stats as any)[key];
+                const isSaveProf = (data.savingThrows as any)[saveKey];
+                const statRuleId = `sheet-stat-${key}`;
 
-              return (
-                <div
-                  key={key}
-                  className="rounded-xl border border-border/80 bg-card/75 backdrop-blur-md p-1.5 sm:p-2.5 flex flex-col justify-between gap-1.5 sm:gap-2 shadow-md min-w-0"
-                >
-                  <div className="text-center border-b border-border/60 pb-1.5 sm:pb-2">
-                    <div className="flex items-center justify-center gap-0.5 sm:gap-1 min-w-0">
-                      <span className="font-bold text-[9px] sm:text-[11px] tracking-tight sm:tracking-wider uppercase text-primary font-headline leading-none truncate">
-                        {label}
-                      </span>
-                      <SheetInfoTrigger
-                        size="xs"
-                        title={`Spiegazione ${label}`}
-                        onClick={() =>
-                          setHelpTarget({
-                            kind: 'manual',
-                            ruleId: statRuleId,
-                            ruleTitle: label,
-                          })
-                        }
-                      />
-                    </div>
-                    <div className="my-1 sm:my-2 flex justify-center">
-                      <div className="h-8 w-8 sm:h-11 sm:w-11 rounded-full border-2 border-primary/50 bg-background/80 flex items-center justify-center text-sm sm:text-base font-black font-mono tabular-nums shadow-inner text-foreground">
-                        {formatMod(mod)}
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-center gap-1 sm:gap-1.5 text-[10px] sm:text-xs font-semibold">
-                      <span className="text-[9px] sm:text-[10px] text-muted-foreground">Punt.</span>
-                      <input
-                        type="number"
-                        value={statVal}
-                        onChange={(e) =>
-                          updateField(`stats.${key}`, parseInt(e.target.value, 10) || 10)
-                        }
-                        className="w-9 sm:w-11 text-center font-bold font-mono tabular-nums bg-background/80 border border-border rounded h-5 sm:h-6 text-[11px] sm:text-xs text-foreground focus:outline-none focus:border-primary px-0.5"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-0.5 sm:space-y-1 text-[10px] sm:text-xs flex-1 min-w-0">
-                    <label className="flex items-center justify-between border-b border-border/60 pb-0.5 sm:pb-1 cursor-pointer gap-1">
-                      <div className="flex items-center gap-1 sm:gap-1.5">
-                        <input
-                          type="checkbox"
-                          checked={isSaveProf}
-                          onChange={(e) =>
-                            updateField(`savingThrows.${saveKey}`, e.target.checked)
+                return (
+                  <div
+                    key={key}
+                    className="rounded-xl border border-border/80 bg-card/75 backdrop-blur-md p-1.5 sm:p-2.5 flex flex-col justify-between gap-1.5 sm:gap-2 shadow-md min-w-0"
+                  >
+                    <div className="text-center border-b border-border/60 pb-1.5 sm:pb-2">
+                      <div className="flex items-center justify-center gap-0.5 sm:gap-1 min-w-0">
+                        <span className="font-bold text-[9px] sm:text-[11px] tracking-tight sm:tracking-wider uppercase text-primary font-headline leading-none truncate">
+                          {label}
+                        </span>
+                        <SheetInfoTrigger
+                          size="xs"
+                          title={`Spiegazione ${label}`}
+                          onClick={() =>
+                            setHelpTarget({
+                              kind: 'manual',
+                              ruleId: statRuleId,
+                              ruleTitle: label,
+                            })
                           }
-                          className="h-3 w-3 sm:h-3.5 sm:w-3.5 accent-amber-500 rounded shrink-0"
                         />
-                        <span className="font-bold uppercase text-[9px] sm:text-[10px] text-primary/90">TS</span>
                       </div>
-                      <span className="font-mono tabular-nums font-bold text-[10px] sm:text-xs text-foreground shrink-0">
-                        {getSaveBonus(mod, isSaveProf)}
-                      </span>
-                    </label>
-
-                    {skills.map(({ key: skillKey, label: skillLabel }) => {
-                      const s = (data.skills as any)[skillKey] || { prof: false, mastery: false };
-                      const bonusStr = getSkillBonus(mod, s);
-                      return (
-                        <div
-                          key={skillKey}
-                          className="flex items-center justify-between py-0.5 border-b border-border/30 last:border-b-0 gap-1 min-w-0"
-                        >
-                          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!s.prof && !s.mastery)
-                                  updateField(`skills.${skillKey}`, { prof: true, mastery: false });
-                                else if (s.prof && !s.mastery)
-                                  updateField(`skills.${skillKey}`, { prof: true, mastery: true });
-                                else
-                                  updateField(`skills.${skillKey}`, { prof: false, mastery: false });
-                              }}
-                              className={cn(
-                                'h-3.5 w-3.5 sm:h-4 sm:w-4 rounded-full border flex items-center justify-center text-[8px] sm:text-[9px] font-bold shrink-0 cursor-pointer transition-colors',
-                                s.mastery
-                                  ? 'bg-primary border-primary text-primary-foreground'
-                                  : s.prof
-                                    ? 'bg-emerald-600/80 border-emerald-400 text-white'
-                                    : 'bg-background/80 border-border text-transparent'
-                              )}
-                              title="Clicca: Vuoto -> Competenza -> Maestria"
-                            >
-                              {s.mastery ? '★' : s.prof ? '✓' : ''}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setHelpTarget({
-                                  kind: 'skill',
-                                  skillName: skillLabel,
-                                  statLabel: label,
-                                  bonusText: bonusStr,
-                                })
-                              }
-                              title={`Spiegazione ${skillLabel} (Abilità)`}
-                              className="truncate text-[9.5px] sm:text-[11px] text-foreground/90 hover:text-sky-300 leading-tight text-left cursor-pointer inline-flex items-center gap-0.5 min-w-0"
-                            >
-                              <span className="truncate">{skillLabel}</span>
-                              <Info className="h-2.5 w-2.5 text-sky-400/75 shrink-0" />
-                            </button>
-                          </div>
-                          <span className="font-mono tabular-nums font-semibold text-[9.5px] sm:text-[11px] shrink-0 text-muted-foreground">
-                            {bonusStr}
-                          </span>
+                      <div className="my-1 sm:my-2 flex justify-center">
+                        <div className="h-8 w-8 sm:h-11 sm:w-11 rounded-full border-2 border-primary/50 bg-background/80 flex items-center justify-center text-sm sm:text-base font-black font-mono tabular-nums shadow-inner text-foreground">
+                          {formatMod(mod)}
                         </div>
-                      );
-                    })}
+                      </div>
+                      <div className="flex items-center justify-center gap-1 sm:gap-1.5 text-[10px] sm:text-xs font-semibold">
+                        <span className="text-[9px] sm:text-[10px] text-muted-foreground">Punt.</span>
+                        <input
+                          type="number"
+                          value={statVal}
+                          onChange={(e) =>
+                            updateField(`stats.${key}`, parseInt(e.target.value, 10) || 10)
+                          }
+                          className="w-9 sm:w-11 text-center font-bold font-mono tabular-nums bg-background/80 border border-border rounded h-5 sm:h-6 text-[11px] sm:text-xs text-foreground focus:outline-none focus:border-primary px-0.5"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-0.5 sm:space-y-1 text-[10px] sm:text-xs flex-1 min-w-0">
+                      <label className="flex items-center justify-between border-b border-border/60 pb-0.5 sm:pb-1 cursor-pointer gap-1">
+                        <div className="flex items-center gap-1 sm:gap-1.5">
+                          <input
+                            type="checkbox"
+                            checked={isSaveProf}
+                            onChange={(e) =>
+                              updateField(`savingThrows.${saveKey}`, e.target.checked)
+                            }
+                            className="h-3 w-3 sm:h-3.5 sm:w-3.5 accent-amber-500 rounded shrink-0"
+                          />
+                          <span className="font-bold uppercase text-[9px] sm:text-[10px] text-primary/90">TS</span>
+                        </div>
+                        <span className="font-mono tabular-nums font-bold text-[10px] sm:text-xs text-foreground shrink-0">
+                          {getSaveBonus(mod, isSaveProf)}
+                        </span>
+                      </label>
+
+                      {skills.map(({ key: skillKey, label: skillLabel }) => {
+                        const s = (data.skills as any)[skillKey] || { prof: false, mastery: false };
+                        const bonusStr = getSkillBonus(mod, s);
+                        return (
+                          <div
+                            key={skillKey}
+                            className="flex items-center justify-between py-0.5 border-b border-border/30 last:border-b-0 gap-1 min-w-0"
+                          >
+                            <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!s.prof && !s.mastery)
+                                    updateField(`skills.${skillKey}`, { prof: true, mastery: false });
+                                  else if (s.prof && !s.mastery)
+                                    updateField(`skills.${skillKey}`, { prof: true, mastery: true });
+                                  else
+                                    updateField(`skills.${skillKey}`, { prof: false, mastery: false });
+                                }}
+                                className={cn(
+                                  'h-3.5 w-3.5 sm:h-4 sm:w-4 rounded-full border flex items-center justify-center text-[8px] sm:text-[9px] font-bold shrink-0 cursor-pointer transition-colors',
+                                  s.mastery
+                                    ? 'bg-primary border-primary text-primary-foreground'
+                                    : s.prof
+                                      ? 'bg-emerald-600/80 border-emerald-400 text-white'
+                                      : 'bg-background/80 border-border text-transparent'
+                                )}
+                                title="Clicca: Vuoto -> Competenza -> Maestria"
+                              >
+                                {s.mastery ? '★' : s.prof ? '✓' : ''}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setHelpTarget({
+                                    kind: 'skill',
+                                    skillName: skillLabel,
+                                    statLabel: label,
+                                    bonusText: bonusStr,
+                                  })
+                                }
+                                title={`Spiegazione ${skillLabel} (Abilità)`}
+                                className="truncate text-[9.5px] sm:text-[11px] text-foreground/90 hover:text-sky-300 leading-tight text-left cursor-pointer inline-flex items-center gap-0.5 min-w-0"
+                              >
+                                <span className="truncate">{skillLabel}</span>
+                                <Info className="h-2.5 w-2.5 text-sky-400/75 shrink-0" />
+                              </button>
+                            </div>
+                            <span className="font-mono tabular-nums font-semibold text-[9.5px] sm:text-[11px] shrink-0 text-muted-foreground">
+                              {bonusStr}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
 
           {/* RIGA 3: COMBATTIMENTO */}
