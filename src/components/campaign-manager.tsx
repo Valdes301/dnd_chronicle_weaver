@@ -8,6 +8,7 @@ import { ApiKeyGuidedModal } from '@/components/api-key-guided-modal';
 import type { Campaign, CampaignWithRelations, Session, MagicItem, Monster, Spell, Skill, PlayerCharacter, Weapon, Armor, LetterPreset, Shop, WorldLocation, Npc, Combat } from '@/lib/types';
 import { CampaignHub } from '@/components/campaign-hub';
 import { isStandaloneMobileRuntime } from '@/lib/platform/runtime';
+import { scheduleScrollToTop } from '@/lib/utils';
 import * as actions from '@/lib/platform/client-actions';
 import {
     createCampaignAdapter as createCampaign,
@@ -285,6 +286,11 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
   const [playerModeActive, setPlayerModeActive] = useState<boolean>(true);
   const [blockedViewsList, setBlockedViewsList] = useState<string[]>(DEFAULT_BLOCKED_VIEWS);
   const [mainBgConfig, setMainBgConfig] = useState<BackgroundConfig>(DEFAULT_BACKGROUND_SETTINGS.main);
+  const mainRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    return scheduleScrollToTop(mainRef.current, true);
+  }, [overlayView]);
 
   useEffect(() => {
     setMainBgConfig(getBackgroundSettings().main);
@@ -626,7 +632,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
               }}
             />
 
-            <main className="w-full p-0 relative z-0">
+            <main ref={mainRef} style={{ overflowAnchor: 'none' }} className="w-full p-0 relative z-0">
                 {(overlayView && overlayView !== 'bacheca') && (
                     <header className="flex flex-col border-b pb-1.5 mb-1.5 sm:pb-2 sm:mb-2.5 relative group w-full px-4 sm:px-6 pt-0.5 sm:pt-1">
                         {/* Barra superiore orizzontale uniforme su tutte le sezioni: Dado a sinistra, Profilo & Blocco a destra */}

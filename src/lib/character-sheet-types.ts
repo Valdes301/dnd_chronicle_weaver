@@ -25,6 +25,7 @@ export interface SheetFeatureItem {
 
 export interface RangerSheetData {
   classTemplateId?: string;
+  classLocked?: boolean;
   // --- PAGINA 1: DATI GENERALI, COMBATTIMENTO E PRIVILEGI ---
   header: {
     playerName: string;
@@ -114,7 +115,7 @@ export interface RangerSheetData {
   hitDice: {
     total: number;
     spent: number;
-    dieType: string; // Precompilato d10 per Ranger, modificabile dal Master
+    dieType: string;
   };
 
   exhaustionLevel: number; // 0 a 6
@@ -242,7 +243,7 @@ export interface RangerSheetData {
 
   // --- PAGINA 3: SCHEDA INCANTESIMI ---
   spellcasting: {
-    ability: string; // Precompilato SAGGEZZA, modificabile dal Master
+    ability: string;
     cantripsKnown: number;
     spellsPreparedCount: number;
     modifierOverride?: number | null;
@@ -254,6 +255,11 @@ export interface RangerSheetData {
       lvl3: { total: number; spent: number };
       lvl4: { total: number; spent: number };
       lvl5: { total: number; spent: number };
+    };
+    pactMagic?: {
+      slotLevel: number;
+      total: number;
+      spent: number;
     };
   };
 
@@ -343,6 +349,37 @@ export interface RangerSheetData {
     }>;
   };
 
+  wildShape?: {
+    usesTotal: number;
+    usesCurrent: number;
+    gsMax: string;
+    formsKnown: string;
+    druidName: string;
+    beasts: Array<{
+      id: string;
+      name: string;
+      size: string;
+      type: string;
+      ac: number;
+      initiative: string;
+      speed: string;
+      senses: string;
+      stats: {
+        str: { val: number; mod: number; save: number };
+        dex: { val: number; mod: number; save: number };
+        con: { val: number; mod: number; save: number };
+      };
+      traits: string;
+      attacks: Array<{
+        id: string;
+        attack: string;
+        bonus: string;
+        damage: string;
+        notes: string;
+      }>;
+    }>;
+  };
+
   generalNotes: string;
 }
 
@@ -391,7 +428,7 @@ export function getDefaultRangerSheetData(pc?: Partial<any>): RangerSheetData {
       charisma: pc?.charisma ?? 10,
     },
     savingThrows: {
-      str: true, // Ranger competente in FOR e DES
+      str: true,
       dex: true,
       con: false,
       int: false,
@@ -412,7 +449,7 @@ export function getDefaultRangerSheetData(pc?: Partial<any>): RangerSheetData {
       insight: { prof: false, mastery: false },
       medicine: { prof: false, mastery: false },
       perception: { prof: true, mastery: false },
-      survival: { prof: true, mastery: true }, // Tipica maestria Ranger
+      survival: { prof: true, mastery: true },
       deception: { prof: false, mastery: false },
       intimidation: { prof: false, mastery: false },
       performance: { prof: false, mastery: false },
@@ -421,7 +458,7 @@ export function getDefaultRangerSheetData(pc?: Partial<any>): RangerSheetData {
     proficiencies: {
       armor: { light: true, medium: true, heavy: false, shields: true },
       weapons: { simple: true, martial: true },
-      tools: 'Strumenti da Erborista, Kit da Navigatore',
+      tools: '',
     },
     hp: {
       max: pc?.hitPoints ?? 12,
@@ -440,37 +477,20 @@ export function getDefaultRangerSheetData(pc?: Partial<any>): RangerSheetData {
       failures: 0,
     },
     traitsNotes: pc?.traits || '',
-    attacks: [
-      {
-        id: '1',
-        name: 'Arco Lungo',
-        bonus: '+5',
-        damage: '1d8+3',
-        type: 'Perforante',
-        notes: 'Gittata 45/180m, Pesante, Due Mani, Proprietà: Lento',
-      },
-      {
-        id: '2',
-        name: 'Spada Corta',
-        bonus: '+5',
-        damage: '1d6+3',
-        type: 'Perforante',
-        notes: 'Accurata, Leggera, Proprietà: Incalzare',
-      },
-    ],
+    attacks: [],
     rangerFeatures: {
       hunterMark: {
         total: Math.max(2, pb),
         current: Math.max(2, pb),
       },
       weaponMastery: {
-        selected: 'Arco Lungo (Lento), Spada Corta (Incalzare)',
+        selected: '',
         max: 2,
       },
-      fightingStyle: 'Tiro (+2 ai tiri per colpire a distanza)',
+      fightingStyle: '',
       deftExplorer: {
-        expertiseSkill: 'Sopravvivenza',
-        languages: 'Comune, Elfico, Silvano',
+        expertiseSkill: '',
+        languages: '',
       },
       primalAwareness: '',
       expertiseLvl9: '',
@@ -494,40 +514,31 @@ export function getDefaultRangerSheetData(pc?: Partial<any>): RangerSheetData {
       cp: 0,
       sp: 0,
       ep: 0,
-      gp: 15,
+      gp: 0,
       pp: 0,
     },
-    backpack: [
-      { id: '1', name: 'Zaino da esploratore', quantity: 1 },
-      { id: '2', name: 'Sacco a pelo e gavetta', quantity: 1 },
-      { id: '3', name: 'Frecce (faretra)', quantity: 20 },
-      { id: '4', name: 'Torce', quantity: 5 },
-      { id: '5', name: 'Razioni da viaggio (1 giorno)', quantity: 10 },
-      { id: '6', name: 'Corda di canapa (15m)', quantity: 1 },
-    ],
+    backpack: [],
     wornEquipment: {
       face: { name: '', description: '', attuned: false },
       head: { name: '', description: '', attuned: false },
       neck: { name: '', description: '', attuned: false },
-      back: { name: 'Faretra d\'Arco', description: 'Capienza 20 frecce', attuned: false },
-      body: { name: 'Giaco di Maglia', description: 'CA 13 + Des (max 2)', attuned: false },
+      back: { name: '', description: '', attuned: false },
+      body: { name: '', description: '', attuned: false },
       torso: { name: '', description: '', attuned: false },
-      arms: { name: 'Parabraccia di cuoio', description: 'Protezione arciere', attuned: false },
-      hands: { name: 'Guanti da tiro', description: '', attuned: false },
+      arms: { name: '', description: '', attuned: false },
+      hands: { name: '', description: '', attuned: false },
       ringLeft: { name: '', description: '', attuned: false },
       ringRight: { name: '', description: '', attuned: false },
-      feet: { name: 'Stivali da marcia', description: '', attuned: false },
+      feet: { name: '', description: '', attuned: false },
     },
-    armors: [
-      { id: '1', name: 'Giaco di Maglia', bonus: '+3', description: 'Armatura Media, max DES +2' },
-    ],
-    weapons: [
-      { id: '1', name: 'Arco Lungo', bonus: '+5', properties: 'Pesante, Due Mani (45/180m)', description: 'Padronanza: Lento' },
-      { id: '2', name: 'Spada Corta', bonus: '+5', properties: 'Accurata, Leggera', description: 'Padronanza: Incalzare' },
-    ],
-    consumables: [
-      { id: '1', quantity: 2, name: 'Pozione di Guarigione', description: 'Recupera 2d4+2 PF', charges: '2 usi' },
-    ],
+    armors: [],
+    armorDetails: {
+      name: '',
+      bonus: '',
+      desc: '',
+    },
+    weapons: [],
+    consumables: [],
     attunements: [false, false, false],
     spellcasting: {
       ability: 'SAGGEZZA',
@@ -537,64 +548,26 @@ export function getDefaultRangerSheetData(pc?: Partial<any>): RangerSheetData {
       spellAttackBonusOverride: null,
       spellSaveDCOverride: null,
       slots: {
-        lvl1: { total: 4, spent: 0 },
-        lvl2: { total: 3, spent: 0 },
-        lvl3: { total: 3, spent: 0 },
-        lvl4: { total: 3, spent: 0 },
-        lvl5: { total: 2, spent: 0 },
+        lvl1: { total: 0, spent: 0 },
+        lvl2: { total: 0, spent: 0 },
+        lvl3: { total: 0, spent: 0 },
+        lvl4: { total: 0, spent: 0 },
+        lvl5: { total: 0, spent: 0 },
       },
     },
     spellSlots: {
-      level1: { total: 4, spent: 0 },
-      level2: { total: 3, spent: 0 },
-      level3: { total: 3, spent: 0 },
-      level4: { total: 3, spent: 0 },
-      level5: { total: 2, spent: 0 },
+      level1: { total: 0, spent: 0 },
+      level2: { total: 0, spent: 0 },
+      level3: { total: 0, spent: 0 },
+      level4: { total: 0, spent: 0 },
+      level5: { total: 0, spent: 0 },
+      level6: { total: 0, spent: 0 },
+      level7: { total: 0, spent: 0 },
+      level8: { total: 0, spent: 0 },
+      level9: { total: 0, spent: 0 },
     },
-    spellList: [
-      {
-        id: '1',
-        prepared: true,
-        level: 1,
-        name: 'Marchio del Cacciatore',
-        school: 'Divinazione',
-        range: '27m',
-        componentsTime: 'V / B (Conc. fino a 1 ora)',
-        notes: "Precompilato / Nemico Prescelto: infligge 1d6 extra danni all'attacco",
-      },
-      {
-        id: '2',
-        prepared: true,
-        level: 1,
-        name: 'Cura Ferite',
-        school: 'Invocazione',
-        range: 'Contatto',
-        componentsTime: 'V, S / A',
-        notes: 'Recupera 2d8 + Mod. Saggezza PF',
-      },
-    ],
-    spellsList: [
-      {
-        id: '1',
-        prepared: true,
-        level: '1°',
-        name: 'Marchio del Cacciatore',
-        school: 'Divinazione',
-        range: '27m',
-        componentsLaunch: 'V / B (Conc. fino a 1 ora)',
-        notes: 'Precompilato / Nemico Prescelto: infligge 1d6 extra danni all\'attacco',
-      },
-      {
-        id: '2',
-        prepared: true,
-        level: '1°',
-        name: 'Cura Ferite',
-        school: 'Invocazione',
-        range: 'Contatto',
-        componentsLaunch: 'V, S / A',
-        notes: 'Recupera 2d8 + Mod. Saggezza PF',
-      },
-    ],
+    spellList: [],
+    spellsList: [],
     personality: {
       traits: pc?.traits || '',
     },
@@ -621,31 +594,49 @@ export function getDefaultRangerSheetData(pc?: Partial<any>): RangerSheetData {
       imageUrl: '',
     },
     companion: {
-      name: 'Lupo della Foresta',
+      name: '',
       size: 'Media',
-      type: 'Bestia',
-      hp: { current: 11, max: 11, temp: 0 },
-      hitDice: { used: 0, max: 2 },
-      ac: 13,
-      initiative: '+2',
-      speed: '12m',
+      type: '',
+      hp: { current: 0, max: 0, temp: 0 },
+      hitDice: { used: 0, max: 0 },
+      ac: 10,
+      initiative: '+0',
+      speed: '9m',
       stats: {
-        str: { val: 12, mod: 1, save: 1 },
-        dex: { val: 15, mod: 2, save: 2 },
-        con: { val: 12, mod: 1, save: 1 },
-        int: { val: 3, mod: -4, save: -4 },
-        wis: { val: 12, mod: 1, save: 1 },
-        cha: { val: 6, mod: -2, save: -2 },
+        str: { val: 10, mod: 0, save: 0 },
+        dex: { val: 10, mod: 0, save: 0 },
+        con: { val: 10, mod: 0, save: 0 },
+        int: { val: 10, mod: 0, save: 0 },
+        wis: { val: 10, mod: 0, save: 0 },
+        cha: { val: 10, mod: 0, save: 0 },
       },
-      senses: 'Olfatto e Udito Acuto, Scurovisione',
-      traits: 'Tattiche di Branco: Vantaggio ai tiri per colpire se un alleato è adiacente al bersaglio.',
-      attacks: [
+      senses: '',
+      traits: '',
+      attacks: [],
+    },
+    wildShape: {
+      usesTotal: 2,
+      usesCurrent: 2,
+      gsMax: '1/4',
+      formsKnown: '3',
+      druidName: pc?.name || '',
+      beasts: [
         {
-          id: '1',
-          attack: 'Morso',
-          bonus: '+4',
-          damage: '2d4+2',
-          notes: 'Perforante. TS Forza CD 11 o cade a terra prono.',
+          id: 'beast-1',
+          name: '',
+          size: 'Media',
+          type: 'Bestia',
+          ac: 12,
+          initiative: '+2',
+          speed: '12m',
+          senses: 'Scurovisione 18m',
+          stats: {
+            str: { val: 13, mod: 1, save: 1 },
+            dex: { val: 15, mod: 2, save: 2 },
+            con: { val: 12, mod: 1, save: 1 },
+          },
+          traits: '',
+          attacks: [],
         },
       ],
     },

@@ -5,17 +5,23 @@ import { Button } from '@/components/ui/button';
 import {
   RangerSheetData,
   SheetFeatureItem,
-  getDefaultRangerSheetData,
   calcStatMod,
   calcProficiencyBonus,
-} from '@/lib/ranger-sheet-types';
+} from '@/lib/character-sheet-types';
 import {
   CLASS_TEMPLATES,
   applyClassTemplateToSheet,
+  createDefaultSheetDataForClass,
+  getClassTemplateById,
   inferFeatureLevel,
   materializeClassFeatures,
   syncRangerFeaturesFromList,
+  type ClassTemplate,
 } from '@/lib/class-templates';
+import {
+  ClassSelectionScreen,
+  ClassTemplateIcon,
+} from '@/components/character-sheet/class-selection-screen';
 import { loadAndSeedSheetManualRules } from '@/lib/sheet-help-rules';
 import type { SystemRule } from '@/components/manuale-db';
 import {
@@ -35,7 +41,6 @@ import {
   Plus,
   Minus,
   Trash2,
-  Compass,
   PawPrint,
   Loader2,
   Star,
@@ -52,8 +57,21 @@ import {
   Info,
   Pencil,
   Unlock,
+  Lock,
+  Swords,
+  Printer,
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { cn, scheduleScrollToTop } from '@/lib/utils';
 
 function decrementChargeString(raw?: string | null): string {
   if (!raw) return '';
@@ -153,12 +171,18 @@ function buildSheetDataFromCharacter(
   if (character?.sheetData) {
     try {
       const parsed = JSON.parse(character.sheetData);
-      if (parsed && parsed.header && parsed.rangerFeatures) {
+      if (parsed && parsed.header) {
+        const resolvedTemplate = getClassTemplateById(
+          parsed.classTemplateId,
+          parsed.header.className || character.class
+        );
+        const defaults = createDefaultSheetDataForClass(resolvedTemplate.id, character);
         return {
-          ...getDefaultRangerSheetData(character),
+          ...defaults,
           ...parsed,
+          classTemplateId: parsed.classTemplateId || resolvedTemplate.id,
           header: {
-            ...getDefaultRangerSheetData(character).header,
+            ...defaults.header,
             ...parsed.header,
             characterName: parsed.header.characterName || character.name || fallbackName || '',
             species: parsed.header.species || character.race || '',
@@ -171,7 +195,7 @@ function buildSheetDataFromCharacter(
                 : String(character.experiencePoints ?? 0),
           },
           appearance: {
-            ...getDefaultRangerSheetData(character).appearance,
+            ...defaults.appearance,
             ...(parsed.appearance || {}),
             portraitUrl: parsed.appearance?.portraitUrl || character.imageUrl || '',
           },
@@ -181,7 +205,9 @@ function buildSheetDataFromCharacter(
       console.warn('Errore parsing sheetData, uso template base:', e);
     }
   }
-  return getDefaultRangerSheetData(
+  const tpl = getClassTemplateById(undefined, character?.class);
+  return createDefaultSheetDataForClass(
+    tpl.id,
     character || (fallbackName ? { name: fallbackName } : undefined)
   );
 }
@@ -250,15 +276,27 @@ export function UnifiedCharacterSheet({
   const lastCharacterStampRef = useRef<string>(
     `${character?.id || ''}:${character?.updatedAt || ''}:${character?.sheetData || ''}:${character?.hitPoints ?? ''}:${character?.armorClass ?? ''}:${character?.level ?? ''}:${character?.experiencePoints ?? ''}:${character?.imageUrl ?? ''}`
   );
+  const sheetRootRef = useRef<HTMLDivElement | null>(null);
   const isDirtyRef = useRef(false);
 
   const [data, setData] = useState<RangerSheetData>(() =>
     buildSheetDataFromCharacter(character, defaultCharacterName)
   );
+  const [needsClassSelection, setNeedsClassSelection] = useState<boolean>(
+    () => !character?.id && !character?.sheetData
+  );
+  const [showFirstSaveLockDialog, setShowFirstSaveLockDialog] = useState(false);
+
+  const isClassLocked = Boolean(character?.id || data.classLocked);
 
   useEffect(() => {
     isDirtyRef.current = isDirty;
   }, [isDirty]);
+
+  // Forza lo scroll sempre all'inizio della pagina quando si apre una scheda, si cambia PG, classe o scheda
+  useEffect(() => {
+    return scheduleScrollToTop(sheetRootRef.current, true);
+  }, [character?.id, needsClassSelection, activeTab]);
 
   useEffect(() => {
     const syncMode = () => {
@@ -307,6 +345,7 @@ export function UnifiedCharacterSheet({
       lastCharacterKeyRef.current = nextId;
       lastCharacterStampRef.current = nextStamp;
       setData(buildSheetDataFromCharacter(character, defaultCharacterName));
+      setNeedsClassSelection(!character?.id && !character?.sheetData);
       setIsDirty(false);
       setHasExternalUpdate(false);
       return;
@@ -562,8 +601,15 @@ export function UnifiedCharacterSheet({
   const getSaveBonus = (baseMod: number, isProf: boolean) =>
     formatMod(baseMod + (isProf ? pb : 0));
 
-  const spellAbilityRaw = (data.spellcasting.ability || 'SAGGEZZA').toUpperCase();
+  const activeTemplate = getClassTemplateById(data.classTemplateId, data.header.className);
+  const spellAbilityRaw = (
+    data.spellcasting.ability ||
+    activeTemplate.spellcastingAbility ||
+    'SAGGEZZA'
+  ).toUpperCase();
+  const isNonSpellcaster = spellAbilityRaw === 'NESSUNA' || spellAbilityRaw === 'NONE';
   const { spellMod, spellAbilityShort } = (() => {
+    if (isNonSpellcaster) return { spellMod: 0, spellAbilityShort: '—' };
     if (spellAbilityRaw.startsWith('FOR')) return { spellMod: strMod, spellAbilityShort: 'For' };
     if (spellAbilityRaw.startsWith('DES')) return { spellMod: dexMod, spellAbilityShort: 'Des' };
     if (spellAbilityRaw.startsWith('COS')) return { spellMod: conMod, spellAbilityShort: 'Cos' };
@@ -572,18 +618,42 @@ export function UnifiedCharacterSheet({
     return { spellMod: wisMod, spellAbilityShort: 'Sag' };
   })();
 
-  const spellDC = data.spellcasting.spellSaveDCOverride
-    ? data.spellcasting.spellSaveDCOverride
-    : 8 + pb + spellMod;
-  const spellAtkBonus = data.spellcasting.spellAttackBonusOverride
-    ? data.spellcasting.spellAttackBonusOverride
-    : formatMod(pb + spellMod);
+  const spellDC = isNonSpellcaster
+    ? '—'
+    : data.spellcasting.spellSaveDCOverride
+      ? data.spellcasting.spellSaveDCOverride
+      : 8 + pb + spellMod;
+  const spellAtkBonus = isNonSpellcaster
+    ? '—'
+    : data.spellcasting.spellAttackBonusOverride
+      ? data.spellcasting.spellAttackBonusOverride
+      : formatMod(pb + spellMod);
 
   const featuresList = materializeClassFeatures(data);
 
   const updateFeaturesList = (nextFeatures: SheetFeatureItem[]) => {
     setIsDirty(true);
     setData((prev) => syncRangerFeaturesFromList(prev, nextFeatures));
+  };
+
+  const handleChooseClassFromScreen = (tpl: ClassTemplate, customName: string) => {
+    const resolvedName =
+      customName.trim() || data.header.characterName || defaultCharacterName || '';
+    const nextSheet = createDefaultSheetDataForClass(tpl.id, {
+      name: resolvedName,
+      level: data.header.level || 1,
+      race: data.header.species,
+      archetype: data.header.specialization,
+      background: data.header.background,
+    });
+    setData(nextSheet);
+    setNeedsClassSelection(false);
+    setIsDirty(true);
+    setActiveTab('page1');
+    toast({
+      title: `Scheda ${tpl.label} pronta`,
+      description: 'Compila i dettagli e salva la scheda quando hai finito.',
+    });
   };
 
   const handleApplyClassTemplate = (templateId: string) => {
@@ -611,14 +681,35 @@ export function UnifiedCharacterSheet({
       current[parts[parts.length - 1]] = val;
       if (path === 'spellcasting.spellsPreparedCount' && Array.isArray(copy.classFeatures)) {
         copy.classFeatures = copy.classFeatures.map((f: SheetFeatureItem) =>
-          f.id === 'ranger-spells-lvl1' ? { ...f, maxCount: Number(val) || 0 } : f
+          f.id === 'ranger-spells-lvl1' ||
+          f.id === 'bardo-incantesimi' ||
+          f.id === 'chierico-incantesimi' ||
+          f.id === 'druido-incantesimi' ||
+          f.id === 'mago-incantesimi' ||
+          f.id === 'paladino-incantesimi' ||
+          f.id === 'stregone-incantesimi' ||
+          f.id === 'warlock-magia-del-patto'
+            ? { ...f, maxCount: Number(val) || 0 }
+            : f
+        );
+      }
+      if (path === 'spellcasting.cantripsKnown' && Array.isArray(copy.classFeatures)) {
+        copy.classFeatures = copy.classFeatures.map((f: SheetFeatureItem) =>
+          f.id === 'bardo-trucchetti' ||
+          f.id === 'chierico-trucchetti' ||
+          f.id === 'druido-trucchetti' ||
+          f.id === 'mago-trucchetti' ||
+          f.id === 'stregone-trucchetti' ||
+          f.id === 'warlock-trucchetti'
+            ? { ...f, maxCount: Number(val) || 0 }
+            : f
         );
       }
       return copy;
     });
   };
 
-  const handleSave = async () => {
+  const performSave = async (lockClass = false) => {
     const resolvedName = (data.header.characterName || character?.name || defaultCharacterName || '').trim();
     if (!resolvedName) {
       toast({
@@ -661,8 +752,10 @@ export function UnifiedCharacterSheet({
         localDeviceId ||
         (typeof window !== 'undefined' ? localStorage.getItem('dnd_device_id') || undefined : undefined);
       const isPlayer = isPlayerMode();
+      const shouldLockClass = Boolean(lockClass || isClassLocked);
       const serializedSheet = JSON.stringify({
         ...data,
+        ...(shouldLockClass ? { classLocked: true } : {}),
         header: {
           ...data.header,
           characterName: resolvedName,
@@ -702,6 +795,13 @@ export function UnifiedCharacterSheet({
 
       if (res && res.success) {
         const savedId = (res as any)?.data?.id || character?.id;
+        if (shouldLockClass) {
+          setData((prev) => ({
+            ...prev,
+            classLocked: true,
+            header: { ...prev.header, characterName: resolvedName },
+          }));
+        }
         setSaveSuccess(true);
         setIsDirty(false);
         setHasExternalUpdate(false);
@@ -759,6 +859,23 @@ export function UnifiedCharacterSheet({
     }
   };
 
+  const handleSave = () => {
+    const resolvedName = (data.header.characterName || character?.name || defaultCharacterName || '').trim();
+    if (!resolvedName) {
+      toast({
+        variant: 'destructive',
+        title: 'Inserisci il Nome del Personaggio',
+        description: 'Compila il nome del personaggio prima di salvare la scheda.',
+      });
+      return;
+    }
+    if (!isClassLocked) {
+      setShowFirstSaveLockDialog(true);
+      return;
+    }
+    void performSave(false);
+  };
+
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -795,8 +912,25 @@ export function UnifiedCharacterSheet({
   const subPanelClass =
     'rounded-lg border border-border/60 bg-background/50 p-1.5 sm:p-2';
 
+  if (needsClassSelection && !isClassLocked) {
+    return (
+      <div ref={sheetRootRef} style={{ overflowAnchor: 'none' }}>
+        <ClassSelectionScreen
+          initialName={data.header.characterName || defaultCharacterName || ''}
+          initialTemplateId={data.classTemplateId}
+          onSelectClass={handleChooseClassFromScreen}
+          onCancel={onBackToParty}
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-3 sm:space-y-4">
+    <div
+      ref={sheetRootRef}
+      style={{ overflowAnchor: 'none' }}
+      className="w-full max-w-full overflow-x-hidden space-y-3 sm:space-y-4"
+    >
       {/* Barra Superiore Compatta della Scheda: Navigazione Pagine + Salvataggio + Ritorno Master */}
       <div className="rounded-xl border border-border/80 bg-card/85 backdrop-blur-md p-2.5 sm:p-3 shadow-lg flex flex-col gap-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -846,6 +980,33 @@ export function UnifiedCharacterSheet({
               </select>
             )}
 
+            {!isClassLocked && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setNeedsClassSelection(true)}
+                className="h-8 px-2.5 text-xs gap-1.5 border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/50 shrink-0"
+              >
+                <Swords className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Cambia Classe</span>
+                <span className="sm:hidden">Classe</span>
+              </Button>
+            )}
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (typeof window !== 'undefined') window.print();
+              }}
+              className="h-8 px-2.5 text-xs gap-1.5 border-border/80 bg-background/60 hover:bg-muted shrink-0 print:hidden"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Stampa / A4</span>
+            </Button>
+
             <Button
               type="button"
               onClick={handleSave}
@@ -872,30 +1033,39 @@ export function UnifiedCharacterSheet({
           </div>
         </div>
 
-        {/* Barra selezione Classe / Template (Nuova scheda o Modifica Struttura Master) */}
-        {(!character?.id || isMasterStructureMode) && (
+        {/* Barra selezione Classe / Template (Nuova scheda non bloccata o Modifica Struttura Master) */}
+        {(!isClassLocked || isMasterStructureMode) && (
           <div className="rounded-lg border border-amber-500/35 bg-amber-950/20 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2">
-              <Compass className="h-4 w-4 text-amber-400 shrink-0" />
+              <ClassTemplateIcon iconName={activeTemplate.iconName} className="h-4 w-4 shrink-0" />
               <span className="font-semibold text-amber-200">
                 {isMasterStructureMode
-                  ? 'Modalità Master attiva: puoi modificare classe, dado vita e privilegi di questa scheda.'
-                  : 'Scegli il Modello di Classe per questa scheda:'}
+                  ? isClassLocked
+                    ? 'Modalità Master attiva: puoi modificare dado vita, privilegi e statistiche (la classe resta bloccata).'
+                    : 'Modalità Master attiva: puoi modificare classe, dado vita e privilegi di questa scheda.'
+                  : 'Modello di Classe attivo per questa scheda (modificabile fino al primo salvataggio):'}
               </span>
             </div>
             <div className="flex items-center gap-2">
-              <select
-                aria-label="Modello di Classe"
-                value={data.classTemplateId || 'ranger'}
-                onChange={(e) => handleApplyClassTemplate(e.target.value)}
-                className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground focus:outline-none focus:border-primary"
-              >
-                {CLASS_TEMPLATES.map((tpl) => (
-                  <option key={tpl.id} value={tpl.id}>
-                    {tpl.label}
-                  </option>
-                ))}
-              </select>
+              {!isClassLocked ? (
+                <select
+                  aria-label="Modello di Classe"
+                  value={activeTemplate.id}
+                  onChange={(e) => handleApplyClassTemplate(e.target.value)}
+                  className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground focus:outline-none focus:border-primary"
+                >
+                  {CLASS_TEMPLATES.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-background/70 px-2 py-1 text-[11px] font-semibold text-amber-200">
+                  <Lock className="h-3 w-3" />
+                  Classe bloccata: {activeTemplate.label}
+                </span>
+              )}
             </div>
           </div>
         )}
@@ -1052,23 +1222,28 @@ export function UnifiedCharacterSheet({
               <div className="lg:col-span-3 flex items-center justify-between lg:justify-end gap-3 border-t lg:border-t-0 lg:border-l border-border/60 pt-2.5 lg:pt-0 lg:pl-3">
                 <div className="text-left lg:text-right flex-1 min-w-0">
                   <div className="flex items-center gap-1.5 justify-start lg:justify-end">
-                    <Compass className="h-4 w-4 text-emerald-400 shrink-0" />
-                    {isMasterStructureMode ? (
+                    <ClassTemplateIcon iconName={activeTemplate.iconName} className="h-4 w-4 shrink-0" />
+                    {isMasterStructureMode && !isClassLocked ? (
                       <input
-                        value={data.header.className || 'RANGER'}
+                        value={data.header.className || activeTemplate.className}
                         onChange={(e) => updateField('header.className', e.target.value)}
                         className={cn(inputClass, 'font-bold uppercase tracking-wider text-sm max-w-[140px] lg:text-right')}
                         placeholder="Classe..."
                       />
                     ) : (
-                      <span className="text-base sm:text-lg font-bold tracking-widest font-headline text-foreground leading-none uppercase truncate">
-                        {data.header.className || 'RANGER'}
+                      <span className="inline-flex items-center gap-1 text-base sm:text-lg font-bold tracking-widest font-headline text-foreground leading-none uppercase truncate">
+                        {isClassLocked && (
+                          <span title="Classe bloccata dopo il primo salvataggio" className="inline-flex">
+                            <Lock className="h-3 w-3 text-amber-400/80 shrink-0" />
+                          </span>
+                        )}
+                        {data.header.className || activeTemplate.className}
                       </span>
                     )}
                   </div>
                   <div className="mt-1.5">
                     <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
-                      Specializzazione
+                      {activeTemplate.subclassLabel || 'Specializzazione'}
                     </span>
                     <input
                       value={data.header.specialization}
@@ -2946,6 +3121,21 @@ export function UnifiedCharacterSheet({
       {/* ========================================================================= */}
       {activeTab === 'page3' && (
         <div className="space-y-3 sm:space-y-4">
+          {isNonSpellcaster && (
+            <div className="rounded-xl border border-amber-500/35 bg-amber-950/25 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-amber-100">
+              <Info className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-semibold text-amber-200">
+                  Classe Marziale senza Incantesimi di Classe
+                </p>
+                <p className="text-[11px] text-amber-100/80 leading-relaxed">
+                  {activeTemplate.id === 'barbarian'
+                    ? 'Il Barbaro non lancia incantesimi e non può mantenere Concentrazione né lanciare magie mentre è in Ira. Puoi comunque usare questa pagina per eventuali incantesimi razziali, talenti o oggetti magici.'
+                    : 'Questa classe non dispone di incantesimi di classe predefiniti. Puoi comunque annotare qui eventuali incantesimi ottenuti da specie, talenti o oggetti.'}
+                </p>
+              </div>
+            </div>
+          )}
           <div className={cn(sectionCardClass, 'grid grid-cols-1 lg:grid-cols-12 gap-3')}>
             {/* SLOT INCANTESIMO */}
             <div className={cn(subPanelClass, 'lg:col-span-5')}>
@@ -2966,63 +3156,225 @@ export function UnifiedCharacterSheet({
                 />
               </div>
               <div className="space-y-1.5 text-xs">
-                {[
-                  { lvl: 1, label: '1°', maxDiamonds: 4 },
-                  { lvl: 2, label: '2°', maxDiamonds: 3 },
-                  { lvl: 3, label: '3°', maxDiamonds: 3 },
-                  { lvl: 4, label: '4°', maxDiamonds: 3 },
-                  { lvl: 5, label: '5°', maxDiamonds: 2 },
-                ].map(({ lvl, label, maxDiamonds }) => {
-                  const slotData = (data.spellSlots as any)?.[`level${lvl}`] || {
-                    total: 0,
-                    spent: 0,
-                  };
-                  return (
-                    <div
-                      key={lvl}
-                      className="flex items-center justify-between border-b border-border/40 pb-1 last:border-b-0"
-                    >
-                      <span className="font-bold text-xs w-8 text-primary">{label}</span>
-                      <div className="flex items-center gap-1">
-                        <span className="text-[11px] text-muted-foreground">Tot:</span>
-                        <input
-                          type="number"
-                          value={slotData.total}
-                          onChange={(e) =>
-                            updateField(
-                              `spellSlots.level${lvl}.total`,
-                              parseInt(e.target.value, 10) || 0
-                            )
-                          }
-                          className="w-10 text-center font-bold font-mono border border-border bg-background/80 rounded h-6 text-foreground p-0"
-                        />
-                      </div>
+                {activeTemplate.id === 'warlock' ? (
+                  (() => {
+                    const defaultPactLvl =
+                      level >= 9 ? 5 : level >= 7 ? 4 : level >= 5 ? 3 : level >= 3 ? 2 : 1;
+                    const defaultPactTot =
+                      level >= 17 ? 4 : level >= 11 ? 3 : level >= 2 ? 2 : 1;
+                    const pact = data.spellcasting.pactMagic || {
+                      slotLevel: defaultPactLvl,
+                      total: defaultPactTot,
+                      spent: 0,
+                    };
+                    return (
+                      <div className="space-y-3">
+                        <div className="rounded-md border border-purple-500/35 bg-purple-950/20 p-2.5 space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase text-purple-200">
+                            <span>Magia del Patto (Riposo Breve/Lungo)</span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[11px] text-muted-foreground">Livello:</span>
+                              <select
+                                value={pact.slotLevel}
+                                onChange={(e) =>
+                                  updateField('spellcasting.pactMagic', {
+                                    ...pact,
+                                    slotLevel: parseInt(e.target.value, 10) || 1,
+                                  })
+                                }
+                                className="h-6 rounded border border-border bg-background/80 px-1.5 text-xs font-bold text-primary"
+                              >
+                                {[1, 2, 3, 4, 5].map((l) => (
+                                  <option key={l} value={l}>
+                                    {l}°
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <span className="text-[11px] text-muted-foreground">Totali:</span>
+                              <input
+                                type="number"
+                                min={0}
+                                max={4}
+                                value={pact.total}
+                                onChange={(e) =>
+                                  updateField('spellcasting.pactMagic', {
+                                    ...pact,
+                                    total: Math.max(0, parseInt(e.target.value, 10) || 0),
+                                  })
+                                }
+                                className="w-10 text-center font-bold font-mono border border-border bg-background/80 rounded h-6 text-foreground p-0"
+                              />
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-[11px] text-muted-foreground">Spesi:</span>
+                              <div className="flex gap-1.5">
+                                {Array.from({ length: 4 }).map((_, dIdx) => (
+                                  <button
+                                    key={dIdx}
+                                    type="button"
+                                    onClick={() => {
+                                      const curr = pact.spent || 0;
+                                      const next = curr === dIdx + 1 ? dIdx : dIdx + 1;
+                                      updateField('spellcasting.pactMagic', {
+                                        ...pact,
+                                        spent: next,
+                                      });
+                                    }}
+                                    className={cn(
+                                      'h-3.5 w-3.5 rotate-45 border transition-all cursor-pointer',
+                                      (pact.spent || 0) > dIdx
+                                        ? 'bg-rose-500 border-rose-300'
+                                        : 'bg-background border-border hover:border-primary/60'
+                                    )}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
 
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] text-muted-foreground">Spesi:</span>
-                        <div className="flex gap-1.5">
-                          {Array.from({ length: maxDiamonds }).map((_, dIdx) => (
-                            <button
-                              key={dIdx}
-                              type="button"
-                              onClick={() => {
-                                const curr = slotData.spent || 0;
-                                const next = curr === dIdx + 1 ? dIdx : dIdx + 1;
-                                updateField(`spellSlots.level${lvl}.spent`, next);
-                              }}
-                              className={cn(
-                                'h-3.5 w-3.5 rotate-45 border transition-all cursor-pointer',
-                                (slotData.spent || 0) > dIdx
-                                  ? 'bg-rose-500 border-rose-300'
-                                  : 'bg-background border-border hover:border-primary/60'
-                              )}
-                            />
-                          ))}
+                        <div className="space-y-1">
+                          <span className="block text-[10px] font-bold uppercase text-muted-foreground">
+                            Arcanum Mistico (1/Riposo Lungo)
+                          </span>
+                          {[6, 7, 8, 9].map((lvl) => {
+                            const slotData = (data.spellSlots as any)?.[`level${lvl}`] || {
+                              total: 0,
+                              spent: 0,
+                            };
+                            return (
+                              <div
+                                key={lvl}
+                                className="flex items-center justify-between border-b border-border/40 pb-1 last:border-b-0"
+                              >
+                                <span className="font-bold text-xs w-8 text-primary">{lvl}°</span>
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[11px] text-muted-foreground">Tot:</span>
+                                  <input
+                                    type="number"
+                                    value={slotData.total}
+                                    onChange={(e) =>
+                                      updateField(
+                                        `spellSlots.level${lvl}.total`,
+                                        parseInt(e.target.value, 10) || 0
+                                      )
+                                    }
+                                    className="w-10 text-center font-bold font-mono border border-border bg-background/80 rounded h-6 text-foreground p-0"
+                                  />
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[11px] text-muted-foreground">Spesi:</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const next = (slotData.spent || 0) >= 1 ? 0 : 1;
+                                      updateField(`spellSlots.level${lvl}.spent`, next);
+                                    }}
+                                    className={cn(
+                                      'h-3.5 w-3.5 rotate-45 border transition-all cursor-pointer',
+                                      (slotData.spent || 0) > 0
+                                        ? 'bg-rose-500 border-rose-300'
+                                        : 'bg-background border-border hover:border-primary/60'
+                                    )}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })()
+                ) : (
+                  (activeTemplate.isFullCaster ||
+                  activeTemplate.id === 'custom' ||
+                  [6, 7, 8, 9].some(
+                    (lvl) =>
+                      ((data.spellSlots as any)?.[`level${lvl}`]?.total || 0) > 0 ||
+                      ((data.spellSlots as any)?.[`level${lvl}`]?.spent || 0) > 0
+                  )
+                    ? [
+                        { lvl: 1, label: '1°', maxDiamonds: 4 },
+                        { lvl: 2, label: '2°', maxDiamonds: 3 },
+                        { lvl: 3, label: '3°', maxDiamonds: 3 },
+                        { lvl: 4, label: '4°', maxDiamonds: 3 },
+                        { lvl: 5, label: '5°', maxDiamonds: 3 },
+                        { lvl: 6, label: '6°', maxDiamonds: 2 },
+                        { lvl: 7, label: '7°', maxDiamonds: 2 },
+                        { lvl: 8, label: '8°', maxDiamonds: 1 },
+                        { lvl: 9, label: '9°', maxDiamonds: 1 },
+                      ]
+                    : (activeTemplate.id === 'fighter' || activeTemplate.id === 'rogue') &&
+                        !((data.spellSlots as any)?.level5?.total > 0 || (data.spellSlots as any)?.level5?.spent > 0)
+                      ? [
+                          { lvl: 1, label: '1°', maxDiamonds: 4 },
+                          { lvl: 2, label: '2°', maxDiamonds: 3 },
+                          { lvl: 3, label: '3°', maxDiamonds: 3 },
+                          { lvl: 4, label: '4°', maxDiamonds: 1 },
+                        ]
+                      : [
+                          { lvl: 1, label: '1°', maxDiamonds: 4 },
+                          { lvl: 2, label: '2°', maxDiamonds: 3 },
+                          { lvl: 3, label: '3°', maxDiamonds: 3 },
+                          { lvl: 4, label: '4°', maxDiamonds: 3 },
+                          { lvl: 5, label: '5°', maxDiamonds: 2 },
+                        ]
+                  ).map(({ lvl, label, maxDiamonds }) => {
+                    const slotData = (data.spellSlots as any)?.[`level${lvl}`] || {
+                      total: 0,
+                      spent: 0,
+                    };
+                    return (
+                      <div
+                        key={lvl}
+                        className="flex items-center justify-between border-b border-border/40 pb-1 last:border-b-0"
+                      >
+                        <span className="font-bold text-xs w-8 text-primary">{label}</span>
+                        <div className="flex items-center gap-1">
+                          <span className="text-[11px] text-muted-foreground">Tot:</span>
+                          <input
+                            type="number"
+                            value={slotData.total}
+                            onChange={(e) =>
+                              updateField(
+                                `spellSlots.level${lvl}.total`,
+                                parseInt(e.target.value, 10) || 0
+                              )
+                            }
+                            className="w-10 text-center font-bold font-mono border border-border bg-background/80 rounded h-6 text-foreground p-0"
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] text-muted-foreground">Spesi:</span>
+                          <div className="flex gap-1.5">
+                            {Array.from({ length: maxDiamonds }).map((_, dIdx) => (
+                              <button
+                                key={dIdx}
+                                type="button"
+                                onClick={() => {
+                                  const curr = slotData.spent || 0;
+                                  const next = curr === dIdx + 1 ? dIdx : dIdx + 1;
+                                  updateField(`spellSlots.level${lvl}.spent`, next);
+                                }}
+                                className={cn(
+                                  'h-3.5 w-3.5 rotate-45 border transition-all cursor-pointer',
+                                  (slotData.spent || 0) > dIdx
+                                    ? 'bg-rose-500 border-rose-300'
+                                    : 'bg-background border-border hover:border-primary/60'
+                                )}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
 
@@ -3038,17 +3390,24 @@ export function UnifiedCharacterSheet({
                     onChange={(e) => updateField('spellcasting.ability', e.target.value)}
                     className="mt-1 h-8 rounded-md border border-border bg-background px-3 text-xs font-bold tracking-wider text-primary"
                   >
-                    {['SAGGEZZA', 'INTELLIGENZA', 'CARISMA', 'COSTITUZIONE', 'DESTREZZA', 'FORZA'].map(
-                      (ab) => (
-                        <option key={ab} value={ab}>
-                          {ab}
-                        </option>
-                      )
-                    )}
+                    {[
+                      'SAGGEZZA',
+                      'INTELLIGENZA',
+                      'CARISMA',
+                      'COSTITUZIONE',
+                      'DESTREZZA',
+                      'FORZA',
+                      'NESSUNA',
+                    ].map((ab) => (
+                      <option key={ab} value={ab}>
+                        {ab}
+                      </option>
+                    ))}
                   </select>
                 ) : (
                   <span className="text-base font-bold tracking-widest text-primary font-headline flex items-center justify-center gap-1.5 mt-0.5">
-                    <Sparkles className="h-4 w-4" /> {spellAbilityRaw}
+                    <Sparkles className="h-4 w-4" />{' '}
+                    {isNonSpellcaster ? 'NESSUNA (MARZIALE)' : spellAbilityRaw}
                   </span>
                 )}
               </div>
@@ -3091,7 +3450,7 @@ export function UnifiedCharacterSheet({
                     Mod. {spellAbilityShort}
                   </span>
                   <span className="block text-base font-black font-mono tabular-nums text-foreground mt-0.5">
-                    {formatMod(spellMod)}
+                    {isNonSpellcaster ? '—' : formatMod(spellMod)}
                   </span>
                 </div>
                 <div className="rounded-lg border border-border/60 bg-card/60 p-2">
@@ -3420,12 +3779,327 @@ export function UnifiedCharacterSheet({
             </div>
           </div>
 
+          {/* FORME SELVATICHE (WILD SHAPE) */}
+          <div className={sectionCardClass}>
+            <div className="border-b border-border/70 pb-2 mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-teal-400" />
+                <span className="font-headline font-bold text-xs sm:text-sm uppercase tracking-wider text-primary">
+                  Forme Selvatiche (Wild Shape - Druido)
+                </span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const beasts = data.wildShape?.beasts || [];
+                  updateField('wildShape.beasts', [
+                    ...beasts,
+                    {
+                      id: String(Date.now()),
+                      name: '',
+                      size: 'Media',
+                      type: 'Bestia',
+                      ac: 12,
+                      initiative: '+2',
+                      speed: '12m',
+                      senses: '',
+                      stats: {
+                        str: { val: 12, mod: 1, save: 1 },
+                        dex: { val: 14, mod: 2, save: 2 },
+                        con: { val: 12, mod: 1, save: 1 },
+                      },
+                      traits: '',
+                      attacks: [],
+                    },
+                  ]);
+                }}
+                className="h-7 text-xs gap-1"
+              >
+                <Plus className="h-3.5 w-3.5" /> Aggiungi Bestia
+              </Button>
+            </div>
+
+            {/* Header Forme Selvatiche */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-4 p-2.5 rounded-lg border border-border/60 bg-background/50">
+              <div>
+                <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-1">
+                  Utilizzi (Tot / Attuali)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    value={data.wildShape?.usesTotal ?? 2}
+                    onChange={(e) => updateField('wildShape.usesTotal', parseInt(e.target.value, 10) || 2)}
+                    className={cn(inputClass, 'w-16 text-center font-bold font-mono')}
+                  />
+                  <span className="text-muted-foreground">/</span>
+                  <input
+                    type="number"
+                    value={data.wildShape?.usesCurrent ?? 2}
+                    onChange={(e) => updateField('wildShape.usesCurrent', parseInt(e.target.value, 10) || 2)}
+                    className={cn(inputClass, 'w-16 text-center font-bold font-mono text-teal-400')}
+                  />
+                </div>
+              </div>
+              <div>
+                <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-1">
+                  GS Max
+                </span>
+                <input
+                  value={data.wildShape?.gsMax ?? '1/4'}
+                  onChange={(e) => updateField('wildShape.gsMax', e.target.value)}
+                  className={cn(inputClass, 'text-center font-mono')}
+                  placeholder="1/4, 1, 2..."
+                />
+              </div>
+              <div>
+                <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-1">
+                  Nº Forme Conosciute
+                </span>
+                <input
+                  value={data.wildShape?.formsKnown ?? '3'}
+                  onChange={(e) => updateField('wildShape.formsKnown', e.target.value)}
+                  className={cn(inputClass, 'text-center font-mono')}
+                  placeholder="3"
+                />
+              </div>
+              <div>
+                <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-1">
+                  Nome del Druido
+                </span>
+                <input
+                  value={data.wildShape?.druidName ?? data.header.characterName}
+                  onChange={(e) => updateField('wildShape.druidName', e.target.value)}
+                  className={cn(inputClass, 'font-semibold')}
+                  placeholder="Nome druido..."
+                />
+              </div>
+            </div>
+
+            {/* Griglia Carte Bestie */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {(data.wildShape?.beasts || []).map((beast, beastIdx) => (
+                <div key={beast.id || beastIdx} className="rounded-lg border border-border/70 bg-card/70 p-3 space-y-2.5 shadow-sm">
+                  <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
+                    <input
+                      value={beast.name}
+                      onChange={(e) => {
+                        const list = [...(data.wildShape?.beasts || [])];
+                        list[beastIdx].name = e.target.value;
+                        updateField('wildShape.beasts', list);
+                      }}
+                      className={cn(inputClass, 'font-headline font-bold text-sm flex-1')}
+                      placeholder="Nome Bestia (es. Lupo Dire)..."
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const list = (data.wildShape?.beasts || []).filter((_, i) => i !== beastIdx);
+                        updateField('wildShape.beasts', list);
+                      }}
+                      className="text-rose-400 hover:text-rose-300 p-1 shrink-0"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <span className="block text-[9px] uppercase text-muted-foreground font-semibold">Taglia</span>
+                      <input
+                        value={beast.size}
+                        onChange={(e) => {
+                          const list = [...(data.wildShape?.beasts || [])];
+                          list[beastIdx].size = e.target.value;
+                          updateField('wildShape.beasts', list);
+                        }}
+                        className={inputClass}
+                        placeholder="Media"
+                      />
+                    </div>
+                    <div>
+                      <span className="block text-[9px] uppercase text-muted-foreground font-semibold">Tipo</span>
+                      <input
+                        value={beast.type}
+                        onChange={(e) => {
+                          const list = [...(data.wildShape?.beasts || [])];
+                          list[beastIdx].type = e.target.value;
+                          updateField('wildShape.beasts', list);
+                        }}
+                        className={inputClass}
+                        placeholder="Bestia"
+                      />
+                    </div>
+                    <div>
+                      <span className="block text-[9px] uppercase text-muted-foreground font-semibold">CA / Iniz</span>
+                      <div className="flex gap-1">
+                        <input
+                          type="number"
+                          value={beast.ac}
+                          onChange={(e) => {
+                            const list = [...(data.wildShape?.beasts || [])];
+                            list[beastIdx].ac = parseInt(e.target.value, 10) || 10;
+                            updateField('wildShape.beasts', list);
+                          }}
+                          className={cn(inputClass, 'text-center font-mono')}
+                          title="CA"
+                        />
+                        <input
+                          value={beast.initiative}
+                          onChange={(e) => {
+                            const list = [...(data.wildShape?.beasts || [])];
+                            list[beastIdx].initiative = e.target.value;
+                            updateField('wildShape.beasts', list);
+                          }}
+                          className={cn(inputClass, 'text-center font-mono')}
+                          placeholder="+2"
+                          title="Iniziativa"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Stats Bestia */}
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['str', 'dex', 'con'] as const).map((statKey) => {
+                      const st = beast.stats[statKey] || { val: 10, mod: 0, save: 0 };
+                      return (
+                        <div key={statKey} className="rounded border border-border/60 bg-background/60 p-1.5 text-center">
+                          <span className="text-[10px] font-bold uppercase text-muted-foreground block">{statKey.toUpperCase()}</span>
+                          <input
+                            type="number"
+                            value={st.val}
+                            onChange={(e) => {
+                              const val = parseInt(e.target.value, 10) || 10;
+                              const mod = calcStatMod(val);
+                              const list = [...(data.wildShape?.beasts || [])];
+                              list[beastIdx].stats[statKey] = { val, mod, save: mod };
+                              updateField('wildShape.beasts', list);
+                            }}
+                            className="w-full text-center font-bold font-mono text-xs bg-transparent focus:outline-none"
+                          />
+                          <span className="text-[10px] font-mono text-primary block">{formatMod(st.mod)}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div>
+                    <span className="block text-[9px] uppercase text-muted-foreground font-semibold mb-0.5">Sensi & Velocità</span>
+                    <input
+                      value={beast.speed}
+                      onChange={(e) => {
+                        const list = [...(data.wildShape?.beasts || [])];
+                        list[beastIdx].speed = e.target.value;
+                        updateField('wildShape.beasts', list);
+                      }}
+                      className={inputClass}
+                      placeholder="Velocità 12m, Scurovisione 18m..."
+                    />
+                  </div>
+
+                  <div>
+                    <span className="block text-[9px] uppercase text-muted-foreground font-semibold mb-0.5">Tratti & Privilegi</span>
+                    <AutoResizeTextarea
+                      value={beast.traits}
+                      onChange={(e) => {
+                        const list = [...(data.wildShape?.beasts || [])];
+                        list[beastIdx].traits = e.target.value;
+                        updateField('wildShape.beasts', list);
+                      }}
+                      minRows={2}
+                      className="w-full text-xs bg-background/60 border border-border/60 rounded p-1.5 font-serif text-foreground focus:outline-none focus:border-primary"
+                      placeholder="Tattiche di Branco, Vista Cieca..."
+                    />
+                  </div>
+
+                  {/* Attacchi Bestia */}
+                  <div>
+                    <div className="flex items-center justify-between border-b border-border/50 pb-1 mb-1.5">
+                      <span className="text-[10px] font-bold uppercase text-primary">Attacchi</span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          const list = [...(data.wildShape?.beasts || [])];
+                          list[beastIdx].attacks.push({
+                            id: String(Date.now()),
+                            attack: '',
+                            bonus: '+',
+                            damage: '',
+                            notes: '',
+                          });
+                          updateField('wildShape.beasts', list);
+                        }}
+                        className="h-5 px-1.5 text-[10px] gap-1"
+                      >
+                        <Plus className="h-2.5 w-2.5" /> Attacco
+                      </Button>
+                    </div>
+                    <div className="space-y-1">
+                      {beast.attacks.map((bAtk, bAtkIdx) => (
+                        <div key={bAtk.id || bAtkIdx} className="flex items-center gap-1 text-xs">
+                          <input
+                            value={bAtk.attack}
+                            onChange={(e) => {
+                              const list = [...(data.wildShape?.beasts || [])];
+                              list[beastIdx].attacks[bAtkIdx].attack = e.target.value;
+                              updateField('wildShape.beasts', list);
+                            }}
+                            className={cn(inputClass, 'flex-1 text-xs')}
+                            placeholder="Morso"
+                          />
+                          <input
+                            value={bAtk.bonus}
+                            onChange={(e) => {
+                              const list = [...(data.wildShape?.beasts || [])];
+                              list[beastIdx].attacks[bAtkIdx].bonus = e.target.value;
+                              updateField('wildShape.beasts', list);
+                            }}
+                            className={cn(inputClass, 'w-12 text-center text-xs font-mono')}
+                            placeholder="+4"
+                          />
+                          <input
+                            value={bAtk.damage}
+                            onChange={(e) => {
+                              const list = [...(data.wildShape?.beasts || [])];
+                              list[beastIdx].attacks[bAtkIdx].damage = e.target.value;
+                              updateField('wildShape.beasts', list);
+                            }}
+                            className={cn(inputClass, 'w-16 text-center text-xs font-mono')}
+                            placeholder="1d6+2"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const list = [...(data.wildShape?.beasts || [])];
+                              list[beastIdx].attacks = list[beastIdx].attacks.filter((_, i) => i !== bAtkIdx);
+                              updateField('wildShape.beasts', list);
+                            }}
+                            className="text-rose-400 hover:text-rose-300 p-0.5"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
           {/* COMPAGNO ANIMALE */}
           <div className={sectionCardClass}>
             <div className="border-b border-border/70 pb-2 mb-3 flex items-center gap-2">
               <PawPrint className="h-4 w-4 text-emerald-400" />
               <span className="font-headline font-bold text-xs sm:text-sm uppercase tracking-wider text-primary">
-                Compagno Bestiale (Signore delle Bestie)
+                {activeTemplate.id === 'ranger'
+                  ? 'Compagno Bestiale (Signore delle Bestie)'
+                  : 'Compagno / Cavalcatura / Famiglio'}
               </span>
               <SheetInfoTrigger
                 size="xs"
@@ -3805,6 +4479,39 @@ export function UnifiedCharacterSheet({
         }}
         onCompendiaUpdated={onCompendiaUpdated}
       />
+
+      <AlertDialog open={showFirstSaveLockDialog} onOpenChange={setShowFirstSaveLockDialog}>
+        <AlertDialogContent className="w-[calc(100%-2rem)] max-w-md border-amber-500/40 bg-card/95 backdrop-blur-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2 font-headline text-lg text-foreground">
+              <Lock className="h-4 w-4 text-amber-400 shrink-0" />
+              <span>Conferma Classe Definitiva ({activeTemplate.label})</span>
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs sm:text-sm text-muted-foreground leading-relaxed text-left">
+              Una volta salvata la scheda per la prima volta, la classe{' '}
+              <strong className="text-foreground">{activeTemplate.label}</strong> verrà bloccata
+              definitivamente e non potrà più essere cambiata.
+              <br />
+              <br />
+              Tutti gli altri campi della scheda (statistiche, equipaggiamento, incantesimi,
+              privilegi e note) resteranno sempre modificabili e salvabili in qualsiasi momento.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-2 sm:gap-2">
+            <AlertDialogCancel className="text-xs">Annulla</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setShowFirstSaveLockDialog(false);
+                void performSave(true);
+              }}
+              className="text-xs font-semibold gap-1.5"
+            >
+              <Lock className="h-3.5 w-3.5" />
+              <span>Conferma e Salva</span>
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

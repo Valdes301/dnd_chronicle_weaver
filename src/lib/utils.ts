@@ -72,3 +72,53 @@ export function normalizeCompendiumName(name: string): string {
     .replace(/[^a-z0-9]/g, '')
     .trim();
 }
+
+export function scrollViewportToTop(el?: HTMLElement | null, blurFocused = false) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (
+      blurFocused &&
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body &&
+      document.activeElement !== document.documentElement
+    ) {
+      document.activeElement.blur();
+    }
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    if (document.scrollingElement) {
+      document.scrollingElement.scrollTop = 0;
+      document.scrollingElement.scrollLeft = 0;
+    }
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+
+    let parent: HTMLElement | null = el?.parentElement || null;
+    while (parent) {
+      if (parent.scrollTop > 0) {
+        parent.scrollTop = 0;
+      }
+      parent = parent.parentElement;
+    }
+  } catch {}
+}
+
+export function scheduleScrollToTop(el?: HTMLElement | null, blurFocused = false): () => void {
+  if (typeof window === 'undefined') return () => {};
+  scrollViewportToTop(el, blurFocused);
+  let rafId = 0;
+  let t1: ReturnType<typeof setTimeout> | null = null;
+  let t2: ReturnType<typeof setTimeout> | null = null;
+
+  rafId = window.requestAnimationFrame(() => {
+    scrollViewportToTop(el, false);
+  });
+  t1 = setTimeout(() => scrollViewportToTop(el, false), 60);
+  t2 = setTimeout(() => scrollViewportToTop(el, false), 180);
+
+  return () => {
+    if (rafId) window.cancelAnimationFrame(rafId);
+    if (t1) clearTimeout(t1);
+    if (t2) clearTimeout(t2);
+  };
+}
+

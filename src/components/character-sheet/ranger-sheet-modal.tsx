@@ -8,7 +8,7 @@ import {
   getDefaultRangerSheetData,
   calcStatMod,
   calcProficiencyBonus,
-} from '@/lib/ranger-sheet-types';
+} from '@/lib/character-sheet-types';
 import type { CharacterBackpackItem, PlayerCharacter } from '@/lib/types';
 import * as actions from '@/lib/platform/client-actions';
 import { useLiveSession } from '@/lib/live-sync/live-session-context';

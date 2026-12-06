@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useId, useMemo } from 'react';
+import { useState, useEffect, useId, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -16,16 +16,16 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from './ui/form';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { Plus, Trash2, Pencil, ImagePlus, Loader2, History, User2, Star, Sparkles, Target, Fingerprint, ChevronDown, BookOpen, Heart, GripVertical, Check, Compass, Shield } from 'lucide-react';
+import { Plus, Trash2, Pencil, ImagePlus, Loader2, History, User2, Star, Sparkles, Target, Fingerprint, ChevronDown, BookOpen, Heart, GripVertical, Check, Swords } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Badge } from './ui/badge';
 import { ScrollArea } from './ui/scroll-area';
 import { useToast } from '@/hooks/use-toast';
 import { UnifiedCharacterSheet } from './character-sheet/unified-character-sheet';
-import { CLASS_TEMPLATES, applyClassTemplateToSheet } from '@/lib/class-templates';
-import { getDefaultRangerSheetData } from '@/lib/ranger-sheet-types';
+import { ClassTemplateIcon } from './character-sheet/class-selection-screen';
+import { CLASS_TEMPLATES, createDefaultSheetDataForClass, getClassTemplateById } from '@/lib/class-templates';
 import { Label } from './ui/label';
-import { cn } from '@/lib/utils';
+import { cn, scheduleScrollToTop } from '@/lib/utils';
 import { Separator } from './ui/separator';
 import { Accordion, AccordionContent, AccordionItem } from '@/components/ui/accordion';
 import * as AccordionPrimitive from "@radix-ui/react-accordion";
@@ -179,10 +179,22 @@ const CharacterFormDialog = ({ character, onSave, onDelete, trigger, campaignId,
             } else {
                 const defaultTpl = CLASS_TEMPLATES[0];
                 setSelectedTemplateId(defaultTpl.id);
+                const defaults = createDefaultSheetDataForClass(defaultTpl.id);
                 const prefill = defaultCharacterName || (typeof window !== 'undefined' ? localStorage.getItem('dnd_player_character_name') || '' : '');
                 form.reset({
-                    name: prefill, race: '', class: defaultTpl.className, archetype: '', level: 1, armorClass: 10, hitPoints: 10,
-                    strength: 10, dexterity: 10, constitution: 10, intelligence: 10, wisdom: 10, charisma: 10,
+                    name: prefill,
+                    race: '',
+                    class: defaultTpl.className,
+                    archetype: '',
+                    level: 1,
+                    armorClass: defaults.armorClass,
+                    hitPoints: defaults.hp.max,
+                    strength: defaults.stats.strength,
+                    dexterity: defaults.stats.dexterity,
+                    constitution: defaults.stats.constitution,
+                    intelligence: defaults.stats.intelligence,
+                    wisdom: defaults.stats.wisdom,
+                    charisma: defaults.stats.charisma,
                     imageUrl: '', background: '', traits: '', ideals: '', bonds: '', flaws: '', spells: ''
                 });
             }
@@ -219,11 +231,11 @@ const CharacterFormDialog = ({ character, onSave, onDelete, trigger, campaignId,
     const handleActualSubmit = async (values: CharacterFormData) => {
         let sheetDataPayload: string | undefined = undefined;
         if (!character?.id) {
-            const baseSheet = getDefaultRangerSheetData({
+            const templated = createDefaultSheetDataForClass(selectedTemplateId, {
                 ...values,
                 experiencePoints: 0,
             });
-            const templated = applyClassTemplateToSheet(baseSheet, selectedTemplateId);
+            templated.classLocked = true;
             if (values.class && values.class.trim()) {
                 templated.header.className = values.class.trim().toUpperCase();
             }
@@ -289,28 +301,54 @@ const CharacterFormDialog = ({ character, onSave, onDelete, trigger, campaignId,
                                         <FormField control={form.control} name="race" render={({ field }) => (<FormItem><FormLabel>Razza</FormLabel><FormControl><Input {...field} value={field.value || ''} /></FormControl><FormMessage/></FormItem>)} />
                                     </div>
                                     {!character?.id && (
-                                        <div className="space-y-1.5 rounded-lg border border-primary/25 bg-primary/5 p-2.5">
-                                            <Label className="text-xs font-semibold text-primary">Template Scheda Classe</Label>
-                                            <select
-                                                value={selectedTemplateId}
-                                                onChange={(e) => {
-                                                    const id = e.target.value;
-                                                    setSelectedTemplateId(id);
-                                                    const tpl = CLASS_TEMPLATES.find((t) => t.id === id);
-                                                    if (tpl) form.setValue('class', tpl.className);
-                                                }}
-                                                className="w-full h-9 rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:outline-none focus:border-primary"
-                                            >
-                                                {CLASS_TEMPLATES.map((tpl) => (
-                                                    <option key={tpl.id} value={tpl.id}>
-                                                        {tpl.label} — {tpl.description}
-                                                    </option>
-                                                ))}
-                                            </select>
+                                        <div className="space-y-2 rounded-lg border border-primary/25 bg-primary/5 p-2.5">
+                                            <Label className="text-xs font-semibold text-primary block">
+                                                Scegli Scheda Classe (bloccata dopo il salvataggio)
+                                            </Label>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                                {CLASS_TEMPLATES.map((tpl) => {
+                                                    const isSelected = selectedTemplateId === tpl.id;
+                                                    return (
+                                                        <button
+                                                            key={tpl.id}
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setSelectedTemplateId(tpl.id);
+                                                                const defaults = createDefaultSheetDataForClass(tpl.id);
+                                                                form.setValue('class', tpl.className);
+                                                                form.setValue('armorClass', defaults.armorClass);
+                                                                form.setValue('hitPoints', defaults.hp.max);
+                                                                form.setValue('strength', defaults.stats.strength);
+                                                                form.setValue('dexterity', defaults.stats.dexterity);
+                                                                form.setValue('constitution', defaults.stats.constitution);
+                                                                form.setValue('intelligence', defaults.stats.intelligence);
+                                                                form.setValue('wisdom', defaults.stats.wisdom);
+                                                                form.setValue('charisma', defaults.stats.charisma);
+                                                            }}
+                                                            className={cn(
+                                                                'rounded-lg border p-2 text-left transition-all cursor-pointer flex items-center gap-2',
+                                                                isSelected
+                                                                    ? 'border-primary bg-primary/15 ring-1 ring-primary/40'
+                                                                    : 'border-border/70 bg-background/70 hover:border-primary/50'
+                                                            )}
+                                                        >
+                                                            <ClassTemplateIcon iconName={tpl.iconName} className="h-4 w-4 shrink-0" />
+                                                            <div className="min-w-0">
+                                                                <span className="block text-xs font-bold text-foreground truncate">
+                                                                    {tpl.label}
+                                                                </span>
+                                                                <span className="block text-[10px] text-muted-foreground font-mono">
+                                                                    {tpl.hitDie} · {tpl.primaryStats}
+                                                                </span>
+                                                            </div>
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
                                         </div>
                                     )}
                                     <div className="grid grid-cols-2 gap-4">
-                                        <FormField control={form.control} name="class" render={({ field }) => (<FormItem><FormLabel>Classe Base</FormLabel><FormControl><Input {...field} value={field.value || ''} /></FormControl><FormMessage/></FormItem>)} />
+                                        <FormField control={form.control} name="class" render={({ field }) => (<FormItem><FormLabel>Classe Base{character?.id ? ' (bloccata)' : ''}</FormLabel><FormControl><Input {...field} value={field.value || ''} disabled={Boolean(character?.id)} /></FormControl><FormMessage/></FormItem>)} />
                                         <FormField control={form.control} name="archetype" render={({ field }) => (<FormItem><FormLabel>Archetipo / Sottoclasse</FormLabel><FormControl><Input {...field} value={field.value || ''} /></FormControl><FormMessage/></FormItem>)} />
                                     </div>
                                     <div className="grid grid-cols-3 gap-4">
@@ -418,8 +456,14 @@ export function PlayerCharactersDb({ campaignId, initialCharacters, compendia, o
     const [isLoadingHistory, setIsLoadingHistory] = useState(false);
     const [expandedIds, setExpandedIds] = useState<string[]>([]);
     const [selectedSheetCharId, setSelectedSheetCharId] = useState<string | null>(null);
+    const [isCreatingGuidedSheet, setIsCreatingGuidedSheet] = useState<boolean>(false);
+    const scrollContainerRef = useRef<HTMLDivElement | null>(null);
     const router = useRouter();
     const { toast } = useToast();
+
+    useEffect(() => {
+        return scheduleScrollToTop(scrollContainerRef.current, true);
+    }, [selectedSheetCharId, isCreatingGuidedSheet, playerMode]);
 
     useEffect(() => {
         setPlayerModeState(isPlayerMode());
@@ -585,65 +629,104 @@ export function PlayerCharactersDb({ campaignId, initialCharacters, compendia, o
     if (playerMode) {
         const playerChar = activeInlineChar || visibleCharacters[0] || null;
         return (
-            <UnifiedCharacterSheet
-                character={playerChar}
-                campaignId={campaignId}
-                defaultCharacterName={playerCharacterName}
-                partyCharacters={visibleCharacters.length > 1 ? visibleCharacters : undefined}
-                onSelectCharacter={(pc) => setSelectedSheetCharId(pc.id)}
-                compendia={compendia}
-                onNavigateToSection={onNavigateToSection}
-                onCompendiaUpdated={() => {
-                    if (onCharactersUpdated) onCharactersUpdated();
-                    else router.refresh();
-                }}
-                onCharacterUpdated={(updated) => {
-                    if (updated?.id) setSelectedSheetCharId(updated.id);
-                    if (onCharactersUpdated) onCharactersUpdated();
-                    else router.refresh();
-                }}
-            />
+            <div ref={scrollContainerRef} style={{ overflowAnchor: 'none' }}>
+                <UnifiedCharacterSheet
+                    character={playerChar}
+                    campaignId={campaignId}
+                    defaultCharacterName={playerCharacterName}
+                    partyCharacters={visibleCharacters.length > 1 ? visibleCharacters : undefined}
+                    onSelectCharacter={(pc) => setSelectedSheetCharId(pc.id)}
+                    compendia={compendia}
+                    onNavigateToSection={onNavigateToSection}
+                    onCompendiaUpdated={() => {
+                        if (onCharactersUpdated) onCharactersUpdated();
+                        else router.refresh();
+                    }}
+                    onCharacterUpdated={(updated) => {
+                        if (updated?.id) setSelectedSheetCharId(updated.id);
+                        if (onCharactersUpdated) onCharactersUpdated();
+                        else router.refresh();
+                    }}
+                />
+            </div>
+        );
+    }
+
+    if (isCreatingGuidedSheet) {
+        return (
+            <div ref={scrollContainerRef} style={{ overflowAnchor: 'none' }}>
+                <UnifiedCharacterSheet
+                    character={null}
+                    campaignId={campaignId}
+                    defaultCharacterName={playerMode ? playerCharacterName : undefined}
+                    onBackToParty={() => setIsCreatingGuidedSheet(false)}
+                    compendia={compendia}
+                    onNavigateToSection={onNavigateToSection}
+                    onCompendiaUpdated={() => {
+                        if (onCharactersUpdated) onCharactersUpdated();
+                        else router.refresh();
+                    }}
+                    onCharacterUpdated={(updated) => {
+                        setIsCreatingGuidedSheet(false);
+                        if (updated?.id) setSelectedSheetCharId(updated.id);
+                        if (onCharactersUpdated) onCharactersUpdated();
+                        else router.refresh();
+                    }}
+                />
+            </div>
         );
     }
 
     if (activeInlineChar) {
         return (
-            <UnifiedCharacterSheet
-                character={activeInlineChar}
-                campaignId={campaignId}
-                onBackToParty={() => setSelectedSheetCharId(null)}
-                partyCharacters={visibleCharacters}
-                onSelectCharacter={(pc) => setSelectedSheetCharId(pc.id)}
-                compendia={compendia}
-                onNavigateToSection={onNavigateToSection}
-                onCompendiaUpdated={() => {
-                    if (onCharactersUpdated) onCharactersUpdated();
-                    else router.refresh();
-                }}
-                onCharacterUpdated={() => {
-                    if (onCharactersUpdated) onCharactersUpdated();
-                    else router.refresh();
-                }}
-            />
+            <div ref={scrollContainerRef} style={{ overflowAnchor: 'none' }}>
+                <UnifiedCharacterSheet
+                    character={activeInlineChar}
+                    campaignId={campaignId}
+                    onBackToParty={() => setSelectedSheetCharId(null)}
+                    partyCharacters={visibleCharacters}
+                    onSelectCharacter={(pc) => setSelectedSheetCharId(pc.id)}
+                    compendia={compendia}
+                    onNavigateToSection={onNavigateToSection}
+                    onCompendiaUpdated={() => {
+                        if (onCharactersUpdated) onCharactersUpdated();
+                        else router.refresh();
+                    }}
+                    onCharacterUpdated={() => {
+                        if (onCharactersUpdated) onCharactersUpdated();
+                        else router.refresh();
+                    }}
+                />
+            </div>
         );
     }
 
     return (
-        <div className="space-y-6">
+        <div ref={scrollContainerRef} className="space-y-6" style={{ overflowAnchor: 'none' }}>
             <div className="flex flex-wrap justify-between items-center gap-3">
                 <div>
                     <h2 className="font-headline text-3xl">
                         Eroi della Cronaca
                     </h2>
                 </div>
-                <CharacterFormDialog
-                    onSave={handleLocalSave}
-                    onDelete={handleLocalDelete}
-                    campaignId={campaignId}
-                    defaultCharacterName={playerMode ? playerCharacterName : undefined}
-                    isLiveClient={isClientConnected}
-                    trigger={<Button size="sm" className="gap-2 shadow-lg"><Plus className="h-4 w-4" /> Nuovo PG</Button>}
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => setIsCreatingGuidedSheet(true)}
+                        className="gap-2 shadow-lg"
+                    >
+                        <Swords className="h-4 w-4" /> Scegli Classe &amp; Crea Scheda
+                    </Button>
+                    <CharacterFormDialog
+                        onSave={handleLocalSave}
+                        onDelete={handleLocalDelete}
+                        campaignId={campaignId}
+                        defaultCharacterName={playerMode ? playerCharacterName : undefined}
+                        isLiveClient={isClientConnected}
+                        trigger={<Button size="sm" variant="outline" className="gap-2"><Plus className="h-4 w-4" /> Nuovo PG Rapido</Button>}
+                    />
+                </div>
             </div>
 
             {visibleCharacters.length === 0 ? (
@@ -661,23 +744,34 @@ export function PlayerCharactersDb({ campaignId, initialCharacters, compendia, o
                         </p>
                         <p className="text-xs text-muted-foreground leading-relaxed">
                             {playerMode
-                                ? 'Compila la tua scheda eroe: verrà inviata al Dungeon Master e apparirà automaticamente nella Bacheca della Taverna. Le schede degli altri giocatori sono private.'
-                                : 'Crea una nuova scheda PG o attendi che i giocatori connessi inviino la propria dal loro dispositivo.'}
+                                ? 'Scegli la tua classe e compila la scheda eroe: verrà inviata al Dungeon Master e apparirà automaticamente nella Bacheca della Taverna.'
+                                : 'Scegli una classe per creare una nuova scheda PG oppure attendi che i giocatori connessi inviino la propria dal loro dispositivo.'}
                         </p>
                     </div>
-                    <CharacterFormDialog
-                        onSave={handleLocalSave}
-                        onDelete={handleLocalDelete}
-                        campaignId={campaignId}
-                        defaultCharacterName={playerMode ? playerCharacterName : undefined}
-                        isLiveClient={isClientConnected}
-                        trigger={
-                            <Button size="sm" className="gap-2 shadow-md">
-                                <Plus className="h-4 w-4" />
-                                {playerMode && playerCharacterName ? `Crea la Scheda di ${playerCharacterName}` : 'Crea Nuovo PG'}
-                            </Button>
-                        }
-                    />
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                        <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => setIsCreatingGuidedSheet(true)}
+                            className="gap-2 shadow-md"
+                        >
+                            <Swords className="h-4 w-4" />
+                            {playerMode && playerCharacterName ? `Scegli Classe per ${playerCharacterName}` : 'Scegli Classe & Crea Scheda'}
+                        </Button>
+                        <CharacterFormDialog
+                            onSave={handleLocalSave}
+                            onDelete={handleLocalDelete}
+                            campaignId={campaignId}
+                            defaultCharacterName={playerMode ? playerCharacterName : undefined}
+                            isLiveClient={isClientConnected}
+                            trigger={
+                                <Button size="sm" variant="outline" className="gap-2">
+                                    <Plus className="h-4 w-4" />
+                                    Creazione Rapida
+                                </Button>
+                            }
+                        />
+                    </div>
                 </div>
             ) : (
             <Accordion type="multiple" value={expandedIds} onValueChange={setExpandedIds} className="grid gap-4 md:grid-cols-2">
@@ -767,7 +861,10 @@ export function PlayerCharactersDb({ campaignId, initialCharacters, compendia, o
                                     }}
                                     className="w-full h-8 px-2.5 text-xs font-semibold gap-1.5 border-emerald-600/40 text-emerald-300 bg-emerald-950/40 hover:bg-emerald-900/60 hover:text-emerald-100 justify-center shadow-sm"
                                 >
-                                    <Compass className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                                    <ClassTemplateIcon
+                                        iconName={getClassTemplateById(undefined, char.class).iconName}
+                                        className="h-3.5 w-3.5 shrink-0"
+                                    />
                                     <span>Scheda Completa</span>
                                 </Button>
                             </div>
