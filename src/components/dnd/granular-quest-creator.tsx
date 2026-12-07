@@ -2368,6 +2368,7 @@ export function GranularQuestCreator({
               playerCharacters={campaign.playerCharacters || []}
               initialBaseXp={generatedXp || 300}
               initialReason={generatedTitle ? `Quest: ${generatedTitle}` : 'Completamento Quest'}
+              isModal
               onPcsUpdated={pcs => {
                 if (onPcsUpdated) onPcsUpdated(pcs);
               }}

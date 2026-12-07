@@ -16,7 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from './ui/form';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { Plus, Trash2, Pencil, ImagePlus, Loader2, History, User2, Star, Sparkles, Target, Fingerprint, ChevronDown, BookOpen, Heart, GripVertical, Check, Swords } from 'lucide-react';
+import { Plus, Trash2, Pencil, ImagePlus, Loader2, History, User2, Star, Sparkles, Target, Fingerprint, ChevronDown, BookOpen, Heart, GripVertical, Check, Swords, Crown, ArrowRight } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Badge } from './ui/badge';
 import { ScrollArea } from './ui/scroll-area';
@@ -24,6 +24,7 @@ import { useToast } from '@/hooks/use-toast';
 import { UnifiedCharacterSheet } from './character-sheet/unified-character-sheet';
 import { ClassTemplateIcon } from './character-sheet/class-selection-screen';
 import { CLASS_TEMPLATES, createDefaultSheetDataForClass, getClassTemplateById } from '@/lib/class-templates';
+import { DND5E_LEVEL_XP, resolvePcLevelAndXp } from '@/lib/dnd5e-xp';
 import { Label } from './ui/label';
 import { cn, scheduleScrollToTop } from '@/lib/utils';
 import { Separator } from './ui/separator';
@@ -128,7 +129,7 @@ async function compressImageFileToDataUri(file: File, maxDim = 512): Promise<str
     });
 }
 
-const CharacterFormDialog = ({ character, onSave, onDelete, trigger, campaignId, defaultCharacterName, isLiveClient }: { character?: PlayerCharacter, onSave: (data: CharacterFormData & { campaignId: string; sheetData?: string }) => Promise<boolean>, onDelete?: (id: string) => void, trigger: React.ReactNode, campaignId: string, defaultCharacterName?: string, isLiveClient?: boolean }) => {
+const CharacterFormDialog = ({ character, onSave, onDelete, trigger, campaignId, defaultCharacterName, isLiveClient }: { character?: PlayerCharacter, onSave: (data: CharacterFormData & { campaignId: string; sheetData?: string; experiencePoints?: number }) => Promise<boolean>, onDelete?: (id: string) => void, trigger: React.ReactNode, campaignId: string, defaultCharacterName?: string, isLiveClient?: boolean }) => {
     const [isOpen, setIsOpen] = useState(false);
     const [isUploading, setIsUploading] = useState(false);
     const [showLibrary, setShowLibrary] = useState(false);
@@ -229,11 +230,18 @@ const CharacterFormDialog = ({ character, onSave, onDelete, trigger, campaignId,
     };
 
     const handleActualSubmit = async (values: CharacterFormData) => {
+        const targetLvl = Math.max(1, Math.min(20, Number(values.level) || 1));
+        const floorXp = DND5E_LEVEL_XP[targetLvl] ?? 0;
+        const resolvedXp = character?.id
+            ? Math.max(Number(character.experiencePoints ?? 0), floorXp)
+            : floorXp;
+
         let sheetDataPayload: string | undefined = undefined;
         if (!character?.id) {
             const templated = createDefaultSheetDataForClass(selectedTemplateId, {
                 ...values,
-                experiencePoints: 0,
+                level: targetLvl,
+                experiencePoints: resolvedXp,
             });
             templated.classLocked = true;
             if (values.class && values.class.trim()) {
@@ -243,6 +251,8 @@ const CharacterFormDialog = ({ character, onSave, onDelete, trigger, campaignId,
         }
         const success = await onSave({
             ...values,
+            level: targetLvl,
+            experiencePoints: resolvedXp,
             campaignId,
             ...(sheetDataPayload ? { sheetData: sheetDataPayload } : {}),
         });
@@ -775,8 +785,20 @@ export function PlayerCharactersDb({ campaignId, initialCharacters, compendia, o
                 </div>
             ) : (
             <Accordion type="multiple" value={expandedIds} onValueChange={setExpandedIds} className="grid gap-4 md:grid-cols-2">
-                {visibleCharacters.map((char: any) => (
-                    <AccordionItem key={char.id} value={char.id} className="border rounded-xl bg-card/40 overflow-hidden flex flex-col group hover:border-primary/50 transition-all border-border/50 relative">
+                {visibleCharacters.map((char: any) => {
+                    const resolved = resolvePcLevelAndXp(char);
+                    const pendingLvl = resolved.pendingLevelUp;
+                    return (
+                    <AccordionItem
+                        key={char.id}
+                        value={char.id}
+                        className={cn(
+                            "border rounded-xl bg-card/40 overflow-hidden flex flex-col group transition-all relative",
+                            pendingLvl
+                                ? "border-amber-400/70 shadow-[0_0_20px_-6px_rgba(245,158,11,0.4)] hover:border-amber-300"
+                                : "hover:border-primary/50 border-border/50"
+                        )}
+                    >
                         <div className="p-4 pb-2">
                             <div className="flex items-center gap-4">
                                 <div className="h-14 w-14 rounded-full overflow-hidden border bg-muted shrink-0 relative shadow-inner">
@@ -795,14 +817,26 @@ export function PlayerCharactersDb({ campaignId, initialCharacters, compendia, o
                                             <div className="flex-1 min-w-0">
                                                 <CardTitle className="font-headline text-xl text-primary truncate leading-tight">{char.name}</CardTitle>
                                                 <div className="flex flex-wrap gap-1 mt-1 items-center justify-start">
-                                                    <Badge variant="outline" className="text-[9px] h-auto py-0.5 px-2 leading-tight text-center">{char.race}</Badge>
-                                                    <Badge variant="secondary" className="text-[9px] h-auto py-0.5 px-2 uppercase leading-tight text-center">{char.class}</Badge>
+                                                    {char.race && <Badge variant="outline" className="text-[9px] h-auto py-0.5 px-2 leading-tight text-center">{char.race}</Badge>}
+                                                    {char.class && <Badge variant="secondary" className="text-[9px] h-auto py-0.5 px-2 uppercase leading-tight text-center">{char.class}</Badge>}
                                                     {char.archetype && (
                                                         <Badge variant="secondary" className="text-[9px] h-auto py-0.5 px-2 uppercase bg-primary/20 text-primary border-primary/30 leading-tight text-center">
                                                             {char.archetype}
                                                         </Badge>
                                                     )}
-                                                    <Badge variant="outline" className="text-[9px] h-auto py-0.5 px-2 leading-tight text-center">Liv. {char.level}</Badge>
+                                                    {pendingLvl ? (
+                                                        <Badge className="bg-gradient-to-r from-amber-400 to-yellow-300 text-stone-950 border-amber-200 text-[9px] h-auto py-0.5 px-2 font-extrabold leading-tight inline-flex items-center gap-1 shadow-sm">
+                                                            <Crown className="h-2.5 w-2.5" />
+                                                            <span>Liv. {pendingLvl.fromLevel}</span>
+                                                            <ArrowRight className="h-2.5 w-2.5" />
+                                                            <span>{resolved.level}</span>
+                                                        </Badge>
+                                                    ) : (
+                                                        <Badge variant="outline" className="text-[9px] h-auto py-0.5 px-2 leading-tight text-center">Liv. {resolved.level}</Badge>
+                                                    )}
+                                                    <Badge variant="outline" className="text-[9px] h-auto py-0.5 px-2 leading-tight text-center border-amber-500/30 text-amber-200 bg-amber-950/20">
+                                                        {resolved.xp.toLocaleString('it-IT')} PX
+                                                    </Badge>
                                                 </div>
                                             </div>
                                             <ChevronDown className="h-4 w-4 shrink-0 transition-transform duration-200 text-muted-foreground/50 group-data-[state=open]/trigger:rotate-180" />
@@ -859,13 +893,20 @@ export function PlayerCharactersDb({ campaignId, initialCharacters, compendia, o
                                         e.stopPropagation();
                                         setSelectedSheetCharId(char.id);
                                     }}
-                                    className="w-full h-8 px-2.5 text-xs font-semibold gap-1.5 border-emerald-600/40 text-emerald-300 bg-emerald-950/40 hover:bg-emerald-900/60 hover:text-emerald-100 justify-center shadow-sm"
+                                    className={cn(
+                                        "w-full h-8 px-2.5 text-xs font-semibold gap-1.5 justify-center shadow-sm",
+                                        pendingLvl
+                                            ? "border-amber-400/70 text-amber-200 bg-amber-950/50 hover:bg-amber-900/60 hover:text-amber-100"
+                                            : "border-emerald-600/40 text-emerald-300 bg-emerald-950/40 hover:bg-emerald-900/60 hover:text-emerald-100"
+                                    )}
                                 >
                                     <ClassTemplateIcon
                                         iconName={getClassTemplateById(undefined, char.class).iconName}
                                         className="h-3.5 w-3.5 shrink-0"
                                     />
-                                    <span>Scheda Completa</span>
+                                    <span>
+                                        {pendingLvl ? `Scheda Completa · Aggiorna al Liv. ${resolved.level}!` : 'Scheda Completa'}
+                                    </span>
                                 </Button>
                             </div>
                         </div>
@@ -944,7 +985,8 @@ export function PlayerCharactersDb({ campaignId, initialCharacters, compendia, o
                             </div>
                         </AccordionContent>
                     </AccordionItem>
-                ))}
+                    );
+                })}
             </Accordion>
             )}
 

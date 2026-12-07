@@ -13,11 +13,13 @@ import {
   applyClassTemplateToSheet,
   createDefaultSheetDataForClass,
   getClassTemplateById,
+  getLevelUpExplanation,
   inferFeatureLevel,
   materializeClassFeatures,
   syncRangerFeaturesFromList,
   type ClassTemplate,
 } from '@/lib/class-templates';
+import { DND5E_LEVEL_XP, resolvePcLevelAndXp } from '@/lib/dnd5e-xp';
 import {
   ClassSelectionScreen,
   ClassTemplateIcon,
@@ -60,6 +62,9 @@ import {
   Lock,
   Swords,
   Printer,
+  Crown,
+  ArrowRight,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   AlertDialog,
@@ -71,6 +76,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Badge } from '@/components/ui/badge';
 import { cn, scheduleScrollToTop } from '@/lib/utils';
 
 function decrementChargeString(raw?: string | null): string {
@@ -168,6 +182,8 @@ function buildSheetDataFromCharacter(
   character?: PlayerCharacter | null,
   fallbackName?: string
 ): RangerSheetData {
+  const resolved = resolvePcLevelAndXp(character);
+
   if (character?.sheetData) {
     try {
       const parsed = JSON.parse(character.sheetData);
@@ -176,11 +192,29 @@ function buildSheetDataFromCharacter(
           parsed.classTemplateId,
           parsed.header.className || character.class
         );
-        const defaults = createDefaultSheetDataForClass(resolvedTemplate.id, character);
+        const defaults = createDefaultSheetDataForClass(resolvedTemplate.id, {
+          ...character,
+          level: resolved.level,
+          experiencePoints: resolved.xp,
+        });
+        const prevHeaderLevel = Number(parsed.header.level) || 0;
+        const effectivePending =
+          resolved.pendingLevelUp ||
+          (prevHeaderLevel > 0 && resolved.level > prevHeaderLevel
+            ? { fromLevel: prevHeaderLevel, toLevel: resolved.level }
+            : null);
+
         return {
           ...defaults,
           ...parsed,
           classTemplateId: parsed.classTemplateId || resolvedTemplate.id,
+          proficiencyBonus: calcProficiencyBonus(resolved.level),
+          pendingLevelUp: effectivePending,
+          hitDice: {
+            ...defaults.hitDice,
+            ...(parsed.hitDice || {}),
+            total: Math.max(Number(parsed.hitDice?.total || 0), resolved.level),
+          },
           header: {
             ...defaults.header,
             ...parsed.header,
@@ -188,11 +222,8 @@ function buildSheetDataFromCharacter(
             species: parsed.header.species || character.race || '',
             specialization: parsed.header.specialization || character.archetype || '',
             background: parsed.header.background || character.background || '',
-            level: Number(parsed.header.level ?? character.level ?? 1) || 1,
-            xp:
-              parsed.header.xp !== undefined && parsed.header.xp !== ''
-                ? String(parsed.header.xp)
-                : String(character.experiencePoints ?? 0),
+            level: resolved.level,
+            xp: String(resolved.xp),
           },
           appearance: {
             ...defaults.appearance,
@@ -206,10 +237,18 @@ function buildSheetDataFromCharacter(
     }
   }
   const tpl = getClassTemplateById(undefined, character?.class);
-  return createDefaultSheetDataForClass(
+  const built = createDefaultSheetDataForClass(
     tpl.id,
-    character || (fallbackName ? { name: fallbackName } : undefined)
+    character
+      ? { ...character, level: resolved.level, experiencePoints: resolved.xp }
+      : fallbackName
+        ? { name: fallbackName }
+        : undefined
   );
+  if (resolved.pendingLevelUp) {
+    built.pendingLevelUp = resolved.pendingLevelUp;
+  }
+  return built;
 }
 
 interface UnifiedCharacterSheetProps {
@@ -286,12 +325,29 @@ export function UnifiedCharacterSheet({
     () => !character?.id && !character?.sheetData
   );
   const [showFirstSaveLockDialog, setShowFirstSaveLockDialog] = useState(false);
+  const [showLevelUpPopup, setShowLevelUpPopup] = useState(false);
+  const lastShownPendingKeyRef = useRef<string>('');
 
   const isClassLocked = Boolean(character?.id || data.classLocked);
 
   useEffect(() => {
     isDirtyRef.current = isDirty;
   }, [isDirty]);
+
+  useEffect(() => {
+    if (needsClassSelection) return;
+    const p = data.pendingLevelUp;
+    if (p && p.toLevel > p.fromLevel) {
+      const key = `${character?.id || '__new__'}:${p.fromLevel}->${p.toLevel}:${p.updatedAt || ''}`;
+      if (lastShownPendingKeyRef.current !== key) {
+        lastShownPendingKeyRef.current = key;
+        setShowLevelUpPopup(true);
+      }
+    } else {
+      lastShownPendingKeyRef.current = '';
+      setShowLevelUpPopup(false);
+    }
+  }, [character?.id, data.pendingLevelUp, needsClassSelection]);
 
   // Forza lo scroll sempre all'inizio della pagina quando si apre una scheda, si cambia PG, classe o scheda
   useEffect(() => {
@@ -629,6 +685,16 @@ export function UnifiedCharacterSheet({
       ? data.spellcasting.spellAttackBonusOverride
       : formatMod(pb + spellMod);
 
+  const levelUpExplanation = data.pendingLevelUp
+    ? getLevelUpExplanation({
+        className: data.header.className || character?.class,
+        classTemplateId: data.classTemplateId,
+        fromLevel: data.pendingLevelUp.fromLevel,
+        toLevel: data.pendingLevelUp.toLevel,
+        constitution: data.stats.constitution,
+      })
+    : null;
+
   const featuresList = materializeClassFeatures(data);
 
   const updateFeaturesList = (nextFeatures: SheetFeatureItem[]) => {
@@ -753,12 +819,22 @@ export function UnifiedCharacterSheet({
         (typeof window !== 'undefined' ? localStorage.getItem('dnd_device_id') || undefined : undefined);
       const isPlayer = isPlayerMode();
       const shouldLockClass = Boolean(lockClass || isClassLocked);
+      const resolvedSaveLevel = Math.max(1, Math.min(20, Number(data.header.level) || character?.level || 1));
+      const resolvedSaveXp = Math.max(
+        parseInt(data.header.xp, 10) || 0,
+        Number(character?.experiencePoints ?? 0),
+        DND5E_LEVEL_XP[resolvedSaveLevel] ?? 0
+      );
       const serializedSheet = JSON.stringify({
         ...data,
         ...(shouldLockClass ? { classLocked: true } : {}),
+        pendingLevelUp: null,
+        proficiencyBonus: calcProficiencyBonus(resolvedSaveLevel),
         header: {
           ...data.header,
           characterName: resolvedName,
+          level: resolvedSaveLevel,
+          xp: String(resolvedSaveXp),
         },
       });
 
@@ -770,7 +846,7 @@ export function UnifiedCharacterSheet({
         race: data.header.species || character?.race || null,
         class: data.header.className || character?.class || 'Ranger',
         archetype: data.header.specialization || character?.archetype || null,
-        level: Number(data.header.level) || character?.level || 1,
+        level: resolvedSaveLevel,
         hitPoints: Number(data.hp.max) || character?.hitPoints || 10,
         armorClass: Number(data.armorClass) || character?.armorClass || 10,
         strength: Number(data.stats.strength),
@@ -782,7 +858,7 @@ export function UnifiedCharacterSheet({
         background: data.header.background || character?.background || null,
         traits: data.personality?.traits || data.traitsNotes || character?.traits || null,
         imageUrl: data.appearance?.portraitUrl || character?.imageUrl || null,
-        experiencePoints: parseInt(data.header.xp, 10) || character?.experiencePoints || 0,
+        experiencePoints: resolvedSaveXp,
         sheetData: serializedSheet,
         ...(isPlayer || isClientConnected
           ? { ownerDeviceId: character?.ownerDeviceId || devId }
@@ -795,13 +871,19 @@ export function UnifiedCharacterSheet({
 
       if (res && res.success) {
         const savedId = (res as any)?.data?.id || character?.id;
-        if (shouldLockClass) {
-          setData((prev) => ({
-            ...prev,
-            classLocked: true,
-            header: { ...prev.header, characterName: resolvedName },
-          }));
-        }
+        setData((prev) => ({
+          ...prev,
+          ...(shouldLockClass ? { classLocked: true } : {}),
+          pendingLevelUp: null,
+          proficiencyBonus: calcProficiencyBonus(resolvedSaveLevel),
+          header: {
+            ...prev.header,
+            characterName: resolvedName,
+            level: resolvedSaveLevel,
+            xp: String(resolvedSaveXp),
+          },
+        }));
+        setShowLevelUpPopup(false);
         setSaveSuccess(true);
         setIsDirty(false);
         setHasExternalUpdate(false);
@@ -1084,6 +1166,36 @@ export function UnifiedCharacterSheet({
               className="h-7 text-xs gap-1 border-amber-500/50 text-amber-200 hover:bg-amber-900/50"
             >
               <RefreshCw className="h-3 w-3" /> Carica ultima versione
+            </Button>
+          </div>
+        )}
+
+        {/* Banner dorato persistente quando c'è un passaggio di livello da applicare */}
+        {data.pendingLevelUp && (
+          <div className="rounded-lg border border-amber-400/70 bg-gradient-to-r from-amber-500/20 via-yellow-500/15 to-amber-500/20 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs shadow-[0_0_20px_-6px_rgba(245,158,11,0.45)]">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Crown className="h-4 w-4 text-amber-300 shrink-0" />
+              <div className="inline-flex items-center gap-1.5 shrink-0">
+                <span className="rounded px-1.5 py-0.5 text-[11px] font-bold bg-amber-500/25 text-amber-200 border border-amber-400/50">
+                  Liv. {data.pendingLevelUp.fromLevel}
+                </span>
+                <ArrowRight className="h-3.5 w-3.5 text-amber-300" />
+                <span className="rounded px-1.5 py-0.5 text-[11px] font-extrabold bg-gradient-to-r from-amber-400 to-yellow-300 text-stone-950">
+                  Liv. {data.pendingLevelUp.toLevel}
+                </span>
+              </div>
+              <span className="text-amber-100 font-medium">
+                Passaggio di livello! Aggiorna PF, privilegi e incantesimi sulla scheda e clicca Salva.
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setShowLevelUpPopup(true)}
+              className="h-7 text-xs gap-1.5 bg-amber-400 hover:bg-amber-300 text-stone-950 font-bold shrink-0"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Vedi Novità Liv. {data.pendingLevelUp.toLevel}
             </Button>
           </div>
         )}
@@ -4512,6 +4624,178 @@ export function UnifiedCharacterSheet({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Popup dorato di Passaggio di Livello con spiegazione dettagliata dei benefici */}
+      <Dialog open={showLevelUpPopup && Boolean(levelUpExplanation)} onOpenChange={setShowLevelUpPopup}>
+        <DialogContent className="w-[calc(100%-1.5rem)] max-w-2xl max-h-[90vh] overflow-hidden flex flex-col p-0 border-amber-400/70 bg-stone-950/95 text-stone-100 shadow-[0_0_50px_-10px_rgba(245,158,11,0.5)]">
+          {levelUpExplanation && (
+            <>
+              <DialogHeader className="p-5 pb-4 border-b border-amber-500/30 bg-gradient-to-r from-amber-500/20 via-yellow-500/10 to-amber-600/20 text-left space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="h-10 w-10 rounded-full bg-gradient-to-br from-amber-300 via-amber-500 to-yellow-600 text-stone-950 flex items-center justify-center shadow-lg shrink-0">
+                      <Crown className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <DialogTitle className="font-headline text-xl sm:text-2xl text-amber-200 tracking-wide">
+                        Nuovo Livello Raggiunto!
+                      </DialogTitle>
+                      <DialogDescription className="text-xs text-amber-100/80">
+                        {data.header.characterName || character?.name || 'Eroe'} • {levelUpExplanation.classLabel}
+                      </DialogDescription>
+                    </div>
+                  </div>
+
+                  {/* Grafica dorata: Livello precedente -> freccia -> Nuovo livello */}
+                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/45 border border-amber-400/50 shadow-inner">
+                    <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-bold bg-amber-500/25 text-amber-200 border border-amber-400/60">
+                      Liv. {levelUpExplanation.fromLevel}
+                    </span>
+                    <ArrowRight className="h-4 w-4 text-amber-300" />
+                    <span className="inline-flex items-center rounded-md px-2.5 py-0.5 text-sm font-black bg-gradient-to-r from-amber-400 to-yellow-300 text-stone-950 shadow-sm">
+                      Liv. {levelUpExplanation.toLevel}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-amber-400/40 bg-amber-950/40 px-3 py-2 text-xs text-amber-100 leading-relaxed">
+                  Il tuo personaggio ha accumulato abbastanza PX per salire al{' '}
+                  <strong className="text-amber-300">{levelUpExplanation.toLevel}° livello</strong>!{' '}
+                  Ti invitiamo ad aggiornare la tua scheda seguendo il riepilogo qui sotto e poi a premere{' '}
+                  <strong className="text-amber-300">Salva Scheda</strong>.
+                </div>
+              </DialogHeader>
+
+              <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                {/* Punti Ferita e Dadi Vita */}
+                <div className="rounded-xl border border-rose-500/30 bg-rose-950/20 p-3.5 space-y-1.5">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-rose-300">
+                    <Heart className="h-4 w-4 text-rose-400" />
+                    <span>Punti Ferita &amp; Dadi Vita ({levelUpExplanation.hitDie})</span>
+                  </div>
+                  <p className="text-xs sm:text-sm text-stone-200 leading-relaxed">
+                    {levelUpExplanation.hpTip}
+                  </p>
+                </div>
+
+                {/* Bonus Competenza, ASI/Talenti & Progressione Classe */}
+                {levelUpExplanation.scalingImprovements.length > 0 && (
+                  <div className="rounded-xl border border-amber-500/35 bg-amber-950/20 p-3.5 space-y-2">
+                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
+                      <Sparkles className="h-4 w-4 text-amber-400" />
+                      <span>Miglioramenti &amp; Progressione</span>
+                    </div>
+                    <ul className="space-y-1.5">
+                      {levelUpExplanation.scalingImprovements.map((item, idx) => (
+                        <li key={idx} className="text-xs sm:text-sm text-stone-200 leading-relaxed flex items-start gap-2">
+                          <span className="text-amber-400 font-bold mt-0.5">•</span>
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Nuovi Privilegi di Classe / Sottoclasse */}
+                {levelUpExplanation.unlockedFeatures.length > 0 && (
+                  <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/20 p-3.5 space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-300">
+                      <Shield className="h-4 w-4 text-emerald-400" />
+                      <span>Nuovi Privilegi Sbloccati ({levelUpExplanation.unlockedFeatures.length})</span>
+                    </div>
+                    <div className="space-y-2.5">
+                      {levelUpExplanation.unlockedFeatures.map((feat) => (
+                        <div
+                          key={feat.id}
+                          className="rounded-lg border border-emerald-500/25 bg-black/30 p-2.5 space-y-1"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs sm:text-sm font-bold text-emerald-200">
+                              {feat.title}
+                            </span>
+                            {feat.badge && (
+                              <Badge variant="outline" className="text-[10px] border-emerald-500/40 text-emerald-300 bg-emerald-950/40">
+                                {feat.badge}
+                              </Badge>
+                            )}
+                          </div>
+                          {feat.description ? (
+                            <p className="text-xs text-stone-300 leading-relaxed whitespace-pre-line">
+                              {feat.description}
+                            </p>
+                          ) : (
+                            <p className="text-xs text-stone-400 italic">
+                              Consulta la tua sottoclasse o i privilegi di livello {feat.level} nella sezione Privilegi.
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Incantesimi & Slot */}
+                {levelUpExplanation.spellcastingSummary.length > 0 && (
+                  <div className="rounded-xl border border-indigo-500/35 bg-indigo-950/20 p-3.5 space-y-2">
+                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-300">
+                      <BookOpen className="h-4 w-4 text-indigo-400" />
+                      <span>Incantesimi &amp; Slot</span>
+                    </div>
+                    <ul className="space-y-1.5">
+                      {levelUpExplanation.spellcastingSummary.map((item, idx) => (
+                        <li key={idx} className="text-xs sm:text-sm text-stone-200 leading-relaxed flex items-start gap-2">
+                          <span className="text-indigo-400 font-bold mt-0.5">•</span>
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Checklist Rapida */}
+                <div className="rounded-xl border border-stone-700/70 bg-stone-900/60 p-3.5 space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-stone-300">
+                    <CheckCircle2 className="h-4 w-4 text-amber-400" />
+                    <span>Cosa aggiornare nella scheda</span>
+                  </div>
+                  <ul className="space-y-1.5">
+                    {levelUpExplanation.checklist.map((step, idx) => (
+                      <li key={idx} className="text-xs text-stone-300 leading-relaxed flex items-start gap-2">
+                        <span className="text-amber-400 font-mono text-[11px] font-bold">{idx + 1}.</span>
+                        <span>{step}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+
+              <DialogFooter className="p-4 border-t border-amber-500/30 bg-stone-900/90 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setShowLevelUpPopup(false);
+                    void performSave(false);
+                  }}
+                  disabled={isSaving}
+                  className="text-xs border-amber-500/40 text-amber-200 hover:bg-amber-950/60"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
+                  Scheda già aggiornata (Salva)
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => setShowLevelUpPopup(false)}
+                  className="text-xs font-bold bg-gradient-to-r from-amber-400 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-stone-950 shadow-md"
+                >
+                  <Sparkles className="h-3.5 w-3.5 mr-1.5" />
+                  Aggiorna ora la scheda
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

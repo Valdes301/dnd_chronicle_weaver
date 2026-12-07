@@ -102,12 +102,12 @@ function SpellFormDialog({ spell, campaignId, trigger, onSave }: { spell?: Parti
     return (
         <Dialog open={isOpen} onOpenChange={setIsOpen}>
             <DialogTrigger asChild>{trigger}</DialogTrigger>
-            <DialogContent className="grid grid-rows-[auto_1fr_auto] max-h-[90vh] p-0">
-                <DialogHeader className="p-6 pb-4">
+            <DialogContent className="grid grid-rows-[auto_1fr_auto] max-h-[92dvh] p-0 overflow-hidden">
+                <DialogHeader className="shrink-0 p-6 pb-4">
                     <DialogTitle>{spell?.id ? 'Modifica Incantesimo' : 'Nuovo Incantesimo'}</DialogTitle>
                     <DialogDescription>Inserisci i dettagli del tuo incantesimo personalizzato.</DialogDescription>
                 </DialogHeader>
-                <ScrollArea className="px-6 border-y">
+                <div className="min-h-0 overflow-y-auto overscroll-contain px-6 border-y" style={{ WebkitOverflowScrolling: 'touch' }}>
                     <Form {...form}>
                         <form id={formId} onSubmit={form.handleSubmit(handleSubmit)} className="space-y-2 py-4">
                             <FormField control={form.control} name="name" render={({ field }) => (<FormItem><FormLabel>Nome</FormLabel><FormControl><Input {...field} value={field.value ?? ''} /></FormControl><FormMessage /></FormItem>)} />
@@ -121,8 +121,8 @@ function SpellFormDialog({ spell, campaignId, trigger, onSave }: { spell?: Parti
                             <FormField control={form.control} name="description" render={({ field }) => (<FormItem><FormLabel>Descrizione</FormLabel><FormControl><Textarea className="min-h-[100px]" {...field} value={field.value ?? ''} /></FormControl><FormMessage /></FormItem>)} />
                         </form>
                     </Form>
-                </ScrollArea>
-                <DialogFooter className="p-6 pt-4">
+                </div>
+                <DialogFooter className="shrink-0 p-6 pt-4">
                     <Button type="button" variant="ghost" onClick={() => setIsOpen(false)}>Annulla</Button>
                     <Button type="submit" form={formId} disabled={form.formState.isSubmitting}>{form.formState.isSubmitting ? 'Salvataggio...' : 'Salva'}</Button>
                 </DialogFooter>

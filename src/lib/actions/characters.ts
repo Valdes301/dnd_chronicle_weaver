@@ -25,7 +25,8 @@ import { formatNarrativeText, formatTitleOrTag, sanitizeMonsterType, cleanAiHall
 import { extractBaseName, normalizeCompendiumName, actionResponse } from '@/lib/utils';
 import { logAiError } from '@/lib/ai-logger';
 import type { Session, CampaignWithRelations, Campaign, MagicItem, Monster, PlayerCharacter, Spell, Skill, LetterPreset, Shop, WorldLocation, Npc, NpcDetails, Combat, CombatDetails, GenerateCombatInput, GenerateNpcInput, GenerateShopInput, GenerateLocationInput, Reward, GenerateTreasureInput, CharacterEvent, StoryArc, HomebrewRule, ApiStats, LoreEntry, LoreVersion, GranularQuestConfig, PcXpAward, ExistenceConflictResult, BulkImportPayload } from '@/lib/types';
-import { getLevelFromXp } from '@/lib/dnd5e-xp';
+import { DND5E_LEVEL_XP, getLevelFromXp } from '@/lib/dnd5e-xp';
+import { calcProficiencyBonus } from '@/lib/character-sheet-types';
 import { randomUUID } from 'crypto';
 import { getBaseMonsters, getBaseItems, getBaseSpells, getBaseSkills } from '@/lib/compendium-data';
 import fs from 'fs';
@@ -63,23 +64,104 @@ export async function savePlayerCharacter(pc: any) {
         }
         
         let existingOwnerDeviceId: string | null = null;
+        let existingRow: { imageUrl: string; ownerDeviceId?: string | null; experiencePoints?: number | null; sheetData?: string | null; level?: number | null } | undefined;
         if (pc.id) {
-            const existing = db.prepare("SELECT imageUrl, ownerDeviceId FROM PlayerCharacter WHERE id = ?").get(pc.id) as { imageUrl: string; ownerDeviceId?: string | null } | undefined;
-            if (existing) {
-                existingOwnerDeviceId = existing.ownerDeviceId || null;
-                if (existing.imageUrl && existing.imageUrl !== finalImageUrl) {
-                    deleteAssetFile(existing.imageUrl);
+            existingRow = db.prepare("SELECT imageUrl, ownerDeviceId, experiencePoints, sheetData, level FROM PlayerCharacter WHERE id = ?").get(pc.id) as any;
+            if (existingRow) {
+                existingOwnerDeviceId = existingRow.ownerDeviceId || null;
+                if (existingRow.imageUrl && existingRow.imageUrl !== finalImageUrl) {
+                    deleteAssetFile(existingRow.imageUrl);
                 }
             }
         }
 
         const resolvedOwnerDeviceId = pc.ownerDeviceId !== undefined ? (pc.ownerDeviceId || null) : existingOwnerDeviceId;
+        const resolvedLevel = Math.max(1, Math.min(20, Number(pc.level ?? existingRow?.level ?? 1) || 1));
+        const rawIncomingXp =
+            pc.experiencePoints !== undefined && pc.experiencePoints !== null
+                ? Number(pc.experiencePoints)
+                : Number(existingRow?.experiencePoints ?? 0);
+        const resolvedXp = Math.max(
+            Number.isFinite(rawIncomingXp) ? rawIncomingXp : 0,
+            DND5E_LEVEL_XP[resolvedLevel] ?? 0
+        );
+        const syncedLevel = Math.max(resolvedLevel, getLevelFromXp(resolvedXp));
 
         const cols = getTableCols('PlayerCharacter');
-        const sheetDataStr = pc.sheetData !== undefined 
-            ? (typeof pc.sheetData === 'object' && pc.sheetData !== null ? JSON.stringify(pc.sheetData) : pc.sheetData) 
-            : null;
-        const d: Record<string, any> = { id, campaignId: pc.campaignId, name: formattedName, race: pc.race ?? null, class: pc.class ?? null, archetype: pc.archetype ?? null, level: pc.level ?? null, hitPoints: pc.hitPoints ?? null, armorClass: pc.armorClass ?? null, strength: pc.strength ?? null, dexterity: pc.dexterity ?? null, constitution: pc.constitution ?? null, intelligence: pc.intelligence ?? null, wisdom: pc.wisdom ?? null, charisma: pc.charisma ?? null, background: pc.background ?? null, imageUrl: finalImageUrl, spells: pc.spells ?? null, traits: pc.traits ?? null, ideals: pc.ideals ?? null, bonds: pc.bonds ?? null, flaws: pc.flaws ?? null, sheetData: sheetDataStr, ownerDeviceId: resolvedOwnerDeviceId, createdAt: pc.createdAt || now, updatedAt: now };
+        let sheetDataStr: string | null = null;
+        if (pc.sheetData !== undefined) {
+            if (typeof pc.sheetData === 'object' && pc.sheetData !== null) {
+                const obj = { ...pc.sheetData };
+                if (obj.header) {
+                    obj.header = { ...obj.header, level: syncedLevel, xp: String(resolvedXp) };
+                }
+                sheetDataStr = JSON.stringify(obj);
+            } else if (typeof pc.sheetData === 'string' && pc.sheetData.trim()) {
+                try {
+                    const obj = JSON.parse(pc.sheetData);
+                    if (obj && typeof obj === 'object') {
+                        if (!obj.header) obj.header = {};
+                        obj.header.level = syncedLevel;
+                        obj.header.xp = String(resolvedXp);
+                        sheetDataStr = JSON.stringify(obj);
+                    } else {
+                        sheetDataStr = pc.sheetData;
+                    }
+                } catch {
+                    sheetDataStr = pc.sheetData;
+                }
+            } else {
+                sheetDataStr = pc.sheetData ?? null;
+            }
+        } else if (existingRow?.sheetData) {
+            try {
+                const parsed = JSON.parse(existingRow.sheetData);
+                if (parsed && typeof parsed === 'object') {
+                    if (!parsed.header) parsed.header = {};
+                    parsed.header.characterName = formattedName;
+                    if (pc.race !== undefined) parsed.header.species = pc.race ?? '';
+                    if (pc.class !== undefined && pc.class) parsed.header.className = String(pc.class).toUpperCase();
+                    if (pc.archetype !== undefined) parsed.header.specialization = pc.archetype ?? '';
+                    if (pc.background !== undefined) parsed.header.background = pc.background ?? '';
+                    parsed.header.level = syncedLevel;
+                    parsed.header.xp = String(resolvedXp);
+                    parsed.proficiencyBonus = calcProficiencyBonus(syncedLevel);
+                    if (pc.hitPoints !== undefined && pc.hitPoints !== null) {
+                        if (!parsed.hp) parsed.hp = { max: pc.hitPoints, current: pc.hitPoints, temp: 0, conditions: '' };
+                        else parsed.hp.max = pc.hitPoints;
+                    }
+                    if (pc.armorClass !== undefined && pc.armorClass !== null) {
+                        parsed.armorClass = pc.armorClass;
+                    }
+                    if (parsed.stats) {
+                        if (pc.strength !== undefined && pc.strength !== null) parsed.stats.strength = pc.strength;
+                        if (pc.dexterity !== undefined && pc.dexterity !== null) parsed.stats.dexterity = pc.dexterity;
+                        if (pc.constitution !== undefined && pc.constitution !== null) parsed.stats.constitution = pc.constitution;
+                        if (pc.intelligence !== undefined && pc.intelligence !== null) parsed.stats.intelligence = pc.intelligence;
+                        if (pc.wisdom !== undefined && pc.wisdom !== null) parsed.stats.wisdom = pc.wisdom;
+                        if (pc.charisma !== undefined && pc.charisma !== null) parsed.stats.charisma = pc.charisma;
+                    }
+                    if (finalImageUrl && parsed.appearance) {
+                        parsed.appearance.portraitUrl = finalImageUrl;
+                    }
+                    const prevLevel = Number(existingRow.level ?? 1) || 1;
+                    if (syncedLevel > prevLevel) {
+                        parsed.pendingLevelUp = {
+                            fromLevel: parsed.pendingLevelUp?.fromLevel ?? prevLevel,
+                            toLevel: syncedLevel,
+                            updatedAt: now,
+                        };
+                    }
+                    sheetDataStr = JSON.stringify(parsed);
+                } else {
+                    sheetDataStr = existingRow.sheetData;
+                }
+            } catch {
+                sheetDataStr = existingRow.sheetData;
+            }
+        }
+
+        const d: Record<string, any> = { id, campaignId: pc.campaignId, name: formattedName, race: pc.race ?? null, class: pc.class ?? null, archetype: pc.archetype ?? null, level: syncedLevel, hitPoints: pc.hitPoints ?? null, armorClass: pc.armorClass ?? null, strength: pc.strength ?? null, dexterity: pc.dexterity ?? null, constitution: pc.constitution ?? null, intelligence: pc.intelligence ?? null, wisdom: pc.wisdom ?? null, charisma: pc.charisma ?? null, background: pc.background ?? null, imageUrl: finalImageUrl, spells: pc.spells ?? null, traits: pc.traits ?? null, ideals: pc.ideals ?? null, bonds: pc.bonds ?? null, flaws: pc.flaws ?? null, experiencePoints: resolvedXp, sheetData: sheetDataStr, ownerDeviceId: resolvedOwnerDeviceId, createdAt: pc.createdAt || now, updatedAt: now };
         const insertCols = Object.keys(d).filter(c => cols.includes(c.toLowerCase()));
         const placeholders = insertCols.map(() => '?').join(',');
         const updateSet = insertCols.filter(c => !['id', 'campaignid', 'createdat'].includes(c.toLowerCase())).map(c => `${c}=excluded.${c}`).join(', ');
@@ -97,7 +179,7 @@ export async function savePlayerCharacter(pc: any) {
             } catch {}
         }
 
-        return actionResponse({ id, imageUrl: finalImageUrl, ownerDeviceId: resolvedOwnerDeviceId });
+        return actionResponse({ id, imageUrl: finalImageUrl, ownerDeviceId: resolvedOwnerDeviceId, level: syncedLevel, experiencePoints: resolvedXp });
     } catch (e: any) { 
         return actionResponse(null, e.message); 
     }

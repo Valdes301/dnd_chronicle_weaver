@@ -695,7 +695,7 @@ export function ManualeDb({ campaignId }: ManualeDbProps) {
 
       {/* MODALE AGGIUNGI / MODIFICA REGOLA */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-2xl max-h-[92dvh] overflow-y-auto overscroll-contain">
           <DialogHeader>
             <DialogTitle className="font-cinzel text-lg">
               {editId ? "Modifica Regola di Gioco" : "Nuova Regola di Gioco"}

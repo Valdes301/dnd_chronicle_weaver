@@ -15,7 +15,10 @@ import {
   Flame, 
   Pencil, 
   ChevronsUpDown,
+  Crown,
+  ArrowRight,
 } from 'lucide-react';
+import { resolvePcLevelAndXp } from '@/lib/dnd5e-xp';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -41,41 +44,14 @@ import {
 } from '@/lib/background-storage';
 import { isPlayerMode } from '@/lib/pin-storage';
 
-// Tabella di riferimento EXP per Livello D&D 5e
-const LEVEL_XP_TABLE: Record<number, number> = {
-  1: 0,
-  2: 300,
-  3: 900,
-  4: 2700,
-  5: 6500,
-  6: 14000,
-  7: 23000,
-  8: 34000,
-  9: 48000,
-  10: 64000,
-  11: 85000,
-  12: 100000,
-  13: 120000,
-  14: 140000,
-  15: 165000,
-  16: 195000,
-  17: 225000,
-  18: 265000,
-  19: 305000,
-  20: 355000,
-};
-
 const HubCharacterCard = memo(function HubCharacterCard({
   pc,
-  totalSessionXp,
   onSelect,
 }: {
   pc: PlayerCharacter;
-  totalSessionXp: number;
   onSelect: () => void;
 }) {
-  const charLevel = pc.level || 1;
-  const charXp = totalSessionXp > 0 ? totalSessionXp : (LEVEL_XP_TABLE[charLevel] || 0);
+  const { level: charLevel, xp: charXp, pendingLevelUp } = resolvePcLevelAndXp(pc);
   const charHp = pc.hitPoints ?? 10;
 
   return (
@@ -84,7 +60,11 @@ const HubCharacterCard = memo(function HubCharacterCard({
       role="button"
       tabIndex={0}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onSelect(); }}
-      className="group relative rounded-xl p-4 pt-5 bg-card/80 backdrop-blur-md border border-border/80 hover:border-primary/60 transition-all duration-300 hover:shadow-2xl hover:shadow-black/60 hover:-translate-y-1 cursor-pointer flex flex-col justify-between overflow-visible shadow-lg"
+      className={`group relative rounded-xl p-4 pt-5 bg-card/80 backdrop-blur-md border transition-all duration-300 hover:shadow-2xl hover:shadow-black/60 hover:-translate-y-1 cursor-pointer flex flex-col justify-between overflow-visible shadow-lg ${
+        pendingLevelUp
+          ? 'border-amber-400/70 hover:border-amber-300 shadow-[0_0_20px_-6px_rgba(245,158,11,0.4)]'
+          : 'border-border/80 hover:border-primary/60'
+      }`}
     >
       {/* Spilla / Chiodo da bacheca in ottone dorato */}
       <div className="absolute -top-2.5 left-1/2 -translate-x-1/2 w-4 h-4 rounded-full bg-gradient-to-br from-amber-200 via-amber-600 to-amber-950 border border-amber-900/90 shadow-md z-20 flex items-center justify-center">
@@ -117,15 +97,29 @@ const HubCharacterCard = memo(function HubCharacterCard({
             {pc.name}
           </h4>
           <div className="flex flex-wrap gap-1 items-center">
-            <Badge variant="outline" className="bg-primary/10 text-primary border-primary/30 text-[11px] font-semibold px-2 py-0">
-              Liv. {charLevel}
-            </Badge>
+            {pendingLevelUp ? (
+              <Badge className="bg-gradient-to-r from-amber-400 to-yellow-300 text-stone-950 border-amber-200 text-[11px] font-extrabold px-2 py-0 inline-flex items-center gap-1 shadow-sm">
+                <Crown className="h-3 w-3" />
+                <span>Liv. {pendingLevelUp.fromLevel}</span>
+                <ArrowRight className="h-3 w-3" />
+                <span>{charLevel}</span>
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="bg-primary/10 text-primary border-primary/30 text-[11px] font-semibold px-2 py-0">
+                Liv. {charLevel}
+              </Badge>
+            )}
             {(pc.class || pc.race) && (
               <span className="text-[11px] text-muted-foreground truncate max-w-[120px]">
                 {[pc.race, pc.class].filter(Boolean).join(' ')}
               </span>
             )}
           </div>
+          {pendingLevelUp && (
+            <p className="text-[10px] text-amber-300 font-semibold">
+              Aggiorna la scheda per il nuovo livello!
+            </p>
+          )}
         </div>
       </div>
 
@@ -239,13 +233,6 @@ export function CampaignHub({
     window.addEventListener('dnd-player-mode-changed', handlePlayerModeChange);
     return () => window.removeEventListener('dnd-player-mode-changed', handlePlayerModeChange);
   }, []);
-
-  // Calcolo dell'EXP totale distribuito nelle sessioni confermate/giocate
-  const totalSessionXp = useMemo(() => {
-    return sessions
-      .filter(s => !s.is_archived)
-      .reduce((acc, s) => acc + (s.xp_award || 0), 0);
-  }, [sessions]);
 
   // Sessioni giocate (ordinate per numero sessione)
   const playedSessions = useMemo(() => {
@@ -466,7 +453,6 @@ export function CampaignHub({
               <HubCharacterCard 
                 key={pc.id}
                 pc={pc}
-                totalSessionXp={totalSessionXp}
                 onSelect={handleOpenCharacters}
               />
             ))}

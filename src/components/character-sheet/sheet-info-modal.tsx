@@ -14,7 +14,6 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { MarkdownRenderer } from '@/components/ui/markdown-renderer';
 import type { SystemRule } from '@/components/manuale-db';
 import type { Armor, MagicItem, Skill, Spell, TechType, Weapon } from '@/lib/types';
@@ -585,8 +584,8 @@ export function SheetInfoModal({
         }
       }}
     >
-      <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col p-0 overflow-hidden border-primary/30">
-        <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 text-left">
+      <DialogContent className="sm:max-w-2xl max-h-[92dvh] flex flex-col p-0 overflow-hidden border-primary/30">
+        <DialogHeader className="shrink-0 p-4 sm:p-5 border-b bg-muted/20 text-left">
           <div className="flex items-start justify-between gap-3 pr-6">
             <div className="space-y-1 min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -650,7 +649,10 @@ export function SheetInfoModal({
           </div>
         </DialogHeader>
 
-        <ScrollArea className="flex-1 max-h-[60vh] px-4 sm:px-5 py-4">
+        <div
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5 py-4"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
           {isEditing ? (
             <div className="space-y-3">
               {resolved.kind === 'manual' && (
@@ -886,9 +888,9 @@ export function SheetInfoModal({
               )}
             </div>
           )}
-        </ScrollArea>
+        </div>
 
-        <DialogFooter className="p-3 sm:p-4 border-t bg-muted/15 flex flex-wrap items-center justify-between gap-2">
+        <DialogFooter className="shrink-0 p-3 sm:p-4 border-t bg-muted/15 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             {canNavigate && !isEditing && (
               <Button

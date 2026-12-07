@@ -26,6 +26,11 @@ export interface SheetFeatureItem {
 export interface RangerSheetData {
   classTemplateId?: string;
   classLocked?: boolean;
+  pendingLevelUp?: {
+    fromLevel: number;
+    toLevel: number;
+    updatedAt?: string;
+  } | null;
   // --- PAGINA 1: DATI GENERALI, COMBATTIMENTO E PRIVILEGI ---
   header: {
     playerName: string;

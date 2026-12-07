@@ -239,3 +239,88 @@ export function evaluateEncounterDifficulty(
 
   return { difficulty, partyThresholds };
 }
+
+export interface PendingLevelUpInfo {
+  fromLevel: number;
+  toLevel: number;
+  updatedAt?: string;
+}
+
+export interface ResolvedPcProgress {
+  level: number;
+  xp: number;
+  sheetHeaderLevel: number | null;
+  sheetHeaderXp: number | null;
+  pendingLevelUp: PendingLevelUpInfo | null;
+}
+
+function parseOptionalInt(val: unknown): number | null {
+  if (val === undefined || val === null || val === '') return null;
+  const num = typeof val === 'number' ? val : parseInt(String(val), 10);
+  return Number.isFinite(num) && !Number.isNaN(num) ? num : null;
+}
+
+/**
+ * Resolves the authoritative level, XP, and pendingLevelUp state for a PlayerCharacter,
+ * reconciling DB columns (`level`, `experiencePoints`) and JSON `sheetData`.
+ * Ensures XP is never below the threshold required for the character's current level.
+ */
+export function resolvePcLevelAndXp(pc: {
+  level?: number | null;
+  experiencePoints?: number | null;
+  sheetData?: string | Record<string, any> | null;
+} | null | undefined): ResolvedPcProgress {
+  let parsedSheet: Record<string, any> | null = null;
+  if (pc?.sheetData) {
+    if (typeof pc.sheetData === 'string') {
+      try {
+        parsedSheet = JSON.parse(pc.sheetData);
+      } catch {
+        parsedSheet = null;
+      }
+    } else if (typeof pc.sheetData === 'object') {
+      parsedSheet = pc.sheetData;
+    }
+  }
+
+  const sheetHeaderLevel = parseOptionalInt(parsedSheet?.header?.level);
+  const sheetHeaderXp = parseOptionalInt(parsedSheet?.header?.xp);
+  const dbLevel = parseOptionalInt(pc?.level);
+  const dbXp = parseOptionalInt(pc?.experiencePoints);
+
+  const rawLevel = dbLevel ?? sheetHeaderLevel ?? 1;
+  const boundedRawLevel = Math.max(1, Math.min(20, rawLevel));
+  const floorForRawLevel = DND5E_LEVEL_XP[boundedRawLevel] ?? 0;
+
+  // Prefer explicit DB experiencePoints when valid, fall back to sheetData XP, and never fall below current level's threshold
+  const candidateXp = Math.max(0, dbXp ?? 0, sheetHeaderXp ?? 0);
+  const resolvedXp = Math.max(candidateXp, floorForRawLevel);
+  const levelFromXp = getLevelFromXp(resolvedXp);
+  const resolvedLevel = Math.max(boundedRawLevel, levelFromXp);
+  const finalXp = Math.max(resolvedXp, DND5E_LEVEL_XP[resolvedLevel] ?? 0);
+
+  let pendingLevelUp: PendingLevelUpInfo | null = null;
+  const rawPending = parsedSheet?.pendingLevelUp;
+  if (
+    rawPending &&
+    typeof rawPending === 'object' &&
+    typeof rawPending.fromLevel === 'number' &&
+    typeof rawPending.toLevel === 'number' &&
+    rawPending.toLevel > rawPending.fromLevel
+  ) {
+    pendingLevelUp = {
+      fromLevel: rawPending.fromLevel,
+      toLevel: rawPending.toLevel,
+      updatedAt: typeof rawPending.updatedAt === 'string' ? rawPending.updatedAt : undefined,
+    };
+  }
+
+  return {
+    level: resolvedLevel,
+    xp: finalXp,
+    sheetHeaderLevel,
+    sheetHeaderXp,
+    pendingLevelUp,
+  };
+}
+

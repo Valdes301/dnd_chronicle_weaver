@@ -1034,14 +1034,25 @@ export function SessionTimeline({
       </Dialog>
 
       <Dialog open={!!xpModalData} onOpenChange={(open) => !open && setXpModalData(null)}>
-        <DialogContent className="max-w-2xl w-[95vw] p-0 overflow-hidden border-none bg-transparent shadow-none">
+        <DialogContent className="max-w-4xl w-[96vw] p-0 overflow-hidden border-none bg-transparent shadow-none">
+          <DialogHeader className="sr-only">
+            <DialogTitle>Assegnazione PX Sessione</DialogTitle>
+            <DialogDescription>Assegna i Punti Esperienza di fine sessione ai personaggi giocanti.</DialogDescription>
+          </DialogHeader>
           <div className="relative w-full h-full">
             {xpModalData && (
               <PartyXpManager 
                 campaignId={sessions[0]?.campaignId || ''}
                 playerCharacters={playerCharacters}
                 initialBaseXp={xpModalData.xp}
-                initialReason={`Completamento sessione: ${sessionsMap.get(xpModalData.sessionId)?.title}`}
+                initialReason={`Completamento sessione: ${sessionsMap.get(xpModalData.sessionId)?.title || ''}`}
+                isModal
+                onPcsUpdated={() => {
+                  if (typeof window !== 'undefined') {
+                    window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+                  }
+                  router.refresh();
+                }}
                 onClose={() => setXpModalData(null)}
               />
             )}

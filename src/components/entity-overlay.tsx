@@ -53,7 +53,7 @@ export function EntityOverlay({ entity, open, onOpenChange, onSave, campaignId, 
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="w-[95vw] max-w-2xl max-h-[90vh] overflow-y-auto p-0 border-none bg-background/95 backdrop-blur-md shadow-2xl">
+            <DialogContent className="w-[95vw] max-w-2xl max-h-[92dvh] overflow-y-auto overscroll-contain p-0 border-none bg-background/95 backdrop-blur-md shadow-2xl">
                 <DialogTitle className="sr-only">{entity.name || 'Dettagli Entità'}</DialogTitle>
                 <DialogDescription className="sr-only">Visualizzazione dettagli ed opzioni dell&apos;entità</DialogDescription>
                 <div className="sticky top-0 right-0 z-50 flex justify-end p-2 pointer-events-none">

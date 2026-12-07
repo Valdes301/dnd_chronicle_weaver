@@ -25,7 +25,8 @@ import { formatNarrativeText, formatTitleOrTag, sanitizeMonsterType, cleanAiHall
 import { extractBaseName, normalizeCompendiumName, actionResponse } from '@/lib/utils';
 import type { Session, CampaignWithRelations, Campaign, MagicItem, Monster, PlayerCharacter, Spell, Skill, LetterPreset, Shop, WorldLocation, Npc, NpcDetails, Combat, CombatDetails, GenerateCombatInput, GenerateNpcInput, GenerateShopInput, GenerateLocationInput, Reward, GenerateTreasureInput, CharacterEvent, StoryArc, HomebrewRule, ApiStats, LoreEntry, LoreVersion, GranularQuestConfig, PcXpAward, ExistenceConflictResult, BulkImportPayload } from '@/lib/types';
 import type { GenerateNextSessionInput } from '@/lib/quest-types';
-import { getLevelFromXp } from '@/lib/dnd5e-xp';
+import { getLevelFromXp, resolvePcLevelAndXp } from '@/lib/dnd5e-xp';
+import { calcProficiencyBonus } from '@/lib/character-sheet-types';
 import { randomUUID } from 'crypto';
 import { getBaseMonsters, getBaseItems, getBaseSpells, getBaseSkills } from '@/lib/compendium-data';
 import fs from 'fs';
@@ -607,21 +608,78 @@ export async function assignQuestXpToCharacters(campaignId: string, awards: PcXp
         const hasUpdatedAt = pcCols.includes('updatedat');
         const hasXp = pcCols.includes('experiencepoints');
         const hasLevel = pcCols.includes('level');
+        const hasSheetData = pcCols.includes('sheetdata');
         const now = new Date().toISOString();
 
         db.transaction(() => {
             for (const award of awards) {
                 if (!award.pcId) continue;
+
+                const pc = db.prepare("SELECT * FROM PlayerCharacter WHERE id = ?").get(award.pcId) as PlayerCharacter | undefined;
+                if (!pc) continue;
+
+                const resolvedBefore = resolvePcLevelAndXp(pc);
+                const oldLevel = resolvedBefore.level;
+                const finalNewXp = Math.max(0, Number(award.totalNewXp) || 0);
+                const finalNewLevel = Math.max(
+                    oldLevel,
+                    Number(award.newLevel) || getLevelFromXp(finalNewXp),
+                    getLevelFromXp(finalNewXp)
+                );
+                const didLevelUp = finalNewLevel > oldLevel;
+
+                let parsed: Record<string, any> = {};
+                if (pc.sheetData) {
+                    try {
+                        parsed = JSON.parse(pc.sheetData) || {};
+                    } catch {
+                        parsed = {};
+                    }
+                }
+                if (!parsed.header || typeof parsed.header !== 'object') {
+                    parsed.header = {
+                        characterName: pc.name || '',
+                        species: pc.race || '',
+                        className: (pc.class || 'RANGER').toUpperCase(),
+                        specialization: pc.archetype || '',
+                        background: pc.background || '',
+                    };
+                }
+                parsed.header.xp = String(finalNewXp);
+                parsed.header.level = finalNewLevel;
+                parsed.proficiencyBonus = calcProficiencyBonus(finalNewLevel);
+                if (parsed.hitDice && typeof parsed.hitDice === 'object') {
+                    parsed.hitDice.total = finalNewLevel;
+                }
+
+                if (didLevelUp) {
+                    const prevPendingFrom =
+                        parsed.pendingLevelUp && typeof parsed.pendingLevelUp.fromLevel === 'number'
+                            ? Math.min(parsed.pendingLevelUp.fromLevel, oldLevel)
+                            : oldLevel;
+                    parsed.pendingLevelUp = {
+                        fromLevel: prevPendingFrom,
+                        toLevel: finalNewLevel,
+                        updatedAt: now,
+                    };
+                }
+
+                const newSheetData = JSON.stringify(parsed);
+
                 const setClauses: string[] = [];
                 const params: any[] = [];
 
                 if (hasXp) {
                     setClauses.push("experiencePoints = ?");
-                    params.push(award.totalNewXp);
+                    params.push(finalNewXp);
                 }
-                if (hasLevel && award.newLevel) {
+                if (hasLevel) {
                     setClauses.push("level = ?");
-                    params.push(award.newLevel);
+                    params.push(finalNewLevel);
+                }
+                if (hasSheetData) {
+                    setClauses.push("sheetData = ?");
+                    params.push(newSheetData);
                 }
                 if (hasUpdatedAt) {
                     setClauses.push("updatedAt = ?");
@@ -629,7 +687,7 @@ export async function assignQuestXpToCharacters(campaignId: string, awards: PcXp
                 }
 
                 if (setClauses.length > 0) {
-                    let query = `UPDATE PlayerCharacter SET ${setClauses.join(", ")} WHERE id = ?`;
+                    const query = `UPDATE PlayerCharacter SET ${setClauses.join(", ")} WHERE id = ?`;
                     params.push(award.pcId);
                     db.prepare(query).run(...params);
                 }

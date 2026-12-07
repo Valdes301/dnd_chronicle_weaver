@@ -18,7 +18,6 @@ import { Textarea } from './ui/textarea';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { ScrollArea } from './ui/scroll-area';
 import { cn } from '@/lib/utils';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { Label } from './ui/label';
@@ -147,12 +146,12 @@ export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { ite
     return (
         <Dialog open={isOpen} onOpenChange={setIsOpen}>
             <DialogTrigger asChild>{trigger}</DialogTrigger>
-            <DialogContent className="grid grid-rows-[auto_1fr_auto] max-h-[90vh] p-0 sm:max-w-xl">
-                <DialogHeader className="p-6 pb-4">
+            <DialogContent className="grid grid-rows-[auto_1fr_auto] max-h-[92dvh] p-0 sm:max-w-xl overflow-hidden">
+                <DialogHeader className="shrink-0 p-6 pb-4">
                     <DialogTitle>{item?.id ? 'Modifica Oggetto / Arma / Armatura' : 'Nuovo Oggetto / Arma / Armatura'}</DialogTitle>
                     <DialogDescription>Inserisci i dettagli e la miniatura del tuo oggetto personalizzato.</DialogDescription>
                 </DialogHeader>
-                <ScrollArea className="px-6 border-y">
+                <div className="min-h-0 overflow-y-auto overscroll-contain px-6 border-y" style={{ WebkitOverflowScrolling: 'touch' }}>
                     <Form {...form}>
                         <form id={formId} onSubmit={form.handleSubmit(handleSubmit)} className="space-y-4 py-4">
                             <div className="flex flex-col sm:flex-row gap-4">
@@ -198,8 +197,8 @@ export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { ite
                             <FormField control={form.control} name="description" render={({ field }) => (<FormItem><FormLabel>Descrizione</FormLabel><FormControl><Textarea className="min-h-[120px]" {...field} /></FormControl><FormMessage /></FormItem>)} />
                         </form>
                     </Form>
-                </ScrollArea>
-                <DialogFooter className="p-6 pt-4">
+                </div>
+                <DialogFooter className="shrink-0 p-6 pt-4">
                     <Button type="button" variant="ghost" onClick={() => setIsOpen(false)}>Annulla</Button>
                     <Button type="submit" form={formId} disabled={form.formState.isSubmitting}>{form.formState.isSubmitting ? 'Salvataggio...' : 'Salva'}</Button>
                 </DialogFooter>

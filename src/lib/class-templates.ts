@@ -5641,3 +5641,311 @@ export function createDefaultSheetDataForClass(
 
   return applyClassTemplateToSheet(neutralBase, tpl.id);
 }
+
+export interface LevelUpBenefitFeature {
+  id: string;
+  level: number;
+  title: string;
+  badge?: string;
+  description: string;
+}
+
+export interface LevelUpExplanation {
+  classLabel: string;
+  templateId: string;
+  fromLevel: number;
+  toLevel: number;
+  gainedLevels: number;
+  hitDie: string;
+  hpFixedPerLevel: number;
+  conMod: number;
+  hpTip: string;
+  oldProficiencyBonus: number;
+  newProficiencyBonus: number;
+  proficiencyIncreased: boolean;
+  asiLevelsGained: number[];
+  unlockedFeatures: LevelUpBenefitFeature[];
+  scalingImprovements: string[];
+  spellcastingSummary: string[];
+  checklist: string[];
+}
+
+const FULL_CASTER_SLOTS: Record<number, number[]> = {
+  1: [2],
+  2: [3],
+  3: [4, 2],
+  4: [4, 3],
+  5: [4, 3, 2],
+  6: [4, 3, 3],
+  7: [4, 3, 3, 1],
+  8: [4, 3, 3, 2],
+  9: [4, 3, 3, 3, 1],
+  10: [4, 3, 3, 3, 2],
+  11: [4, 3, 3, 3, 2, 1],
+  12: [4, 3, 3, 3, 2, 1],
+  13: [4, 3, 3, 3, 2, 1, 1],
+  14: [4, 3, 3, 3, 2, 1, 1],
+  15: [4, 3, 3, 3, 2, 1, 1, 1],
+  16: [4, 3, 3, 3, 2, 1, 1, 1],
+  17: [4, 3, 3, 3, 2, 1, 1, 1, 1],
+  18: [4, 3, 3, 3, 3, 1, 1, 1, 1],
+  19: [4, 3, 3, 3, 3, 2, 1, 1, 1],
+  20: [4, 3, 3, 3, 3, 2, 2, 1, 1],
+};
+
+const HALF_CASTER_SLOTS: Record<number, number[]> = {
+  1: [2],
+  2: [2],
+  3: [3],
+  4: [3],
+  5: [4, 2],
+  6: [4, 2],
+  7: [4, 3],
+  8: [4, 3],
+  9: [4, 3, 2],
+  10: [4, 3, 2],
+  11: [4, 3, 3],
+  12: [4, 3, 3],
+  13: [4, 3, 3, 1],
+  14: [4, 3, 3, 1],
+  15: [4, 3, 3, 2],
+  16: [4, 3, 3, 2],
+  17: [4, 3, 3, 3, 1],
+  18: [4, 3, 3, 3, 1],
+  19: [4, 3, 3, 3, 2],
+  20: [4, 3, 3, 3, 2],
+};
+
+function formatSlotArray(slots: number[]): string {
+  return slots
+    .map((count, idx) => `${idx + 1}° liv: ${count}`)
+    .join(' · ');
+}
+
+export function getLevelUpExplanation(params: {
+  className?: string | null;
+  classTemplateId?: string | null;
+  fromLevel: number;
+  toLevel: number;
+  constitution?: number | null;
+}): LevelUpExplanation {
+  const fromLevel = Math.max(1, Math.min(20, Math.floor(params.fromLevel || 1)));
+  const toLevel = Math.max(fromLevel, Math.min(20, Math.floor(params.toLevel || fromLevel)));
+  const gainedLevels = Math.max(0, toLevel - fromLevel);
+
+  const tpl = getClassTemplateById(params.classTemplateId, params.className);
+  const conMod = calcStatMod(params.constitution ?? 10);
+  const hitDieSides = parseInt((tpl.hitDie || 'd8').replace(/\D+/g, ''), 10) || 8;
+  const hpFixedPerLevel = Math.floor(hitDieSides / 2) + 1;
+  const totalFixedHp = Math.max(1, hpFixedPerLevel + conMod) * Math.max(1, gainedLevels);
+  const conLabel = `${conMod >= 0 ? '+' : ''}${conMod}`;
+  const hpTip =
+    gainedLevels <= 1
+      ? `Tira 1${tpl.hitDie} (oppure scegli il valore fisso ${hpFixedPerLevel}) ${conLabel} (Cos) = +${Math.max(1, hpFixedPerLevel + conMod)} PF massimi (valore fisso), oltre a +1 Dado Vita (${tpl.hitDie}).`
+      : `Per ${gainedLevels} livelli: tira ${gainedLevels}${tpl.hitDie} + ${gainedLevels}×(${conLabel} Cos), oppure aggiungi +${totalFixedHp} PF massimi (valore fisso) e +${gainedLevels} Dadi Vita (${tpl.hitDie}).`;
+
+  const oldPb = calcProficiencyBonus(fromLevel);
+  const newPb = calcProficiencyBonus(toLevel);
+  const proficiencyIncreased = newPb > oldPb;
+
+  const asiSchedule =
+    tpl.id === 'fighter'
+      ? [4, 6, 8, 12, 14, 16, 19]
+      : tpl.id === 'rogue'
+        ? [4, 8, 10, 12, 16, 19]
+        : [4, 8, 12, 16, 19];
+  const asiLevelsGained = asiSchedule.filter((lvl) => lvl > fromLevel && lvl <= toLevel);
+
+  // Preview features unlocked between fromLevel + 1 and toLevel
+  const previewSheet = getDefaultRangerSheetData({
+    level: toLevel,
+    class: tpl.className,
+    constitution: params.constitution ?? 10,
+  });
+  previewSheet.header.level = toLevel;
+  previewSheet.proficiencyBonus = newPb;
+  const builtFeatures = tpl.buildFeatures(previewSheet);
+  const unlockedFeatures: LevelUpBenefitFeature[] = builtFeatures
+    .map((f) => ({ ...f, level: inferFeatureLevel(f) }))
+    .filter((f) => f.level > fromLevel && f.level <= toLevel)
+    .sort((a, b) => a.level - b.level)
+    .map((f) => ({
+      id: f.id,
+      level: f.level,
+      title: f.title,
+      badge: stripLegacyBadge(f.badge) || undefined,
+      description: f.description,
+    }));
+
+  const scalingImprovements: string[] = [];
+  if (proficiencyIncreased) {
+    scalingImprovements.push(
+      `Bonus di Competenza: sale da +${oldPb} a +${newPb} (aggiorna attacchi, abilità con competenza, tiri salvezza e CD incantesimi).`
+    );
+  }
+  if (asiLevelsGained.length > 0) {
+    scalingImprovements.push(
+      `Aumento Punteggi di Caratteristica / Talento (Liv. ${asiLevelsGained.join(', ')}): +2 a una caratteristica o +1 a due caratteristiche (max 20), oppure scegli un nuovo Talento${asiLevelsGained.includes(19) ? ' / Dono Epico' : ''}.`
+    );
+  }
+
+  // Class-specific scaling highlights
+  if (tpl.id === 'barbarian') {
+    const oldUses = getBarbarianRageUsesByLevel(fromLevel);
+    const newUses = getBarbarianRageUsesByLevel(toLevel);
+    const oldDmg = getBarbarianRageBonusByLevel(fromLevel);
+    const newDmg = getBarbarianRageBonusByLevel(toLevel);
+    const oldWm = getBarbarianWeaponMasteryByLevel(fromLevel);
+    const newWm = getBarbarianWeaponMasteryByLevel(toLevel);
+    if (newUses > oldUses) scalingImprovements.push(`Usi di Ira aumentano da ${oldUses} a ${newUses} per riposo lungo.`);
+    if (newDmg > oldDmg) scalingImprovements.push(`Danno bonus in Ira aumenta da +${oldDmg} a +${newDmg}.`);
+    if (newWm > oldWm) scalingImprovements.push(`Padronanze nelle Armi aumentano da ${oldWm} a ${newWm}.`);
+  } else if (tpl.id === 'bard') {
+    const oldDie = getBardInspirationDieByLevel(fromLevel);
+    const newDie = getBardInspirationDieByLevel(toLevel);
+    if (oldDie !== newDie) scalingImprovements.push(`Dado di Ispirazione Bardica migliora da ${oldDie} a ${newDie}.`);
+  } else if (tpl.id === 'cleric') {
+    const oldCd = getClericChannelDivinityByLevel(fromLevel);
+    const newCd = getClericChannelDivinityByLevel(toLevel);
+    const oldSpark = getClericDivineSparkDiceByLevel(fromLevel);
+    const newSpark = getClericDivineSparkDiceByLevel(toLevel);
+    if (newCd > oldCd) scalingImprovements.push(`Usi di Incanalare Divinità aumentano da ${oldCd} a ${newCd}.`);
+    if (oldSpark !== newSpark) scalingImprovements.push(`Scintilla Divina migliora da ${oldSpark} a ${newSpark}.`);
+  } else if (tpl.id === 'druid') {
+    const oldWs = getDruidWildShapeUsesByLevel(fromLevel);
+    const newWs = getDruidWildShapeUsesByLevel(toLevel);
+    if (newWs > oldWs) scalingImprovements.push(`Usi di Forma Selvatica aumentano da ${oldWs} a ${newWs}.`);
+  } else if (tpl.id === 'fighter') {
+    const oldSw = getFighterSecondWindUsesByLevel(fromLevel);
+    const newSw = getFighterSecondWindUsesByLevel(toLevel);
+    const oldWm = getFighterWeaponMasteryByLevel(fromLevel);
+    const newWm = getFighterWeaponMasteryByLevel(toLevel);
+    const oldAs = getFighterActionSurgeUsesByLevel(fromLevel);
+    const newAs = getFighterActionSurgeUsesByLevel(toLevel);
+    const oldInd = getFighterIndomitableUsesByLevel(fromLevel);
+    const newInd = getFighterIndomitableUsesByLevel(toLevel);
+    if (newSw > oldSw) scalingImprovements.push(`Usi di Recuperare Energie aumentano da ${oldSw} a ${newSw}.`);
+    if (newWm > oldWm) scalingImprovements.push(`Padronanze nelle Armi aumentano da ${oldWm} a ${newWm}.`);
+    if (newAs > oldAs) scalingImprovements.push(`Usi di Azione Impetuosa aumentano da ${oldAs} a ${newAs}.`);
+    if (newInd > oldInd) scalingImprovements.push(`Usi di Indomito aumentano da ${oldInd} a ${newInd}.`);
+  } else if (tpl.id === 'rogue') {
+    const oldSa = getRogueSneakAttackDiceByLevel(fromLevel);
+    const newSa = getRogueSneakAttackDiceByLevel(toLevel);
+    if (newSa > oldSa) scalingImprovements.push(`Attacco Furtivo sale da ${oldSa}d6 a ${newSa}d6.`);
+  } else if (tpl.id === 'monk') {
+    const oldDie = getMonkMartialArtsDieByLevel(fromLevel);
+    const newDie = getMonkMartialArtsDieByLevel(toLevel);
+    const oldSpeed = getMonkSpeedByLevel(fromLevel);
+    const newSpeed = getMonkSpeedByLevel(toLevel);
+    if (oldDie !== newDie) scalingImprovements.push(`Dado di Arti Marziali migliora da ${oldDie} a ${newDie}.`);
+    if (oldSpeed !== newSpeed) scalingImprovements.push(`Movimento Senza Armatura: velocità base sale da ${oldSpeed} a ${newSpeed}.`);
+    if (toLevel >= 2) scalingImprovements.push(`Punti Concentrazione (Ki) massimi salgono a ${toLevel}.`);
+  } else if (tpl.id === 'paladin') {
+    scalingImprovements.push(`Riserva Imposizione delle Mani sale da ${fromLevel * 5} PF a ${toLevel * 5} PF.`);
+    const oldCd = getPaladinChannelDivinityUsesByLevel(fromLevel);
+    const newCd = getPaladinChannelDivinityUsesByLevel(toLevel);
+    if (newCd > oldCd) scalingImprovements.push(`Usi di Incanalare Divinità aumentano da ${oldCd} a ${newCd}.`);
+  } else if (tpl.id === 'warlock') {
+    const oldInv = getWarlockInvocationsMaxByLevel(fromLevel);
+    const newInv = getWarlockInvocationsMaxByLevel(toLevel);
+    if (newInv > oldInv) scalingImprovements.push(`Suppliche Occulte conosciute aumentano da ${oldInv} a ${newInv}.`);
+  }
+
+  // Spellcasting progression summary
+  const spellcastingSummary: string[] = [];
+  if (tpl.id === 'warlock') {
+    const oldCantrips = getWarlockCantripsKnownByLevel(fromLevel);
+    const newCantrips = getWarlockCantripsKnownByLevel(toLevel);
+    const oldPrep = getWarlockPreparedSpellsByLevel(fromLevel);
+    const newPrep = getWarlockPreparedSpellsByLevel(toLevel);
+    const oldSlots = getWarlockPactSlotsByLevel(fromLevel);
+    const newSlots = getWarlockPactSlotsByLevel(toLevel);
+    const oldSlotLvl = getWarlockPactSlotLevelByLevel(fromLevel);
+    const newSlotLvl = getWarlockPactSlotLevelByLevel(toLevel);
+    if (newCantrips > oldCantrips) spellcastingSummary.push(`Trucchetti conosciuti: da ${oldCantrips} a ${newCantrips}.`);
+    if (newPrep > oldPrep) spellcastingSummary.push(`Incantesimi conosciuti/preparati: da ${oldPrep} a ${newPrep}.`);
+    if (newSlots !== oldSlots || newSlotLvl !== oldSlotLvl) {
+      spellcastingSummary.push(`Magia del Patto: ${newSlots} slot di ${newSlotLvl}° livello (recupero a riposo breve).`);
+    }
+  } else if (tpl.id === 'ranger' || tpl.id === 'paladin') {
+    const oldPrep = tpl.id === 'paladin' ? getPaladinPreparedSpellsByLevel(fromLevel) : Math.max(2, fromLevel + 1);
+    const newPrep = tpl.id === 'paladin' ? getPaladinPreparedSpellsByLevel(toLevel) : Math.max(2, toLevel + 1);
+    if (newPrep > oldPrep) {
+      spellcastingSummary.push(`Incantesimi preparati consigliati: da ${oldPrep} a ${newPrep}.`);
+    }
+    const oldSlots = HALF_CASTER_SLOTS[fromLevel] || [2];
+    const newSlots = HALF_CASTER_SLOTS[toLevel] || [2];
+    if (JSON.stringify(oldSlots) !== JSON.stringify(newSlots)) {
+      spellcastingSummary.push(`Nuovi Slot Incantesimo: ${formatSlotArray(newSlots)}.`);
+    }
+  } else if (tpl.isFullCaster) {
+    const getCantrips =
+      tpl.id === 'bard'
+        ? getBardCantripsKnownByLevel
+        : tpl.id === 'cleric'
+          ? getClericCantripsKnownByLevel
+          : tpl.id === 'druid'
+            ? getDruidCantripsKnownByLevel
+            : tpl.id === 'wizard'
+              ? getWizardCantripsKnownByLevel
+              : getSorcererCantripsKnownByLevel;
+    const getPrep =
+      tpl.id === 'bard'
+        ? getBardPreparedSpellsByLevel
+        : tpl.id === 'cleric'
+          ? getClericPreparedSpellsByLevel
+          : tpl.id === 'druid'
+            ? getDruidPreparedSpellsByLevel
+            : tpl.id === 'wizard'
+              ? getWizardPreparedSpellsByLevel
+              : getSorcererPreparedSpellsByLevel;
+
+    const oldCantrips = getCantrips(fromLevel);
+    const newCantrips = getCantrips(toLevel);
+    const oldPrep = getPrep(fromLevel);
+    const newPrep = getPrep(toLevel);
+    const oldSlots = FULL_CASTER_SLOTS[fromLevel] || [2];
+    const newSlots = FULL_CASTER_SLOTS[toLevel] || [2];
+
+    if (newCantrips > oldCantrips) spellcastingSummary.push(`Trucchetti conosciuti: da ${oldCantrips} a ${newCantrips}.`);
+    if (newPrep > oldPrep) spellcastingSummary.push(`Incantesimi preparati: da ${oldPrep} a ${newPrep}.`);
+    if (JSON.stringify(oldSlots) !== JSON.stringify(newSlots)) {
+      spellcastingSummary.push(`Nuovi Slot Incantesimo: ${formatSlotArray(newSlots)}.`);
+    }
+  }
+
+  const checklist: string[] = [
+    `Aggiorna i Punti Ferita Massimi (+${tpl.hitDie} + mod. Costituzione) e imposta Dadi Vita totali a ${toLevel}.`,
+  ];
+  if (asiLevelsGained.length > 0) {
+    checklist.push('Applica l’Aumento Punteggi di Caratteristica o aggiungi un Talento nelle note/caratteristiche.');
+  }
+  if (unlockedFeatures.length > 0) {
+    checklist.push('Controlla i nuovi Privilegi di Classe/Sottoclasse sbloccati nella sezione Privilegi.');
+  }
+  if (spellcastingSummary.length > 0) {
+    checklist.push('Aggiorna gli Slot Incantesimo e aggiungi eventuali nuovi incantesimi nella Pagina Magie.');
+  }
+  checklist.push('Clicca su "Salva Scheda" per confermare le modifiche su tutti i dispositivi.');
+
+  return {
+    classLabel: tpl.label || params.className || 'Avventuriero',
+    templateId: tpl.id,
+    fromLevel,
+    toLevel,
+    gainedLevels,
+    hitDie: tpl.hitDie,
+    hpFixedPerLevel,
+    conMod,
+    hpTip,
+    oldProficiencyBonus: oldPb,
+    newProficiencyBonus: newPb,
+    proficiencyIncreased,
+    asiLevelsGained,
+    unlockedFeatures,
+    scalingImprovements,
+    spellcastingSummary,
+    checklist,
+  };
+}
+
