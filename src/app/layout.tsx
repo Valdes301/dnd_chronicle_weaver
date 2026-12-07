@@ -13,6 +13,17 @@ export const metadata: Metadata = {
   title: 'Tessitore di Cronache - Archivio e Compendio D&D',
   description: 'Tessitore di Cronache - Assistente e Compendio per D&D con importatore PDF e catalogazione intelligente del Bestiario.',
   manifest: '/manifest.json',
+  icons: {
+    icon: [
+      { url: '/favicon-32x32.png', sizes: '32x32', type: 'image/png' },
+      { url: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+    ],
+    shortcut: ['/favicon-32x32.png'],
+    apple: [
+      { url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
+    ],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',

@@ -174,6 +174,9 @@ export function CampaignInitializer({ onCreateCampaign, onCancel, isRestoringBac
       )}
 
       <div className="flex flex-col items-center justify-center p-4 sm:p-6 text-center mx-auto w-full max-w-4xl">
+        <div className="mb-4 rounded-2xl p-1 bg-gradient-to-br from-amber-400/50 via-amber-500/20 to-amber-700/40 shadow-[0_0_30px_-6px_rgba(245,158,11,0.5)]">
+          <Icons.logo className="h-20 w-20 sm:h-24 sm:w-24 rounded-xl border-amber-400/50" />
+        </div>
         <h1 className="font-headline text-4xl sm:text-6xl md:text-7xl font-bold mb-4 bg-clip-text text-transparent bg-gradient-to-b from-white via-neutral-100 to-neutral-300 leading-tight shrink-0 tracking-wide drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)]">
           Tessitore di Cronache
         </h1>

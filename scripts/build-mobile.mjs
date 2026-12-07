@@ -1,12 +1,14 @@
 import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
+import { generateWebAppIcons } from './generate-app-icons.mjs';
 
 const apiDir = path.join(process.cwd(), 'src', 'app', 'api');
 const tempApiDir = path.join(process.cwd(), 'src', 'app', '_api_temp');
 
 async function main() {
   console.log('📱 [Mobile Build] Preparazione export statico mobile (isolamento API routes)...');
+  await generateWebAppIcons(process.cwd(), false);
   
   let apiMoved = false;
   if (fs.existsSync(apiDir)) {

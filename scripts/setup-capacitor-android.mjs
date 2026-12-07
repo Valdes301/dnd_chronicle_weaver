@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';
+import { generateWebAppIcons, generateAndroidAppIcons } from './generate-app-icons.mjs';
 
 const rootDir = process.cwd();
 const androidDir = path.join(rootDir, 'android');
@@ -210,7 +211,7 @@ android {
   console.log('✅ [Capacitor Setup] Configurazione Gradle, Play Services Nearby e firma applicate.');
 }
 
-function main() {
+async function main() {
   if (!fs.existsSync(outDir)) {
     console.warn('⚠️ [Capacitor Setup] Cartella out/ non trovata. Esegui "npm run build:mobile" prima di generare l\'APK.');
   }
@@ -228,6 +229,9 @@ function main() {
   ensureNearbyPluginFiles();
   ensureAppBuildGradleSigning();
 
+  await generateWebAppIcons(rootDir, false);
+  await generateAndroidAppIcons(rootDir);
+
   if (fs.existsSync(outDir)) {
     run('npx cap sync android');
     console.log('🎉 [Capacitor Setup] Sincronizzazione Capacitor Android completata!');
@@ -237,4 +241,7 @@ function main() {
   }
 }
 
-main();
+main().catch((err) => {
+  console.error('❌ [Capacitor Setup] Errore fatale:', err);
+  process.exit(1);
+});
