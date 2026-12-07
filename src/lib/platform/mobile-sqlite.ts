@@ -769,7 +769,22 @@ export async function fetchMobileBootstrapData(activeCampaignId?: string) {
 
     const playerCharacters = db.PlayerCharacter.filter((p) => p.campaignId === cid)
       .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')))
-      .map(resolveEntityImages) as PlayerCharacter[];
+      .map((rawPc) => {
+        const resolvedPc = resolveEntityImages(rawPc);
+        if (resolvedPc.sheetData && typeof resolvedPc.sheetData === 'string') {
+          try {
+            const parsed = JSON.parse(resolvedPc.sheetData);
+            if (parsed && typeof parsed === 'object' && parsed.appearance?.portraitUrl) {
+              const resolvedPortrait = resolveCachedMobileAsset(parsed.appearance.portraitUrl);
+              if (resolvedPortrait && resolvedPortrait !== parsed.appearance.portraitUrl) {
+                parsed.appearance.portraitUrl = resolvedPortrait;
+                resolvedPc.sheetData = JSON.stringify(parsed);
+              }
+            }
+          } catch {}
+        }
+        return resolvedPc;
+      }) as PlayerCharacter[];
 
     const visiblePcIds = new Set(playerCharacters.map((p) => p.id));
     const backpackItems = (db.CharacterBackpackItem || [])
@@ -3261,10 +3276,17 @@ export async function mobileRestoreBackupData(jsonInput: any) {
 
     const db = await getMobileDb();
     // Ripristina eventuali asset inclusi nel backup JSON unificato
-    if (Array.isArray(data.Assets)) {
-      for (const a of data.Assets) {
-        if (a?.name && a?.content) {
-          await saveMobileBase64Asset(a.content, undefined, a.name);
+    const bundledAssets = Array.isArray(data.Assets)
+      ? data.Assets
+      : Array.isArray(data.assets)
+        ? data.assets
+        : [];
+    if (bundledAssets.length > 0) {
+      for (const a of bundledAssets) {
+        const rawName = a?.name ?? a?.filename ?? a?.Name;
+        const rawContent = a?.content ?? a?.dataUrl ?? a?.data ?? a?.Content;
+        if (rawName && rawContent) {
+          await saveMobileBase64Asset(rawContent, undefined, rawName);
         }
       }
     }
@@ -3274,7 +3296,7 @@ export async function mobileRestoreBackupData(jsonInput: any) {
     }
 
     for (const [key, rows] of Object.entries(data)) {
-      if (key === 'Assets' || !Array.isArray(rows)) continue;
+      if (key.toLowerCase() === 'assets' || !Array.isArray(rows)) continue;
       const targetTable =
         (ALL_TABLES.includes(key as MobileTableName) ? (key as MobileTableName) : undefined) ||
         tableMapping[key.toLowerCase()];
@@ -3321,6 +3343,9 @@ export async function mobileRestoreBackupData(jsonInput: any) {
     }
 
     await persist(ALL_TABLES);
+    if (bundledAssets.length > 0) {
+      await mobileRelinkImages();
+    }
     const firstCamp = db.Campaign.find((c) => c.id !== 'system');
     return actionResponse({ success: true, mode: 'data', campaignId: firstCamp?.id });
   } catch (e: any) {
@@ -3661,51 +3686,130 @@ export async function mobileFormatAllSavedTexts(campaignId?: string) {
 }
 
 export async function mobileRelinkImages() {
+  await warmMobileAssetCache();
   const db = await getMobileDb();
   const assetsRes = await mobileListAssetsAction();
   const assetList = assetsRes.data || [];
-  let relinkedCount = 0;
+  const lowerAssetMap = new Map<string, string>();
+  for (const a of assetList) {
+    if (a?.name) lowerAssetMap.set(String(a.name).toLowerCase(), String(a.name));
+  }
 
-  const findAssetUrl = (nameOrSlug?: string | null) => {
-    if (!nameOrSlug) return null;
-    const clean = nameOrSlug.toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (!clean) return null;
-    const match = assetList.find((a: any) =>
-      String(a.name || '').toLowerCase().replace(/[^a-z0-9]/g, '').includes(clean)
-    );
-    return match ? resolveCachedMobileAsset(match.url) || match.url : null;
+  let relinkedCount = 0;
+  const dirty = new Set<MobileTableName>();
+
+  const resolveCanonicalAsset = (rawUrl?: string | null, fallbackName?: string | null): string | null => {
+    if (rawUrl && typeof rawUrl === 'string') {
+      const cleanUrl = rawUrl.trim();
+      if (cleanUrl && !cleanUrl.startsWith('data:') && !cleanUrl.startsWith('blob:')) {
+        const cleanPath = cleanUrl.split('?')[0].split('#')[0];
+        const rawLeaf = cleanPath.split(/[\\/]/).pop() || '';
+        let leaf = rawLeaf;
+        try { leaf = decodeURIComponent(rawLeaf); } catch {}
+        if (leaf) {
+          const matchedName = lowerAssetMap.get(leaf.toLowerCase());
+          if (matchedName) {
+            const canonical = `/api/assets/${matchedName}`;
+            if (cleanUrl !== canonical) return canonical;
+            return null;
+          }
+        }
+      }
+    }
+
+    if ((!rawUrl || !rawUrl.trim()) && fallbackName) {
+      const clean = fallbackName.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (clean) {
+        const match = assetList.find((a: any) =>
+          String(a.name || '').toLowerCase().replace(/[^a-z0-9]/g, '').includes(clean)
+        );
+        if (match?.name) return `/api/assets/${match.name}`;
+      }
+    }
+    return null;
   };
 
   for (const pc of db.PlayerCharacter) {
-    if (!pc.imageUrl) {
-      const found = findAssetUrl(pc.name);
-      if (found) {
-        pc.imageUrl = found;
-        relinkedCount++;
-      }
+    let pcChanged = false;
+    const matchedMain = resolveCanonicalAsset(pc.imageUrl, pc.name);
+    if (matchedMain) {
+      pc.imageUrl = matchedMain;
+      pcChanged = true;
     }
-  }
-  for (const m of db.Monster) {
-    if (!m.imageUrl) {
-      const found = findAssetUrl(m.name);
-      if (found) {
-        m.imageUrl = found;
-        relinkedCount++;
-      }
+    const matchedThumb = resolveCanonicalAsset(pc.thumbnailUrl, pc.name);
+    if (matchedThumb) {
+      pc.thumbnailUrl = matchedThumb;
+      pcChanged = true;
+    } else if (!pc.thumbnailUrl && pc.imageUrl) {
+      pc.thumbnailUrl = pc.imageUrl;
+      pcChanged = true;
     }
-  }
-  for (const it of db.MagicItem) {
-    if (!it.imageUrl) {
-      const found = findAssetUrl(it.name);
-      if (found) {
-        it.imageUrl = found;
-        relinkedCount++;
-      }
+
+    if (pc.sheetData && typeof pc.sheetData === 'string') {
+      try {
+        const parsed = JSON.parse(pc.sheetData);
+        if (parsed && typeof parsed === 'object') {
+          const currentPortrait = parsed?.appearance?.portraitUrl;
+          const matchedPortrait = resolveCanonicalAsset(currentPortrait, pc.name);
+          if (matchedPortrait) {
+            if (!parsed.appearance || typeof parsed.appearance !== 'object') parsed.appearance = {};
+            parsed.appearance.portraitUrl = matchedPortrait;
+            if (!pc.imageUrl) pc.imageUrl = matchedPortrait;
+            pc.sheetData = JSON.stringify(parsed);
+            pcChanged = true;
+          } else if (!currentPortrait && pc.imageUrl) {
+            if (!parsed.appearance || typeof parsed.appearance !== 'object') parsed.appearance = {};
+            parsed.appearance.portraitUrl = pc.imageUrl;
+            pc.sheetData = JSON.stringify(parsed);
+            pcChanged = true;
+          }
+        }
+      } catch {}
+    }
+
+    if (pcChanged) {
+      dirty.add('PlayerCharacter');
+      relinkedCount++;
     }
   }
 
-  if (relinkedCount > 0) {
-    await persist(['PlayerCharacter', 'Monster', 'MagicItem']);
+  for (const npc of db.Npc) {
+    try {
+      const details = typeof npc.details === 'string' ? JSON.parse(npc.details) : npc.details;
+      if (details && typeof details === 'object') {
+        const matched = resolveCanonicalAsset(details.imageUrl, npc.name);
+        if (matched) {
+          details.imageUrl = matched;
+          npc.details = typeof npc.details === 'string' ? JSON.stringify(details) : details;
+          dirty.add('Npc');
+          relinkedCount++;
+        }
+      }
+    } catch {}
+  }
+
+  for (const m of db.Monster) {
+    const matchedImg = resolveCanonicalAsset(m.imageUrl, m.name);
+    const matchedThumb = resolveCanonicalAsset(m.thumbnailUrl, m.name);
+    if (matchedImg || matchedThumb) {
+      if (matchedImg) m.imageUrl = matchedImg;
+      if (matchedThumb) m.thumbnailUrl = matchedThumb;
+      dirty.add('Monster');
+      relinkedCount++;
+    }
+  }
+
+  for (const it of db.MagicItem) {
+    const matched = resolveCanonicalAsset(it.imageUrl, it.name);
+    if (matched) {
+      it.imageUrl = matched;
+      dirty.add('MagicItem');
+      relinkedCount++;
+    }
+  }
+
+  if (dirty.size > 0) {
+    await persist(Array.from(dirty));
   }
   return actionResponse({ relinkedCount });
 }

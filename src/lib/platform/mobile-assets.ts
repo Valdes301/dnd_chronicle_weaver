@@ -14,6 +14,7 @@ export interface MobileAssetRecord {
 const ASSET_IDB_NAME = 'tessitore_assets_idb';
 const ASSET_STORE_NAME = 'assets';
 const ASSET_CACHE = new Map<string, string>();
+const ASSET_CACHE_LOWER = new Map<string, string>();
 
 const SYSTEM_PRESET_ASSETS = [
   { filename: 'hero-dnd-bg.jpg', path: '/hero-dnd-bg.jpg', size: 0, type: 'system' as const },
@@ -78,6 +79,52 @@ async function idbDeleteAsset(name: string): Promise<void> {
   });
 }
 
+function inferMimeFromFilename(rawName?: string | null): string {
+  const lower = String(rawName || '').trim().toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  return 'image/jpeg';
+}
+
+function inferExtFromDataUrl(raw?: string | null, fallback = 'jpg'): string {
+  const match = String(raw || '').match(/^data:([^;]+);base64,/i);
+  if (!match) return fallback;
+  const mime = match[1].toLowerCase();
+  if (mime.includes('png')) return 'png';
+  if (mime.includes('webp')) return 'webp';
+  if (mime.includes('gif')) return 'gif';
+  if (mime.includes('svg')) return 'svg';
+  return 'jpg';
+}
+
+function sanitizeBackupAssetFilename(rawName?: string | null, fallbackExt = 'jpg'): string {
+  const leaf = String(rawName || '').trim().split(/[\\/]/).pop() || '';
+  const cleaned = leaf.replace(/[^\w.\-() ]+/g, '_').trim();
+  if (!cleaned || cleaned === '.' || cleaned === '..') {
+    return `asset_${Date.now()}_${Math.floor(Math.random() * 1000)}.${fallbackExt}`;
+  }
+  if (!/\.[a-z0-9]{2,5}$/i.test(cleaned)) {
+    return `${cleaned}.${fallbackExt}`;
+  }
+  return cleaned;
+}
+
+function setAssetCacheEntry(fileName: string, url: string) {
+  ASSET_CACHE.set(fileName, url);
+  ASSET_CACHE_LOWER.set(fileName.toLowerCase(), url);
+}
+
+function deleteAssetCacheEntry(fileName: string) {
+  ASSET_CACHE.delete(fileName);
+  ASSET_CACHE_LOWER.delete(fileName.toLowerCase());
+}
+
+function getAssetCacheEntry(fileName: string): string | undefined {
+  return ASSET_CACHE.get(fileName) || ASSET_CACHE_LOWER.get(fileName.toLowerCase());
+}
+
 function normalizeDataUrl(raw: string, fallbackMime = 'image/jpeg'): string {
   const trimmed = (raw || '').trim();
   if (!trimmed) return '';
@@ -112,9 +159,13 @@ async function writeToCapacitorFilesystem(fileName: string, base64Data: string):
       });
       const cap = (window as any)?.Capacitor;
       if (uriRes?.uri && typeof cap?.convertFileSrc === 'function') {
-        return cap.convertFileSrc(uriRes.uri);
+        const converted = cap.convertFileSrc(uriRes.uri);
+        return converted ? `${converted}${converted.includes('?') ? '&' : '?'}v=${Date.now()}` : null;
       }
-      return uriRes?.uri || null;
+      if (uriRes?.uri) {
+        return `${uriRes.uri}${String(uriRes.uri).includes('?') ? '&' : '?'}v=${Date.now()}`;
+      }
+      return null;
     }
   } catch {
     return null;
@@ -139,7 +190,7 @@ async function deleteFromCapacitorFilesystem(fileName: string): Promise<void> {
 export async function warmMobileAssetCache(): Promise<void> {
   const records = await idbGetAllAssets();
   for (const r of records) {
-    ASSET_CACHE.set(r.name, r.dataUrl);
+    setAssetCacheEntry(r.name, r.dataUrl);
   }
 }
 
@@ -147,14 +198,29 @@ export function resolveCachedMobileAsset(rawUrl?: string | null): string {
   if (!rawUrl) return '';
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';
-  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:') || /^https?:\/\//i.test(trimmed)) {
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
     return trimmed;
   }
-  const cleanPath = trimmed.split('?')[0];
-  const fileName = decodeURIComponent(cleanPath.split('/').pop() || '');
-  if (fileName && ASSET_CACHE.has(fileName)) {
-    return ASSET_CACHE.get(fileName) || trimmed;
+
+  const isLocalAssetRef =
+    !(/^https?:\/\//i.test(trimmed)) ||
+    /\/api\/assets\//i.test(trimmed) ||
+    /\/_capacitor_file_\//i.test(trimmed) ||
+    /\/assets\//i.test(trimmed);
+
+  if (isLocalAssetRef) {
+    const cleanPath = trimmed.split('?')[0].split('#')[0];
+    const leaf = cleanPath.split(/[\\/]/).pop() || '';
+    let fileName = leaf;
+    try {
+      fileName = decodeURIComponent(leaf);
+    } catch {}
+    if (fileName) {
+      const cached = getAssetCacheEntry(fileName);
+      if (cached) return cached;
+    }
   }
+
   return trimmed;
 }
 
@@ -163,12 +229,14 @@ export async function saveMobileBase64Asset(
   entityName?: string,
   explicitFileName?: string
 ): Promise<{ url: string; fileName: string; dataUrl: string } | null> {
-  const dataUrl = normalizeDataUrl(imageData);
-  if (!dataUrl) return null;
+  const fallbackMime = inferMimeFromFilename(explicitFileName || entityName);
+  const dataUrl = normalizeDataUrl(imageData, fallbackMime);
+  if (!dataUrl || !stripBase64Prefix(dataUrl)) return null;
 
-  const fileName =
-    explicitFileName ||
-    `${(entityName || 'img').trim().replace(/\s+/g, '_').replace(/[^\w\d_-]/g, '') || 'img'}_${Date.now()}.jpg`;
+  const detectedExt = inferExtFromDataUrl(dataUrl, 'jpg');
+  const fileName = explicitFileName
+    ? sanitizeBackupAssetFilename(explicitFileName, detectedExt)
+    : `${(entityName || 'img').trim().replace(/\s+/g, '_').replace(/[^\w\d_-]/g, '') || 'img'}_${Date.now()}.${detectedExt}`;
 
   const nativeSrc = await writeToCapacitorFilesystem(fileName, dataUrl);
   const resolvedUrl = nativeSrc || dataUrl;
@@ -186,7 +254,7 @@ export async function saveMobileBase64Asset(
   } catch {
     // Even if IDB quota is tight, keep in-memory cache
   }
-  ASSET_CACHE.set(fileName, resolvedUrl);
+  setAssetCacheEntry(fileName, resolvedUrl);
 
   return { url: resolvedUrl, fileName, dataUrl };
 }
@@ -212,14 +280,24 @@ export async function mobileUploadCardBackground(imageData: string, target: stri
   }
 }
 
-export async function mobileUploadBatchImages(images: { name: string; content: string }[]) {
+export async function mobileUploadBatchImages(
+  images: Array<{ name?: string; filename?: string; Name?: string; content?: string; dataUrl?: string; data?: string; Content?: string }>
+) {
   try {
+    const list = Array.isArray(images) ? images : [];
     const savedPaths: string[] = [];
-    for (const img of images || []) {
-      const saved = await saveMobileBase64Asset(img.content, img.name);
-      if (saved) savedPaths.push(saved.url);
+    for (const img of list) {
+      if (!img) continue;
+      const rawName = img.name || img.filename || img.Name;
+      const rawContent = img.content || img.dataUrl || img.data || img.Content;
+      if (!rawContent || typeof rawContent !== 'string' || !rawContent.trim()) continue;
+      const saved = await saveMobileBase64Asset(rawContent, undefined, rawName);
+      if (saved) savedPaths.push(`/api/assets/${saved.fileName}`);
     }
-    return actionResponse(true, { paths: savedPaths });
+    if (list.length > 0 && savedPaths.length === 0) {
+      return actionResponse(false, null, 'Nessuna immagine valida salvata dal pacchetto.');
+    }
+    return actionResponse(true, { count: savedPaths.length, paths: savedPaths });
   } catch (e: any) {
     return actionResponse(false, null, e?.message || 'Errore caricamento immagini batch locale.');
   }
@@ -231,7 +309,7 @@ export async function mobileDeleteAssetByUrlOrName(urlOrName?: string | null) {
     if (urlOrName.startsWith('data:')) return actionResponse({ success: true });
     const fileName = decodeURIComponent(urlOrName.split('?')[0].split('/').pop() || '');
     if (!fileName) return actionResponse({ success: true });
-    ASSET_CACHE.delete(fileName);
+    deleteAssetCacheEntry(fileName);
     await deleteFromCapacitorFilesystem(fileName);
     await idbDeleteAsset(fileName);
     return actionResponse({ success: true });
@@ -277,7 +355,7 @@ export async function mobileDeleteAllAssetFilesAction(type: 'user' | 'compendium
     const records = await idbGetAllAssets();
     for (const r of records) {
       if (r.type === type || type === 'compendium') {
-        ASSET_CACHE.delete(r.name);
+        deleteAssetCacheEntry(r.name);
         await deleteFromCapacitorFilesystem(r.name);
         await idbDeleteAsset(r.name);
       }

@@ -158,58 +158,121 @@ export async function relinkImagesAction() {
         const dir = getAssetDir();
         if (!fs.existsSync(dir)) throw new Error("Directory asset non trovata.");
         const files = fs.readdirSync(dir);
-        let relinkedCount = 0;
-        db.transaction(() => {
-            const pcs = db.prepare("SELECT id, name, imageUrl FROM PlayerCharacter").all() as any[];
-            for (const pc of pcs) {
-                let currentUrl = pc.imageUrl;
-                if (!currentUrl) {
-                    const match = files.find(f => f.toLowerCase().startsWith(pc.name.toLowerCase().replace(/\s+/g, '_')));
-                    if (match) {
-                        db.prepare("UPDATE PlayerCharacter SET imageUrl = ? WHERE id = ?").run(`/api/assets/${match}`, pc.id);
-                        relinkedCount++;
-                    }
-                } else if (!currentUrl.startsWith('/api/assets/')) {
-                    const parts = currentUrl.split(/[/\\]/);
-                    const fileName = parts[parts.length - 1];
-                    if (files.includes(fileName)) {
-                        db.prepare("UPDATE PlayerCharacter SET imageUrl = ? WHERE id = ?").run(`/api/assets/${fileName}`, pc.id);
-                        relinkedCount++;
+        const lowerFileMap = new Map<string, string>();
+        for (const f of files) {
+            lowerFileMap.set(f.toLowerCase(), f);
+        }
+
+        const resolveMatchedAsset = (rawUrl?: string | null, fallbackName?: string | null): string | null => {
+            if (rawUrl && typeof rawUrl === 'string') {
+                const cleanUrl = rawUrl.trim();
+                if (cleanUrl && !cleanUrl.startsWith('data:') && !cleanUrl.startsWith('blob:')) {
+                    const cleanPath = cleanUrl.split('?')[0].split('#')[0];
+                    const rawLeaf = cleanPath.split(/[/\\]/).pop() || '';
+                    let leaf = rawLeaf;
+                    try { leaf = decodeURIComponent(rawLeaf); } catch {}
+                    if (leaf) {
+                        const exactOrLower = lowerFileMap.get(leaf.toLowerCase());
+                        if (exactOrLower) {
+                            const canonical = `/api/assets/${exactOrLower}`;
+                            if (cleanUrl !== canonical) return canonical;
+                            return null; // already canonical and present on disk
+                        }
                     }
                 }
             }
-            const npcs = db.prepare("SELECT id, name, details FROM Npc").all() as any[];
-            for (const npc of npcs) {
-                const details = JSON.parse(npc.details) as NpcDetails;
-                let currentUrl = details.imageUrl;
-                let updated = false;
-                if (!currentUrl) {
-                    const match = files.find(f => f.toLowerCase().startsWith(npc.name.toLowerCase().replace(/\s+/g, '_')));
-                    if (match) {
-                        details.imageUrl = `/api/assets/${match}`;
-                        updated = true;
-                    }
-                } else if (currentUrl && !currentUrl.startsWith('/api/assets/')) {
-                    const parts = currentUrl.split(/[/\\]/);
-                    const fileName = parts[parts.length - 1];
-                    if (files.includes(fileName)) {
-                        details.imageUrl = `/api/assets/${fileName}`;
-                        updated = true;
-                    }
+
+            if ((!rawUrl || !rawUrl.trim()) && fallbackName) {
+                const slug = fallbackName.toLowerCase().replace(/\s+/g, '_').replace(/[^\w\d_-]/g, '');
+                if (slug) {
+                    const match = files.find((f) => f.toLowerCase().startsWith(slug));
+                    if (match) return `/api/assets/${match}`;
                 }
+            }
+            return null;
+        };
+
+        let relinkedCount = 0;
+        db.transaction(() => {
+            const pcs = db.prepare("SELECT id, name, imageUrl, thumbnailUrl, sheetData FROM PlayerCharacter").all() as any[];
+            for (const pc of pcs) {
+                let nextImageUrl = pc.imageUrl || '';
+                let updated = false;
+                const matchedMain = resolveMatchedAsset(pc.imageUrl, pc.name);
+                if (matchedMain) {
+                    nextImageUrl = matchedMain;
+                    updated = true;
+                }
+
+                let nextThumb = pc.thumbnailUrl || '';
+                const matchedThumb = resolveMatchedAsset(pc.thumbnailUrl, pc.name);
+                if (matchedThumb) {
+                    nextThumb = matchedThumb;
+                    updated = true;
+                } else if (!nextThumb && nextImageUrl) {
+                    nextThumb = nextImageUrl;
+                }
+
+                let nextSheetData = pc.sheetData;
+                if (pc.sheetData && typeof pc.sheetData === 'string') {
+                    try {
+                        const parsed = JSON.parse(pc.sheetData);
+                        if (parsed && typeof parsed === 'object') {
+                            const currentPortrait = parsed?.appearance?.portraitUrl;
+                            const matchedPortrait = resolveMatchedAsset(currentPortrait, pc.name);
+                            if (matchedPortrait) {
+                                if (!parsed.appearance || typeof parsed.appearance !== 'object') parsed.appearance = {};
+                                parsed.appearance.portraitUrl = matchedPortrait;
+                                if (!nextImageUrl) nextImageUrl = matchedPortrait;
+                                nextSheetData = JSON.stringify(parsed);
+                                updated = true;
+                            } else if (!currentPortrait && nextImageUrl) {
+                                if (!parsed.appearance || typeof parsed.appearance !== 'object') parsed.appearance = {};
+                                parsed.appearance.portraitUrl = nextImageUrl;
+                                nextSheetData = JSON.stringify(parsed);
+                                updated = true;
+                            }
+                        }
+                    } catch {}
+                }
+
                 if (updated) {
-                    db.prepare("UPDATE Npc SET details = ? WHERE id = ?").run(JSON.stringify(details), npc.id);
+                    db.prepare("UPDATE PlayerCharacter SET imageUrl = ?, thumbnailUrl = ?, sheetData = ? WHERE id = ?")
+                        .run(nextImageUrl || null, nextThumb || null, nextSheetData || null, pc.id);
                     relinkedCount++;
                 }
             }
+
+            const npcs = db.prepare("SELECT id, name, details FROM Npc").all() as any[];
+            for (const npc of npcs) {
+                try {
+                    const details = JSON.parse(npc.details) as NpcDetails;
+                    const matched = resolveMatchedAsset(details?.imageUrl, npc.name);
+                    if (matched) {
+                        details.imageUrl = matched;
+                        db.prepare("UPDATE Npc SET details = ? WHERE id = ?").run(JSON.stringify(details), npc.id);
+                        relinkedCount++;
+                    }
+                } catch {}
+            }
+
+            const monsters = db.prepare("SELECT id, name, imageUrl, thumbnailUrl FROM Monster").all() as any[];
+            for (const m of monsters) {
+                const matchedImg = resolveMatchedAsset(m.imageUrl, m.name);
+                const matchedThumb = resolveMatchedAsset(m.thumbnailUrl, m.name);
+                if (matchedImg || matchedThumb) {
+                    db.prepare("UPDATE Monster SET imageUrl = ?, thumbnailUrl = ? WHERE id = ?")
+                        .run(matchedImg || m.imageUrl || null, matchedThumb || m.thumbnailUrl || null, m.id);
+                    relinkedCount++;
+                }
+            }
+
             const items = db.prepare("SELECT id, name, imageUrl FROM MagicItem").all() as any[];
             for (const it of items) {
-                if (it.imageUrl && !it.imageUrl.startsWith('/api/assets/')) {
-                    const parts = it.imageUrl.split(/[/\\]/);
-                    const fileName = parts[parts.length - 1];
-                    if (files.includes(fileName)) {
-                        db.prepare("UPDATE MagicItem SET imageUrl = ? WHERE id = ?").run(`/api/assets/${fileName}`, it.id);
-                    }
+                const matched = resolveMatchedAsset(it.imageUrl, it.name);
+                if (matched) {
+                    db.prepare("UPDATE MagicItem SET imageUrl = ? WHERE id = ?").run(matched, it.id);
+                    relinkedCount++;
                 }
             }
             ensureSystemCampaignRow();
@@ -233,14 +296,51 @@ export async function uploadCardBackground(imageData: string, target: string) {
     } catch (e: any) { return actionResponse(null, e.message); }
 }
 
-export async function uploadBatchImages(images: { name: string; content: string }[]) {
+export async function uploadBatchImages(
+    images: Array<{ name?: string; filename?: string; Name?: string; content?: string; dataUrl?: string; data?: string; Content?: string }>
+) {
     try {
+        const list = Array.isArray(images) ? images : [];
+        const assetDir = getAssetDir();
         const savedPaths: string[] = [];
-        for (const img of images) {
-            const path = saveBase64ImageDirectly(img.content, img.name);
-            if (path) savedPaths.push(path);
+
+        for (const img of list) {
+            if (!img || typeof img !== 'object') continue;
+            const rawContent = img.content ?? img.dataUrl ?? img.data ?? img.Content;
+            if (typeof rawContent !== 'string' || !rawContent.trim()) continue;
+
+            let base64Payload = rawContent.trim();
+            let detectedExt = 'jpg';
+            const dataUrlMatch = base64Payload.match(/^data:([^;]+);base64,(.+)$/i);
+            if (dataUrlMatch && dataUrlMatch.length === 3) {
+                const extMatch = dataUrlMatch[1].match(/\/(png|jpg|jpeg|webp|svg\+xml|svg|gif)/i);
+                if (extMatch) {
+                    const rawExt = extMatch[1].toLowerCase();
+                    detectedExt = rawExt === 'svg+xml' ? 'svg' : rawExt;
+                }
+                base64Payload = dataUrlMatch[2];
+            }
+
+            const buffer = Buffer.from(base64Payload, 'base64');
+            if (buffer.length === 0) continue;
+
+            const rawName = String(img.name ?? img.filename ?? img.Name ?? '').trim();
+            const base = path.basename(rawName).replace(/[^\w.\-() ]+/g, '_');
+            let filename = !base || base === '.' || base === '..'
+                ? `asset_${Date.now()}_${Math.floor(Math.random() * 1000)}.${detectedExt}`
+                : base;
+            if (!path.extname(filename)) {
+                filename = `${filename}.${detectedExt}`;
+            }
+
+            fs.writeFileSync(path.join(assetDir, filename), buffer);
+            savedPaths.push(`/api/assets/${filename}`);
         }
-        return actionResponse(true, { paths: savedPaths });
+
+        if (list.length > 0 && savedPaths.length === 0) {
+            return actionResponse(false, null, "Nessuna immagine valida trovata nel pacchetto.");
+        }
+        return actionResponse(true, { count: savedPaths.length, paths: savedPaths });
     } catch (e: any) {
         return actionResponse(false, null, e?.message || "Errore caricamento immagini batch");
     }

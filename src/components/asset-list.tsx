@@ -63,8 +63,17 @@ export function AssetList() {
     const [orphans, setOrphans] = useState<AssetFile[]>([]);
     const [isScanningOrphans, setIsScanningOrphans] = useState(false);
     const [isCleaningOrphans, setIsCleaningOrphans] = useState(false);
+    const [assetsRevision, setAssetsRevision] = useState<number>(() => Date.now());
     
     const { toast } = useToast();
+
+    const getAssetImgSrc = (rawPath: string) => {
+        if (!rawPath || rawPath.startsWith('data:') || rawPath.startsWith('blob:')) return rawPath;
+        if (rawPath.includes('/api/assets/')) {
+            return `${rawPath}${rawPath.includes('?') ? '&' : '?'}v=${assetsRevision}`;
+        }
+        return rawPath;
+    };
 
     const fetchAssets = async () => {
         setLoading(true);
@@ -72,6 +81,7 @@ export function AssetList() {
             const res = await actions.listAssetFilesAction();
             if (res.success) {
                 setAssets(res.data || []);
+                setAssetsRevision(Date.now());
             }
         } catch (e) {
             console.error("Errore caricamento asset:", e);
@@ -82,6 +92,13 @@ export function AssetList() {
 
     useEffect(() => {
         fetchAssets();
+        const handleAssetsUpdated = () => {
+            void fetchAssets();
+        };
+        window.addEventListener('dnd-assets-updated', handleAssetsUpdated);
+        return () => {
+            window.removeEventListener('dnd-assets-updated', handleAssetsUpdated);
+        };
     }, []);
 
     const handleScanOrphans = async () => {
@@ -225,7 +242,7 @@ export function AssetList() {
                                     className="aspect-square bg-stone-950 rounded border border-stone-800/80 flex items-center justify-center overflow-hidden relative cursor-pointer group-hover:opacity-95"
                                 >
                                     <img 
-                                        src={asset.path} 
+                                        src={getAssetImgSrc(asset.path)} 
                                         alt={asset.filename} 
                                         className="object-cover w-full h-full transition-transform duration-300 group-hover:scale-105" 
                                     />
@@ -393,7 +410,7 @@ export function AssetList() {
                         <div className="space-y-4">
                             <div className="rounded-lg overflow-hidden border border-stone-800 bg-black/60 flex items-center justify-center max-h-[70vh]">
                                 <img 
-                                    src={previewAsset.path} 
+                                    src={getAssetImgSrc(previewAsset.path)} 
                                     alt={previewAsset.filename} 
                                     className="max-h-[65vh] w-auto object-contain"
                                 />

@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import * as actions from '@/lib/platform/client-actions';
+import { triggerBootstrapReload } from '@/lib/platform/actions-adapter';
 import { isStandaloneMobileRuntime } from '@/lib/platform/runtime';
 
 export function SystemAssetsTools({ onChanged }: { onChanged?: () => void }) {
@@ -40,9 +41,27 @@ export function SystemAssetsTools({ onChanged }: { onChanged?: () => void }) {
     message: string;
   } | null>(null);
 
-  const uploadAssetChunk = async (chunk: { name: string; content: string }[]) => {
+  const notifyAssetsAndDataUpdated = () => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('dnd-assets-updated'));
+      window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+    }
+    triggerBootstrapReload();
+    onChanged?.();
+  };
+
+  const uploadAssetChunk = async (chunk: { name: string; content: string }[]): Promise<number> => {
     if (isStandaloneMobileRuntime()) {
-      return actions.uploadBatchImages(chunk);
+      const res: any = await actions.uploadBatchImages(chunk);
+      if (!res?.success) {
+        throw new Error(res?.error || 'Errore caricamento immagini su dispositivo.');
+      }
+      const savedCount =
+        Number(res?.data?.count ?? res?.data?.paths?.length ?? res?.count ?? res?.paths?.length ?? 0);
+      if (chunk.length > 0 && savedCount === 0) {
+        throw new Error('Nessuna immagine valida salvata dal blocco.');
+      }
+      return savedCount;
     }
 
     const res = await fetch('/api/backup/assets', {
@@ -67,7 +86,11 @@ export function SystemAssetsTools({ onChanged }: { onChanged?: () => void }) {
     if (!res.ok || !parsed?.success) {
       throw new Error(parsed?.error || `Errore caricamento immagini (HTTP ${res.status}).`);
     }
-    return parsed;
+    const savedCount = Number(parsed?.count ?? parsed?.paths?.length ?? parsed?.data?.count ?? parsed?.data?.paths?.length ?? 0);
+    if (chunk.length > 0 && savedCount === 0) {
+      throw new Error('Il server non ha salvato alcuna immagine valida dal pacchetto.');
+    }
+    return savedCount;
   };
 
   const handleLargeJsonAssetsRestore = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -80,9 +103,20 @@ export function SystemAssetsTools({ onChanged }: { onChanged?: () => void }) {
       const text = await file.text();
       setImageRestoreProgress({ current: 10, total: 100, message: 'Analisi dati JSON...' });
       const data = JSON.parse(text);
-      const assetsList = data.Assets || data.assets || [];
-      if (!Array.isArray(assetsList) || assetsList.length === 0) {
+      const rawAssetsList = data?.Assets || data?.assets || [];
+      if (!Array.isArray(rawAssetsList) || rawAssetsList.length === 0) {
         throw new Error('Nessun asset trovato nel file JSON o formato non valido.');
+      }
+
+      const assetsList = rawAssetsList
+        .map((item: any) => ({
+          name: String(item?.name ?? item?.filename ?? item?.Name ?? '').trim(),
+          content: String(item?.content ?? item?.dataUrl ?? item?.data ?? item?.Content ?? '').trim(),
+        }))
+        .filter((item) => item.name && item.content);
+
+      if (assetsList.length === 0) {
+        throw new Error('Il file JSON non contiene immagini con nome e contenuto validi.');
       }
 
       const chunkSize = 2;
@@ -92,20 +126,35 @@ export function SystemAssetsTools({ onChanged }: { onChanged?: () => void }) {
       for (let i = 0; i < assetsList.length; i += chunkSize) {
         const chunk = assetsList.slice(i, i + chunkSize);
         setImageRestoreProgress({
-          current: Math.round(10 + (i / total) * 85),
+          current: Math.round(10 + (i / total) * 80),
           total: 100,
           message: `Caricamento immagini (${Math.min(i + chunkSize, total)}/${total})...`,
         });
-        await uploadAssetChunk(chunk);
-        uploaded += chunk.length;
+        uploaded += await uploadAssetChunk(chunk);
       }
+
+      if (uploaded === 0) {
+        throw new Error('Nessuna immagine salvata dal backup.');
+      }
+
+      setImageRestoreProgress({ current: 94, total: 100, message: 'Ricollegamento immagini alle schede...' });
+      let relinkedCount = 0;
+      try {
+        const relinkRes = await actions.relinkImagesAction();
+        if (relinkRes?.success) {
+          relinkedCount = Number(relinkRes?.data?.relinkedCount || 0);
+        }
+      } catch {}
 
       setImageRestoreProgress({ current: 100, total: 100, message: 'Ripristino immagini completato!' });
       toast({
         title: 'Backup Immagini Ripristinato',
-        description: `Caricate con successo ${uploaded} immagini.`,
+        description:
+          relinkedCount > 0
+            ? `Caricate con successo ${uploaded} immagini e aggiornati ${relinkedCount} collegamenti.`
+            : `Caricate con successo ${uploaded} immagini.`,
       });
-      onChanged?.();
+      notifyAssetsAndDataUpdated();
     } catch (err: any) {
       toast({ variant: 'destructive', title: 'Errore Ripristino Immagini', description: err.message });
     } finally {
@@ -130,7 +179,7 @@ export function SystemAssetsTools({ onChanged }: { onChanged?: () => void }) {
       for (let i = 0; i < total; i += batchSize) {
         const currentFiles = fileArray.slice(i, i + batchSize);
         setImageRestoreProgress({
-          current: Math.round((i / total) * 90),
+          current: Math.round((i / total) * 85),
           total: 100,
           message: `Elaborazione file (${Math.min(i + batchSize, total)}/${total})...`,
         });
@@ -146,16 +195,20 @@ export function SystemAssetsTools({ onChanged }: { onChanged?: () => void }) {
           batchPayload.push({ name: file.name, content: base64Content });
         }
 
-        await uploadAssetChunk(batchPayload);
-        uploaded += currentFiles.length;
+        uploaded += await uploadAssetChunk(batchPayload);
       }
+
+      setImageRestoreProgress({ current: 94, total: 100, message: 'Ricollegamento immagini alle schede...' });
+      try {
+        await actions.relinkImagesAction();
+      } catch {}
 
       setImageRestoreProgress({ current: 100, total: 100, message: 'Caricamento multiplo completato!' });
       toast({
         title: 'Immagini Caricate',
         description: `Caricati con successo ${uploaded} file immagine.`,
       });
-      onChanged?.();
+      notifyAssetsAndDataUpdated();
     } catch (err: any) {
       toast({ variant: 'destructive', title: 'Errore Caricamento', description: err.message });
     } finally {
@@ -174,7 +227,7 @@ export function SystemAssetsTools({ onChanged }: { onChanged?: () => void }) {
           title: 'Scansione Completata',
           description: `Ricollegate ${res.data?.relinkedCount || 0} immagini alle schede.`,
         });
-        onChanged?.();
+        notifyAssetsAndDataUpdated();
       } else {
         throw new Error(res.error || 'Errore sconosciuto.');
       }
@@ -191,7 +244,7 @@ export function SystemAssetsTools({ onChanged }: { onChanged?: () => void }) {
       const res = await actions.deleteAllAssetFilesAction();
       if (res?.success) {
         toast({ title: 'Tutte le immagini rimosse (eccetto logo)' });
-        onChanged?.();
+        notifyAssetsAndDataUpdated();
       } else {
         throw new Error(res?.error || 'Impossibile eliminare le immagini.');
       }

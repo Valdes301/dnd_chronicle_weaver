@@ -5,12 +5,15 @@ import path from 'path';
 import db from '@/lib/db';
 import { actionResponse } from '@/lib/utils';
 import { logAiError } from '@/lib/ai-logger';
+import { getAssetDir } from './utils';
+
+const IMAGE_EXT_REGEX = /\.(jpg|jpeg|png|webp|gif|svg)$/i;
 
 export async function listAssetFilesAction() {
     try {
         const userAssetDir = path.join(process.cwd(), 'public', 'assets', 'aistudio');
         const systemAssetDir = path.join(process.cwd(), 'public');
-        const compendiumAssetDir = path.join(process.cwd(), 'data', 'assets');
+        const compendiumAssetDir = getAssetDir();
         
         const fileList: Array<{ filename: string; path: string; size: number; type: 'user' | 'system' | 'compendium' }> = [];
         
@@ -18,7 +21,7 @@ export async function listAssetFilesAction() {
             if (!fs.existsSync(dir)) return;
             const files = fs.readdirSync(dir);
             for (const filename of files) {
-                if (filename.endsWith('.jpg') || filename.endsWith('.png') || filename.endsWith('.jpeg') || filename.endsWith('.webp')) {
+                if (IMAGE_EXT_REGEX.test(filename)) {
                     fileList.push({
                         filename,
                         path: type === 'user' ? `/assets/aistudio/${filename}` : type === 'compendium' ? `/api/assets/${filename}` : `/${filename}`,
@@ -57,7 +60,7 @@ export async function listAssetFilesAction() {
 export async function deleteAssetFileAction(filename: string) {
     try {
         const userAssetDir = path.join(process.cwd(), 'public', 'assets', 'aistudio');
-        const compendiumAssetDir = path.join(process.cwd(), 'data', 'assets');
+        const compendiumAssetDir = getAssetDir();
         
         const safeFilename = path.basename(filename);
         
@@ -81,13 +84,13 @@ export async function deleteAllAssetFilesAction(type: 'user' | 'compendium' = 'u
     try {
         const targetDir = type === 'user' 
             ? path.join(process.cwd(), 'public', 'assets', 'aistudio')
-            : path.join(process.cwd(), 'data', 'assets');
+            : getAssetDir();
             
         if (!fs.existsSync(targetDir)) return actionResponse({ success: true });
         
         const files = fs.readdirSync(targetDir);
         for (const file of files) {
-            if (file !== 'dnd_logo.png' && (file.endsWith('.jpg') || file.endsWith('.png') || file.endsWith('.jpeg') || file.endsWith('.webp'))) {
+            if (file !== 'dnd_logo.png' && IMAGE_EXT_REGEX.test(file)) {
                 const filePath = path.join(targetDir, file);
                 if (fs.existsSync(filePath)) {
                     fs.unlinkSync(filePath);
@@ -154,7 +157,7 @@ export async function findOrphanAssetsAction() {
         } catch {}
 
         const userAssetDir = path.join(process.cwd(), 'public', 'assets', 'aistudio');
-        const compendiumAssetDir = path.join(process.cwd(), 'data', 'assets');
+        const compendiumAssetDir = getAssetDir();
 
         const orphans: Array<{ filename: string; path: string; size: number; type: 'user' | 'compendium' }> = [];
 
@@ -163,7 +166,7 @@ export async function findOrphanAssetsAction() {
             const files = fs.readdirSync(dir);
             for (const file of files) {
                 if (file === 'dnd_logo.png') continue;
-                if (file.endsWith('.jpg') || file.endsWith('.png') || file.endsWith('.jpeg') || file.endsWith('.webp')) {
+                if (IMAGE_EXT_REGEX.test(file)) {
                     if (!referenced.has(file.toLowerCase())) {
                         orphans.push({
                             filename: file,
@@ -191,7 +194,7 @@ export async function findOrphanAssetsAction() {
 export async function cleanOrphanAssetsAction(filenames?: string[]) {
     try {
         const userAssetDir = path.join(process.cwd(), 'public', 'assets', 'aistudio');
-        const compendiumAssetDir = path.join(process.cwd(), 'data', 'assets');
+        const compendiumAssetDir = getAssetDir();
 
         let targetFilenames = filenames;
         if (!targetFilenames) {

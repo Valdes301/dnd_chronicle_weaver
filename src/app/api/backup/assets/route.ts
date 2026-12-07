@@ -41,28 +41,41 @@ export async function POST(req: NextRequest) {
     const savedPaths: string[] = [];
 
     for (const img of images) {
-      if (!img || typeof img.content !== 'string' || !img.content.trim()) continue;
+      if (!img || typeof img !== 'object') continue;
+      const rawContent = img.content ?? img.dataUrl ?? img.data ?? img.Content;
+      if (typeof rawContent !== 'string' || !rawContent.trim()) continue;
 
-      let base64Payload = img.content.trim();
+      let base64Payload = rawContent.trim();
       let detectedExt = 'jpg';
 
-      const dataUrlMatch = base64Payload.match(/^data:([^;]+);base64,(.+)$/);
+      const dataUrlMatch = base64Payload.match(/^data:([^;]+);base64,(.+)$/i);
       if (dataUrlMatch && dataUrlMatch.length === 3) {
-        const extMatch = dataUrlMatch[1].match(/\/(png|jpg|jpeg|webp|svg|gif)/i);
-        if (extMatch) detectedExt = extMatch[1].toLowerCase();
+        const extMatch = dataUrlMatch[1].match(/\/(png|jpg|jpeg|webp|svg\+xml|svg|gif)/i);
+        if (extMatch) {
+          const rawExt = extMatch[1].toLowerCase();
+          detectedExt = rawExt === 'svg+xml' ? 'svg' : rawExt;
+        }
         base64Payload = dataUrlMatch[2];
       }
 
       const buffer = Buffer.from(base64Payload, 'base64');
       if (buffer.length === 0) continue;
 
-      let filename = sanitizeAssetFilename(img.name, detectedExt);
+      const rawName = img.name ?? img.filename ?? img.Name;
+      let filename = sanitizeAssetFilename(rawName, detectedExt);
       if (!path.extname(filename)) {
         filename = `${filename}.${detectedExt}`;
       }
 
       fs.writeFileSync(path.join(assetDir, filename), buffer);
       savedPaths.push(`/api/assets/${filename}`);
+    }
+
+    if (savedPaths.length === 0) {
+      return NextResponse.json(
+        { success: false, error: 'Nessuna immagine valida trovata nel pacchetto di backup.' },
+        { status: 400, headers }
+      );
     }
 
     return NextResponse.json(

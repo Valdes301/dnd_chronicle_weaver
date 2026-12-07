@@ -286,6 +286,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
   const [playerModeActive, setPlayerModeActive] = useState<boolean>(true);
   const [blockedViewsList, setBlockedViewsList] = useState<string[]>(DEFAULT_BLOCKED_VIEWS);
   const [mainBgConfig, setMainBgConfig] = useState<BackgroundConfig>(DEFAULT_BACKGROUND_SETTINGS.main);
+  const [assetsEpoch, setAssetsEpoch] = useState<number>(0);
   const mainRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -314,6 +315,10 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
       }
     };
 
+    const handleAssetsUpdated = () => {
+      setAssetsEpoch(Date.now());
+    };
+
     const handleDataUpdated = () => {
       // Simple throttle to avoid rapid refreshes
       if ((window as any)._refreshDebounce) clearTimeout((window as any)._refreshDebounce);
@@ -339,6 +344,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
     window.addEventListener('dnd-player-mode-changed', handlePlayerModeChange);
     window.addEventListener('dnd-blocked-views-changed', handleBlockedViewsChange);
     window.addEventListener('dnd-backgrounds-changed', handleBgChange);
+    window.addEventListener('dnd-assets-updated', handleAssetsUpdated);
     window.addEventListener('dnd-data-updated', handleDataUpdated);
     window.addEventListener('dnd-navigate-view', handleNavigateView);
 
@@ -346,6 +352,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
       window.removeEventListener('dnd-player-mode-changed', handlePlayerModeChange);
       window.removeEventListener('dnd-blocked-views-changed', handleBlockedViewsChange);
       window.removeEventListener('dnd-backgrounds-changed', handleBgChange);
+      window.removeEventListener('dnd-assets-updated', handleAssetsUpdated);
       window.removeEventListener('dnd-data-updated', handleDataUpdated);
       window.removeEventListener('dnd-navigate-view', handleNavigateView);
     };
@@ -598,6 +605,13 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
   };
 
   const mainBgStyle = resolveBackgroundStyle('main', mainBgConfig);
+  const resolvedMainBgImage = useMemo(() => {
+    const raw = mainBgStyle.backgroundImage
+      ? `${mainBgStyle.backgroundImage}, url('/hero-dnd-bg.jpg'), url('/api/assets/hero-dnd-bg.jpg')`
+      : "url('/hero-dnd-bg.jpg'), url('/api/assets/hero-dnd-bg.jpg')";
+    if (!assetsEpoch) return raw;
+    return raw.replace(/\/api\/assets\/([^"')?\s]+)/g, `/api/assets/$1?v=${assetsEpoch}`);
+  }, [mainBgStyle.backgroundImage, assetsEpoch]);
 
   return (
     <>
@@ -614,12 +628,11 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
         <SidebarInset className="relative overflow-x-hidden min-h-screen !bg-transparent">
             {/* Sfondo Personalizzabile Dinamico per l'intera app */}
             <div 
+              key={`main-bg-${assetsEpoch}`}
               suppressHydrationWarning
               className="fixed inset-0 pointer-events-none bg-cover bg-center transition-all duration-300 -z-10"
               style={{
-                backgroundImage: mainBgStyle.backgroundImage
-                  ? `${mainBgStyle.backgroundImage}, url('/hero-dnd-bg.jpg'), url('/api/assets/hero-dnd-bg.jpg')`
-                  : "url('/hero-dnd-bg.jpg'), url('/api/assets/hero-dnd-bg.jpg')",
+                backgroundImage: resolvedMainBgImage,
                 opacity: mainBgStyle.opacity ?? 0.35,
                 filter: mainBgStyle.filter,
               }}
@@ -728,7 +741,10 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
                     </DialogContent>
                 </Dialog>
 
-                <div className="w-full pt-0 mt-0">
+                <div
+                    key={overlayView === 'sistema' ? 'sistema' : `${overlayView || 'bacheca'}-${assetsEpoch}`}
+                    className="w-full pt-0 mt-0"
+                >
                     {activeCampaign && (
                         (!overlayView || overlayView === 'bacheca') ? (
                             <CampaignHub 
@@ -1149,31 +1165,61 @@ export function CampaignManager(props: CampaignManagerProps) {
 
       let targetCampaignId = activeCampaign?.id;
 
-      const uploadAssetsInChunks = async (assetsList: any[]) => {
+      const uploadAssetsInChunks = async (assetsList: any[]): Promise<number> => {
+        const normalized = assetsList
+          .map((item: any) => ({
+            name: String(item?.name ?? item?.filename ?? item?.Name ?? '').trim(),
+            content: String(item?.content ?? item?.dataUrl ?? item?.data ?? item?.Content ?? '').trim(),
+          }))
+          .filter((item) => item.name && item.content);
+
+        if (normalized.length === 0) {
+          throw new Error('Il backup immagini non contiene file validi.');
+        }
+
+        let uploadedCount = 0;
         if (isStandaloneMobileRuntime()) {
-          const res = await actions.uploadBatchImages(assetsList);
-          if (!res.success) throw new Error(res.error || "Errore caricamento immagini mobile.");
-          return;
+          const res: any = await actions.uploadBatchImages(normalized);
+          if (!res?.success) throw new Error(res?.error || "Errore caricamento immagini mobile.");
+          uploadedCount = Number(res?.data?.count ?? res?.data?.paths?.length ?? 0);
+        } else {
+          const chunkSize = 2;
+          for (let i = 0; i < normalized.length; i += chunkSize) {
+            const chunk = normalized.slice(i, i + chunkSize);
+            const res = await callBackupApi('/api/backup/assets', {
+              method: 'POST',
+              body: JSON.stringify({ images: chunk }),
+            });
+            uploadedCount += Number(res?.count ?? res?.paths?.length ?? 0);
+          }
         }
-        const chunkSize = 2;
-        for (let i = 0; i < assetsList.length; i += chunkSize) {
-          const chunk = assetsList.slice(i, i + chunkSize);
-          await callBackupApi('/api/backup/assets', {
-            method: 'POST',
-            body: JSON.stringify({ images: chunk }),
-          });
+
+        if (uploadedCount === 0) {
+          throw new Error('Nessuna immagine salvata dal file di backup.');
         }
+        return uploadedCount;
       };
 
       let pendingToast: { title: string; description?: string } = {
         title: "Backup Ripristinato con Successo!",
       };
+      let uploadedAssetsCount = 0;
 
       if (assets && assets.length > 0 && !hasTableData) {
-        await uploadAssetsInChunks(assets);
+        uploadedAssetsCount = await uploadAssetsInChunks(assets);
+        let relinkedCount = 0;
+        try {
+          const relinkRes = await actions.relinkImagesAction();
+          if (relinkRes?.success) {
+            relinkedCount = Number(relinkRes?.data?.relinkedCount || 0);
+          }
+        } catch {}
         pendingToast = {
           title: "Backup Immagini Ripristinato!",
-          description: `Ripristinati ${assets.length} file immagine con successo.`,
+          description:
+            relinkedCount > 0
+              ? `Ripristinati ${uploadedAssetsCount} file immagine e aggiornati ${relinkedCount} collegamenti.`
+              : `Ripristinati ${uploadedAssetsCount} file immagine con successo.`,
         };
         toast(pendingToast);
       } else {
@@ -1242,7 +1288,10 @@ export function CampaignManager(props: CampaignManagerProps) {
         }
 
         if (assets && assets.length > 0) {
-          await uploadAssetsInChunks(assets);
+          uploadedAssetsCount = await uploadAssetsInChunks(assets);
+          try {
+            await actions.relinkImagesAction();
+          } catch {}
         }
 
         if (typeof window !== 'undefined' && preserveMaster) {
@@ -1319,6 +1368,9 @@ export function CampaignManager(props: CampaignManagerProps) {
         }
         setIsCreating(false);
         if (typeof window !== 'undefined') {
+          if (uploadedAssetsCount > 0 || (assets && assets.length > 0)) {
+            window.dispatchEvent(new CustomEvent('dnd-assets-updated'));
+          }
           window.dispatchEvent(new CustomEvent('dnd-data-updated'));
         }
       } else {
@@ -1328,6 +1380,7 @@ export function CampaignManager(props: CampaignManagerProps) {
           triggerBootstrapReload();
         }
         if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('dnd-assets-updated'));
           window.dispatchEvent(new CustomEvent('dnd-data-updated'));
         }
       }

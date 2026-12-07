@@ -23,6 +23,7 @@ export async function GET(
     const candidatePaths = [
         path.join(baseDir, 'assets', filename),
         path.join(process.cwd(), 'data', 'assets', filename),
+        path.join(process.cwd(), 'public', 'assets', 'aistudio', filename),
         path.join(process.cwd(), 'public', filename),
         path.resolve('/app', 'data', 'assets', filename),
         path.resolve('/app', 'public', filename),
@@ -40,17 +41,35 @@ export async function GET(
     }
 
     if (!foundPath) {
-        return new NextResponse('File non trovato', { status: 404 });
+        return new NextResponse('File non trovato', {
+            status: 404,
+            headers: { 'Cache-Control': 'no-store' },
+        });
     }
 
     try {
-        const fileBuffer = fs.readFileSync(foundPath);
+        const stat = fs.statSync(foundPath);
+        const etag = `"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+        const ifNoneMatch = request.headers.get('if-none-match');
         const mimeType = getMimeType(filename);
+
+        if (ifNoneMatch && ifNoneMatch === etag) {
+            return new NextResponse(null, {
+                status: 304,
+                headers: {
+                    'ETag': etag,
+                    'Cache-Control': 'no-cache, must-revalidate',
+                },
+            });
+        }
+
+        const fileBuffer = fs.readFileSync(foundPath);
 
         return new NextResponse(fileBuffer, {
             headers: {
                 'Content-Type': mimeType,
-                'Cache-Control': 'public, max-age=31536000, immutable',
+                'ETag': etag,
+                'Cache-Control': 'no-cache, must-revalidate',
             },
         });
     } catch (error) {
