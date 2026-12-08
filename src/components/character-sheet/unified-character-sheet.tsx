@@ -970,6 +970,7 @@ export function UnifiedCharacterSheet({
       const result = await exportCharacterSheetPdf(data, {
         characterNameFallback: character?.name || defaultCharacterName,
         classLabel: activeTemplate.label,
+        portraitUrlFallback: character?.imageUrl || null,
       });
       notifyExportSuccess(toast, result, 'Scheda PDF A4 salvata!');
     } catch (err: any) {
@@ -1039,8 +1040,9 @@ export function UnifiedCharacterSheet({
       className="w-full max-w-full overflow-x-hidden space-y-3 sm:space-y-4"
     >
       {/* Barra Superiore Compatta della Scheda: Navigazione Pagine + Salvataggio + Ritorno Master */}
-      <div className="rounded-xl border border-border/80 bg-card/85 backdrop-blur-md p-2.5 sm:p-3 shadow-lg flex flex-col gap-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="rounded-xl border border-border/80 bg-card/85 backdrop-blur-md p-2.5 sm:p-3 shadow-lg flex flex-col gap-2 w-full min-w-0">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 w-full min-w-0">
+          {/* Riga 1: Indietro + Nome PG */}
           <div className="flex items-center gap-2 min-w-0 flex-1">
             {onBackToParty && (
               <Button
@@ -1055,20 +1057,26 @@ export function UnifiedCharacterSheet({
               </Button>
             )}
 
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
               <h2 className="font-headline text-base sm:text-xl font-bold text-foreground truncate">
                 {data.header.characterName || defaultCharacterName || 'Nuovo Personaggio'}
               </h2>
               {isDirty && (
-                <span className="text-[11px] text-amber-400 font-medium shrink-0 hidden md:inline">
-                  • Modifiche non salvate
-                </span>
+                <>
+                  <span
+                    title="Modifiche non salvate"
+                    className="h-2 w-2 rounded-full bg-amber-400 shrink-0 md:hidden"
+                  />
+                  <span className="text-[11px] text-amber-400 font-medium shrink-0 hidden md:inline">
+                    • Modifiche non salvate
+                  </span>
+                </>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-
+          {/* Riga 2 (mobile): Selettore Party a tutta larghezza + Griglia uniforme Pulsanti */}
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-2 w-full lg:w-auto min-w-0">
             {partyCharacters && partyCharacters.length > 1 && onSelectCharacter && (
               <select
                 aria-label="Seleziona Personaggio"
@@ -1077,7 +1085,7 @@ export function UnifiedCharacterSheet({
                   const found = partyCharacters.find((p) => p.id === e.target.value);
                   if (found) onSelectCharacter(found);
                 }}
-                className="h-8 max-w-[150px] sm:max-w-[200px] rounded-md border border-border bg-background/80 px-2 text-xs text-foreground focus:outline-none focus:border-primary"
+                className="h-8 w-full sm:w-auto sm:max-w-[200px] min-w-0 rounded-md border border-border bg-background/80 px-2.5 text-xs text-foreground focus:outline-none focus:border-primary"
               >
                 {partyCharacters.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -1087,60 +1095,69 @@ export function UnifiedCharacterSheet({
               </select>
             )}
 
-            {!isClassLocked && (
+            <div
+              className={cn(
+                'grid gap-2 w-full sm:flex sm:w-auto sm:items-center',
+                !isClassLocked ? 'grid-cols-3' : 'grid-cols-2'
+              )}
+            >
+              {!isClassLocked && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setNeedsClassSelection(true)}
+                  className="h-9 sm:h-8 w-full sm:w-auto px-2 sm:px-2.5 text-xs gap-1.5 border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/50"
+                >
+                  <Swords className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Cambia Classe</span>
+                  <span className="sm:hidden truncate">Classe</span>
+                </Button>
+              )}
+
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setNeedsClassSelection(true)}
-                className="h-8 px-2.5 text-xs gap-1.5 border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/50 shrink-0"
+                disabled={isExportingPdf}
+                onClick={handleExportPdf}
+                className="h-9 sm:h-8 w-full sm:w-auto px-2 sm:px-2.5 text-xs gap-1.5 border-border/80 bg-background/60 hover:bg-muted print:hidden"
               >
-                <Swords className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Cambia Classe</span>
-                <span className="sm:hidden">Classe</span>
+                {isExportingPdf ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                ) : (
+                  <FileDown className="h-3.5 w-3.5 text-primary shrink-0" />
+                )}
+                <span className="hidden sm:inline">{isExportingPdf ? 'Generazione...' : 'Scarica PDF A4'}</span>
+                <span className="sm:hidden truncate">{isExportingPdf ? 'PDF...' : 'PDF A4'}</span>
               </Button>
-            )}
 
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isExportingPdf}
-              onClick={handleExportPdf}
-              className="h-8 px-2.5 text-xs gap-1.5 border-border/80 bg-background/60 hover:bg-muted shrink-0 print:hidden"
-            >
-              {isExportingPdf ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <FileDown className="h-3.5 w-3.5 text-primary" />
-              )}
-              <span className="hidden sm:inline">{isExportingPdf ? 'Generazione...' : 'Scarica PDF A4'}</span>
-              <span className="sm:hidden">{isExportingPdf ? 'PDF...' : 'PDF A4'}</span>
-            </Button>
-
-            <Button
-              type="button"
-              onClick={handleSave}
-              disabled={isSaving}
-              size="sm"
-              className={cn(
-                'h-8 px-3 font-semibold text-xs gap-1.5 shadow transition-all',
-                saveSuccess
-                  ? 'bg-emerald-600 text-white hover:bg-emerald-500'
-                  : isDirty
-                    ? 'bg-primary text-primary-foreground hover:bg-primary/90 ring-2 ring-primary/30'
-                    : 'bg-primary/90 hover:bg-primary text-primary-foreground'
-              )}
-            >
-              {isSaving ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : saveSuccess ? (
-                <Check className="h-3.5 w-3.5" />
-              ) : (
-                <Save className="h-3.5 w-3.5" />
-              )}
-              <span>{saveSuccess ? 'Salvato!' : 'Salva Scheda'}</span>
-            </Button>
+              <Button
+                type="button"
+                onClick={handleSave}
+                disabled={isSaving}
+                size="sm"
+                className={cn(
+                  'h-9 sm:h-8 w-full sm:w-auto px-2 sm:px-3 font-semibold text-xs gap-1.5 shadow transition-all',
+                  saveSuccess
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                    : isDirty
+                      ? 'bg-primary text-primary-foreground hover:bg-primary/90 ring-2 ring-primary/30'
+                      : 'bg-primary/90 hover:bg-primary text-primary-foreground'
+                )}
+              >
+                {isSaving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                ) : saveSuccess ? (
+                  <Check className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <Save className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span className="truncate">
+                  {saveSuccess ? 'Salvato!' : !isClassLocked ? 'Salva' : 'Salva Scheda'}
+                </span>
+              </Button>
+            </div>
           </div>
         </div>
 

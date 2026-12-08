@@ -15,7 +15,7 @@ import { createRoot } from 'react-dom/client';
 import * as actions from '@/lib/platform/client-actions';
 import type { LetterPreset } from '@/lib/types';
 import { useRouter } from 'next/navigation';
-import { exportCanvasesToPdf, getOptimalPdfCaptureScale } from '@/lib/export-utils';
+import { DEFAULT_EXPORT_SUBFOLDER, exportCanvasesToPdf, getOptimalPdfCaptureScale } from '@/lib/export-utils';
 import { notifyExportSuccess } from '@/lib/export-notify';
 
 const A4_WIDTH = 794;
@@ -322,6 +322,7 @@ export function LetterGenerator({ presets = [] }: { presets: LetterPreset[] }) {
             const savedResult = await exportCanvasesToPdf([canvas], {
                 filename: `Lettera_Missione_${Date.now()}.pdf`,
                 orientation: 'portrait',
+                subfolder: DEFAULT_EXPORT_SUBFOLDER,
             });
             notifyExportSuccess(toast, savedResult, 'Lettera PDF A4 salvata!');
         } catch (e: any) {

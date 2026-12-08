@@ -4,6 +4,8 @@ import type { jsPDF } from 'jspdf';
 import { getCapacitorPlugin, isCapacitorNative, isStandaloneMobileRuntime } from './platform/runtime';
 import { resolveCachedMobileAsset } from './platform/mobile-assets';
 
+export const DEFAULT_EXPORT_SUBFOLDER = 'TessitoreDiCronache';
+
 export interface SavedExportResult {
   success: boolean;
   isNative: boolean;
@@ -90,7 +92,7 @@ export async function saveBase64FileToDevice(options: {
           ? 'svg'
           : 'bin'
   );
-  const subfolder = options.subfolder || 'TessitoreDiCronache';
+  const subfolder = options.subfolder || DEFAULT_EXPORT_SUBFOLDER;
 
   if (isCapacitorNative()) {
     const deviceExport = getCapacitorPlugin<DeviceExportPluginInterface>('DeviceExport');
@@ -189,7 +191,7 @@ export async function saveBase64FileToDevice(options: {
 export async function savePdfDocument(
   doc: jsPDF,
   rawFilename: string,
-  subfolder = 'TessitoreDiCronache'
+  subfolder = DEFAULT_EXPORT_SUBFOLDER
 ): Promise<SavedExportResult> {
   const filename = sanitizeExportFilename(rawFilename, 'pdf');
   const buffer = doc.output('arraybuffer');

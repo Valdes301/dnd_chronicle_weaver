@@ -11,6 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/
 import { Separator } from './ui/separator';
 import { createRoot } from 'react-dom/client';
 import {
+    DEFAULT_EXPORT_SUBFOLDER,
     exportCanvasesToPdf,
     getOptimalPdfCaptureScale,
     resolveCardAssetBackground,
@@ -149,6 +150,7 @@ export function CardBackgroundUploader() {
             const savedResult = await exportCanvasesToPdf([canvas], {
                 filename: `${prefix}_${dateStr}.pdf`,
                 orientation: 'portrait',
+                subfolder: DEFAULT_EXPORT_SUBFOLDER,
             });
             notifyExportSuccess(toast, savedResult, 'Foglio Retri PDF A4 salvato!');
         } catch (e: any) {

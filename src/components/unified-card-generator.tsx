@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils';
 import { createRoot } from 'react-dom/client';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
+    DEFAULT_EXPORT_SUBFOLDER,
     exportCanvasesToPdf,
     getOptimalPdfCaptureScale,
     resolveCardAssetBackground,
@@ -537,12 +538,17 @@ export function UnifiedCardGenerator({ allItems, dbSpells }: UnifiedCardGenerato
                 setTimeout(resolve, 1500); 
             });
             
+            if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
+                try { await (document as any).fonts.ready; } catch {}
+            }
+
             const html2canvasModule = await import('html2canvas');
             const html2canvas = html2canvasModule.default || html2canvasModule;
             const canvas = await html2canvas(printContainer, { 
                 backgroundColor: "#ffffff",
                 scale: getOptimalPdfCaptureScale(),
                 useCORS: true,
+                allowTaint: false,
                 width: A4_WIDTH,
                 height: A4_HEIGHT,
                 logging: false
@@ -560,6 +566,7 @@ export function UnifiedCardGenerator({ allItems, dbSpells }: UnifiedCardGenerato
             const savedResult = await exportCanvasesToPdf([canvas], {
                 filename: `${prefix}_${dateStr}.pdf`,
                 orientation: 'landscape',
+                subfolder: DEFAULT_EXPORT_SUBFOLDER,
             });
             notifyExportSuccess(toast, savedResult, 'Foglio Carte PDF A4 salvato!');
         } catch (error: any) {

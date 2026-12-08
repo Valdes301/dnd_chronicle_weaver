@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils';
 import { createRoot } from 'react-dom/client';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
+    DEFAULT_EXPORT_SUBFOLDER,
     exportCanvasesToPdf,
     getOptimalPdfCaptureScale,
     resolveCardAssetBackground,
@@ -603,6 +604,10 @@ export function ExperimentalCardGenerator({ allItems, dbSpells, initialSelection
             const html2canvas = html2canvasModule.default || html2canvasModule;
             const captureScale = getOptimalPdfCaptureScale();
 
+            if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
+                try { await (document as any).fonts.ready; } catch {}
+            }
+
             for (let i = 1; i <= totalPages; i++) {
                 const pageCards = selectedCards.slice((i - 1) * CARDS_PER_PAGE, i * CARDS_PER_PAGE);
 
@@ -624,6 +629,7 @@ export function ExperimentalCardGenerator({ allItems, dbSpells, initialSelection
                     backgroundColor: "#ffffff",
                     scale: captureScale,
                     useCORS: true,
+                    allowTaint: false,
                     width: A4_WIDTH,
                     height: A4_HEIGHT,
                     logging: false
@@ -644,6 +650,7 @@ export function ExperimentalCardGenerator({ allItems, dbSpells, initialSelection
             const savedResult = await exportCanvasesToPdf(pageCanvases, {
                 filename: `${prefix}_Complete_${dateStr}.pdf`,
                 orientation: 'landscape',
+                subfolder: DEFAULT_EXPORT_SUBFOLDER,
             });
             notifyExportSuccess(
                 toast,
