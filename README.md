@@ -1,5 +1,8 @@
 # Tessitore di Cronache — Suite Completa per D&D 5e (Master & Giocatori)
 
+> **Data di inizio progettazione app:** 18 Febbraio 2025
+
+
 **Tessitore di Cronache** è un'applicazione completa, veloce e reattiva per la gestione di campagne di **Dungeons & Dragons 5a Edizione**, progettata per funzionare senza schermate di caricamento intermedie sia su **Server Docker / Browser Web / PWA** sia come **App Android nativa (APK) offline con SQLite locale**.
 
 ---
