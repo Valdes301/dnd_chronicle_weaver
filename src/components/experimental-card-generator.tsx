@@ -12,6 +12,12 @@ import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { createRoot } from 'react-dom/client';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+    exportCanvasesToPdf,
+    getOptimalPdfCaptureScale,
+    resolveCardAssetBackground,
+} from '@/lib/export-utils';
+import { notifyExportSuccess } from '@/lib/export-notify';
 
 
 // --- Dimensioni Standard (A4 96 DPI - Landscape) ---
@@ -20,9 +26,6 @@ const A4_HEIGHT = 794;   // 210mm
 const CARD_WIDTH = 212;  // 5.6cm
 const CARD_HEIGHT = 333; // 8.8cm
 const CARDS_PER_PAGE = 5;
-
-// --- Scala per Alta Risoluzione (600 DPI) ---
-const PRINT_SCALE = 6.25; 
 
 const BannerIcon = ({ className }: { className?: string }) => (
     <svg className={className} viewBox="0 0 40 50" preserveAspectRatio="none">
@@ -38,7 +41,9 @@ const BannerIcon = ({ className }: { className?: string }) => (
 
 // --- Card Back Component ---
 const CardBackDisplay = memo(({ type }: { type: 'item' | 'spell' }) => {
-    const bgUrl = type === 'spell' ? `/api/assets/card-back-magie.jpg?t=${Date.now()}` : `/api/assets/card-back-oggetti.jpg?t=${Date.now()}`;
+    const bgUrl = type === 'spell'
+        ? resolveCardAssetBackground('card-back-magie.jpg', '/card-back-magie.jpg')
+        : resolveCardAssetBackground('card-back-oggetti.jpg', '/card-back-oggetti.jpg');
     return (
         <div 
             style={{ 
@@ -147,9 +152,11 @@ const CardDisplay = memo(({ originalName, card, onUpdate, isForPrinting = false 
         }
     };
 
-    const bgUrl = card.type?.toLowerCase().includes('magie') 
-        ? "url('/api/assets/card-front-magie.jpg'), url('/api/assets/card-background.jpg')" 
-        : "url('/api/assets/card-front-oggetti.jpg'), url('/api/assets/card-background.jpg')";
+    const frontAsset = card.type?.toLowerCase().includes('magie')
+        ? resolveCardAssetBackground('card-front-magie.jpg', '/card-background.jpg')
+        : resolveCardAssetBackground('card-front-oggetti.jpg', '/card-background.jpg');
+    const fallbackBg = resolveCardAssetBackground('card-background.jpg', '/card-background.jpg');
+    const bgUrl = `url('${frontAsset}'), url('${fallbackBg}')`;
     
     // Mostriamo la box se c'è un valore tecnico O se è una ricompensa
     const showTechBox = (card.damage && card.techType !== 'none') || card.techType === 'reward';
@@ -337,7 +344,10 @@ const SpellCardDisplay = memo(({ originalName, card, onUpdate, isForPrinting = f
         >
             <div 
               className="absolute inset-0 bg-cover bg-center z-0 opacity-15 pointer-events-none"
-              style={{ backgroundImage: "url('/api/assets/card-front-magie.jpg'), url('/api/assets/card-background.jpg')", imageRendering: '-webkit-optimize-contrast' }}
+              style={{
+                backgroundImage: `url('${resolveCardAssetBackground('card-front-magie.jpg', '/card-background.jpg')}'), url('${resolveCardAssetBackground('card-background.jpg', '/card-background.jpg')}')`,
+                imageRendering: '-webkit-optimize-contrast'
+              }}
             />
             
             <div className="relative z-10 flex flex-col h-full">
@@ -571,7 +581,7 @@ export function ExperimentalCardGenerator({ allItems, dbSpells, initialSelection
     const handleGenerateImages = async () => {
         if (selectedCards.length === 0 || typeof document === 'undefined' || !document.body) return;
         setIsGenerating(true);
-        toast({ title: `Generazione di ${totalPages} fogli A4 (Alta Risoluzione)...` });
+        toast({ title: `Generazione PDF A4 (${totalPages} ${totalPages === 1 ? 'pagina' : 'pagine'})...` });
 
         const printContainer = document.createElement('div');
         printContainer.id = 'print-container-isolated';
@@ -586,8 +596,13 @@ export function ExperimentalCardGenerator({ allItems, dbSpells, initialSelection
         document.body.appendChild(printContainer);
 
         const root = createRoot(printContainer);
+        const pageCanvases: HTMLCanvasElement[] = [];
 
         try {
+            const html2canvasModule = await import('html2canvas');
+            const html2canvas = html2canvasModule.default || html2canvasModule;
+            const captureScale = getOptimalPdfCaptureScale();
+
             for (let i = 1; i <= totalPages; i++) {
                 const pageCards = selectedCards.slice((i - 1) * CARDS_PER_PAGE, i * CARDS_PER_PAGE);
 
@@ -595,47 +610,50 @@ export function ExperimentalCardGenerator({ allItems, dbSpells, initialSelection
                     <div style={{ width: A4_WIDTH, height: A4_HEIGHT, display: 'grid', gridTemplateColumns: `repeat(${CARDS_PER_PAGE}, 1fr)`, justifyContent: 'center', alignItems: 'center', backgroundColor: 'white', padding: '10px', gap: '6px' }}>
                         {pageCards.map((selected, index) => {
                             const data = cardData[selected.name];
-                            return <FoldableCardUnit key={`p-${index}`} card={data} type={selected.type} onUpdate={() => {}} isForPrinting={true} />;
+                            return <FoldableCardUnit key={`p-${i}-${index}`} card={data} type={selected.type} onUpdate={() => {}} isForPrinting={true} />;
                         })}
                     </div>
                 );
 
                 await new Promise<void>(resolve => {
                     root.render(PageComponent);
-                    setTimeout(resolve, 1500); 
+                    setTimeout(resolve, 1200);
                 });
 
-                const html2canvasModule = await import('html2canvas');
-                const html2canvas = html2canvasModule.default || html2canvasModule;
                 const canvas = await html2canvas(printContainer, { 
                     backgroundColor: "#ffffff",
-                    scale: PRINT_SCALE,
+                    scale: captureScale,
                     useCORS: true,
                     width: A4_WIDTH,
                     height: A4_HEIGHT,
                     logging: false
                 } as any);
 
-                const now = new Date();
-                const dateStr = `${now.getDate().toString().padStart(2, '0')}-${(now.getMonth() + 1).toString().padStart(2, '0')}-${now.getFullYear()}`;
-                
-                const hasItems = pageCards.some(c => c.type === 'item');
-                const hasSpells = pageCards.some(c => c.type === 'spell');
-                let prefix = 'CARTE';
-                if (hasItems && !hasSpells) prefix = 'IC';
-                else if (!hasItems && hasSpells) prefix = 'MC';
-                else if (hasItems && hasSpells) prefix = 'IC_MC';
-
-                const link = document.createElement('a');
-                link.download = `${prefix}_${dateStr}_Pag_${i}.png`;
-                link.href = canvas.toDataURL('image/png');
-                link.click();
-                
-                toast({ title: `Foglio ${i} scaricato!` });
-                if (i < totalPages) await new Promise(resolve => setTimeout(resolve, 500));
+                pageCanvases.push(canvas);
             }
+
+            const now = new Date();
+            const dateStr = `${now.getDate().toString().padStart(2, '0')}-${(now.getMonth() + 1).toString().padStart(2, '0')}-${now.getFullYear()}`;
+            const hasItems = selectedCards.some(c => c.type === 'item');
+            const hasSpells = selectedCards.some(c => c.type === 'spell');
+            let prefix = 'CARTE';
+            if (hasItems && !hasSpells) prefix = 'IC';
+            else if (!hasItems && hasSpells) prefix = 'MC';
+            else if (hasItems && hasSpells) prefix = 'IC_MC';
+
+            const savedResult = await exportCanvasesToPdf(pageCanvases, {
+                filename: `${prefix}_Complete_${dateStr}.pdf`,
+                orientation: 'landscape',
+            });
+            notifyExportSuccess(
+                toast,
+                savedResult,
+                totalPages > 1
+                    ? `PDF Carte (${totalPages} pagine A4) salvato!`
+                    : 'PDF Carte A4 salvato!'
+            );
         } catch (error: any) {
-            console.error("Error generating image:", error);
+            console.error("Error generating PDF:", error);
             toast({ variant: 'destructive', title: 'Errore', description: error.message });
         } finally {
             root.unmount();
@@ -698,7 +716,7 @@ export function ExperimentalCardGenerator({ allItems, dbSpells, initialSelection
             <div className="lg:col-span-2 flex flex-col gap-4 min-w-0">
                 <Button onClick={handleGenerateImages} disabled={selectedCards.length === 0 || isGenerating} size="lg" className="w-full h-auto min-h-[44px] py-3 px-4 whitespace-normal text-center leading-snug shadow-lg">
                     {isGenerating ? <Loader2 className="mr-2 h-4 w-4 shrink-0 animate-spin" /> : <Download className="mr-2 h-4 w-4 shrink-0" />}
-                    <span>{isGenerating ? 'Generazione in corso...' : `Genera ${totalPages} Fogli A4 (${selectedCards.length} carte)`}</span>
+                    <span>{isGenerating ? 'Generazione PDF in corso...' : `Scarica PDF A4 (${totalPages} ${totalPages === 1 ? 'pagina' : 'pagine'} · ${selectedCards.length} carte)`}</span>
                 </Button>
                 
                 {totalPages > 1 && (

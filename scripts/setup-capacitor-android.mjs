@@ -11,6 +11,7 @@ const stringsPath = path.join(androidDir, 'app', 'src', 'main', 'res', 'values',
 const appGradlePath = path.join(androidDir, 'app', 'build.gradle');
 const androidJavaPkgDir = path.join(androidDir, 'app', 'src', 'main', 'java', 'it', 'tessitoredicronache', 'app');
 const pluginSourcePath = path.join(rootDir, 'scripts', 'android-plugins', 'NearbyConnectionsPlugin.java');
+const exportPluginSourcePath = path.join(rootDir, 'scripts', 'android-plugins', 'DeviceExportPlugin.java');
 
 function run(cmd) {
   console.log(`⚙️  [Capacitor Setup] Esecuzione: ${cmd}`);
@@ -41,6 +42,7 @@ function ensureManifestPermissions() {
     '<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />',
     '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
     '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />',
+    '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
   ];
 
   const missingPermissions = requiredPermissions.filter((perm) => {
@@ -101,6 +103,9 @@ function ensureNearbyPluginFiles() {
   fs.mkdirSync(androidJavaPkgDir, { recursive: true });
   const targetPluginPath = path.join(androidJavaPkgDir, 'NearbyConnectionsPlugin.java');
   fs.copyFileSync(pluginSourcePath, targetPluginPath);
+  if (fs.existsSync(exportPluginSourcePath)) {
+    fs.copyFileSync(exportPluginSourcePath, path.join(androidJavaPkgDir, 'DeviceExportPlugin.java'));
+  }
 
   const mainActivityPath = path.join(androidJavaPkgDir, 'MainActivity.java');
   const desiredMainActivity = `package it.tessitoredicronache.app;
@@ -120,6 +125,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NearbyConnectionsPlugin.class);
+        registerPlugin(DeviceExportPlugin.class);
         super.onCreate(savedInstanceState);
 
         Window window = getWindow();

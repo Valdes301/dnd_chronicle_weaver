@@ -15,8 +15,9 @@ import { createRoot } from 'react-dom/client';
 import * as actions from '@/lib/platform/client-actions';
 import type { LetterPreset } from '@/lib/types';
 import { useRouter } from 'next/navigation';
+import { exportCanvasesToPdf, getOptimalPdfCaptureScale } from '@/lib/export-utils';
+import { notifyExportSuccess } from '@/lib/export-notify';
 
-const PRINT_SCALE = 6.25; // 600 DPI
 const A4_WIDTH = 794;
 const A4_HEIGHT = 1123;
 const A5_HEIGHT = 561;
@@ -307,10 +308,10 @@ export function LetterGenerator({ presets = [] }: { presets: LetterPreset[] }) {
 
         try {
             root.render(PrintContent);
-            await new Promise(resolve => setTimeout(resolve, 1500));
+            await new Promise(resolve => setTimeout(resolve, 1200));
 
             const canvas = await html2canvas(printContainer, {
-                scale: PRINT_SCALE,
+                scale: getOptimalPdfCaptureScale(),
                 useCORS: true,
                 backgroundColor: '#ffffff',
                 width: A4_WIDTH,
@@ -318,11 +319,11 @@ export function LetterGenerator({ presets = [] }: { presets: LetterPreset[] }) {
                 logging: false
             } as any);
 
-            const link = document.createElement('a');
-            link.download = `Lettera_Missione_${Date.now()}.png`;
-            link.href = canvas.toDataURL('image/png');
-            link.click();
-            toast({ title: "Lettera scaricata correttamente!" });
+            const savedResult = await exportCanvasesToPdf([canvas], {
+                filename: `Lettera_Missione_${Date.now()}.pdf`,
+                orientation: 'portrait',
+            });
+            notifyExportSuccess(toast, savedResult, 'Lettera PDF A4 salvata!');
         } catch (e: any) {
             toast({ variant: 'destructive', title: "Errore durante la generazione", description: e.message });
         } finally {
@@ -424,7 +425,7 @@ export function LetterGenerator({ presets = [] }: { presets: LetterPreset[] }) {
                             disabled={isGenerating}
                         >
                             {isGenerating ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <Download className="mr-2 h-5 w-5" />}
-                            Scarica PNG (600 DPI)
+                            {isGenerating ? 'Generazione PDF...' : 'Scarica PDF A4'}
                         </Button>
                     </CardContent>
                 </Card>

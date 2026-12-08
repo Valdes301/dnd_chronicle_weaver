@@ -28,7 +28,7 @@ import {
   DropdownMenuTrigger,
 } from './ui/dropdown-menu';
 import { MarkdownRenderer } from './ui/markdown-renderer';
-import { Icons } from './icons';
+import { SidebarTriggerIcon } from './sidebar-trigger-icon';
 import { PlayerModeToggle } from './player-mode-toggle';
 import { QuickLockButton } from './quick-lock-button';
 import { LiveStatusBadge } from './live-status-badge';
@@ -326,7 +326,7 @@ export function CampaignHub({
                 className="h-10 w-10 text-amber-300 hover:bg-amber-950/50 touch-manipulation cursor-pointer active:scale-95 transition-transform flex items-center justify-center"
                 aria-label="Apri/Chiudi Menu di Navigazione"
             >
-                <Icons.logo className="h-6 w-6 pointer-events-none" />
+                <SidebarTriggerIcon className="h-6 w-6 pointer-events-none" />
             </Button>
           )}
         </div>

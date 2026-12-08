@@ -10,9 +10,12 @@ import { ImageUp, Loader2, Download, Sparkles, BookOpen, FileText, LayoutGrid, S
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Separator } from './ui/separator';
 import { createRoot } from 'react-dom/client';
-
-// Scala per Alta Risoluzione (600 DPI)
-const PRINT_SCALE = 6.25; 
+import {
+    exportCanvasesToPdf,
+    getOptimalPdfCaptureScale,
+    resolveCardAssetBackground,
+} from '@/lib/export-utils';
+import { notifyExportSuccess } from '@/lib/export-notify';
 
 export function CardBackgroundUploader() {
     const [isUploading, setIsUploading] = useState<string | null>(null);
@@ -87,7 +90,8 @@ export function CardBackgroundUploader() {
         document.body.appendChild(printContainer);
 
         const root = createRoot(printContainer);
-        const imageUrl = imageType === 'magie' ? '/api/assets/card-back-magie.jpg' : '/api/assets/card-back-oggetti.jpg';
+        const targetAsset = imageType === 'magie' ? 'card-back-magie.jpg' : 'card-back-oggetti.jpg';
+        const imageUrl = resolveCardAssetBackground(targetAsset, `/${targetAsset}`);
 
         const PageComponent = (
             <div 
@@ -114,7 +118,7 @@ export function CardBackgroundUploader() {
                             borderRadius: '12px',
                             backgroundSize: 'cover',
                             backgroundPosition: 'center',
-                            backgroundImage: `url('${imageUrl}?t=${Date.now()}')`,
+                            backgroundImage: `url('${imageUrl}')`,
                             backgroundColor: '#f3f4f6',
                             imageRendering: '-webkit-optimize-contrast'
                         }} 
@@ -125,12 +129,12 @@ export function CardBackgroundUploader() {
 
         try {
             root.render(PageComponent);
-            await new Promise(resolve => setTimeout(resolve, 1500));
+            await new Promise(resolve => setTimeout(resolve, 1200));
             
             const html2canvasModule = await import('html2canvas');
             const html2canvas = html2canvasModule.default || html2canvasModule;
             const canvas = await html2canvas(printContainer, { 
-                scale: PRINT_SCALE,
+                scale: getOptimalPdfCaptureScale(),
                 useCORS: true,
                 width: 794,
                 height: 1123,
@@ -142,11 +146,11 @@ export function CardBackgroundUploader() {
             const dateStr = `${now.getDate().toString().padStart(2, '0')}-${(now.getMonth() + 1).toString().padStart(2, '0')}-${now.getFullYear()}`;
             const prefix = imageType === 'magie' ? 'MC_RETRO' : 'IC_RETRO';
 
-            const link = document.createElement('a');
-            link.download = `${prefix}_${dateStr}.png`;
-            link.href = canvas.toDataURL('image/png');
-            link.click();
-            toast({ title: 'Foglio scaricato correttamente!' });
+            const savedResult = await exportCanvasesToPdf([canvas], {
+                filename: `${prefix}_${dateStr}.pdf`,
+                orientation: 'portrait',
+            });
+            notifyExportSuccess(toast, savedResult, 'Foglio Retri PDF A4 salvato!');
         } catch (e: any) {
             console.error(e);
             toast({ variant: 'destructive', title: 'Errore', description: "Impossibile generare l'immagine. Assicurati di aver caricato il retro." });
@@ -202,7 +206,7 @@ export function CardBackgroundUploader() {
 
                             <Button onClick={() => handleDownloadBackA4('magie')} disabled={isGenerating} size="sm" className="w-full shadow-md text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-semibold">
                                 {isGenerating ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Download className="mr-2 h-3.5 w-3.5" />}
-                                Scarica Foglio Retri A4
+                                Scarica PDF Retri A4
                             </Button>
                         </CardContent>
                     </Card>
@@ -242,7 +246,7 @@ export function CardBackgroundUploader() {
 
                             <Button onClick={() => handleDownloadBackA4('oggetti')} disabled={isGenerating} size="sm" className="w-full shadow-md text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-semibold">
                                 {isGenerating ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Download className="mr-2 h-3.5 w-3.5" />}
-                                Scarica Foglio Retri A4
+                                Scarica PDF Retri A4
                             </Button>
                         </CardContent>
                     </Card>

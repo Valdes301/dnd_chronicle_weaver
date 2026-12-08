@@ -62,6 +62,7 @@ import {
   Lock,
   Swords,
   Printer,
+  FileDown,
   Crown,
   ArrowRight,
   CheckCircle2,
@@ -86,6 +87,8 @@ import {
 } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { cn, scheduleScrollToTop } from '@/lib/utils';
+import { exportCharacterSheetPdf } from '@/lib/character-sheet-pdf';
+import { notifyExportSuccess } from '@/lib/export-notify';
 
 function decrementChargeString(raw?: string | null): string {
   if (!raw) return '';
@@ -299,6 +302,7 @@ export function UnifiedCharacterSheet({
   const [isDirty, setIsDirty] = useState(false);
   const [hasExternalUpdate, setHasExternalUpdate] = useState(false);
   const [isUploadingImg, setIsUploadingImg] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [pickerContext, setPickerContext] = useState<{
     target: 'attack' | 'backpack' | 'consumable' | 'armor' | 'worn';
     wornKey?: string;
@@ -958,6 +962,27 @@ export function UnifiedCharacterSheet({
     void performSave(false);
   };
 
+  const handleExportPdf = async () => {
+    if (isExportingPdf) return;
+    setIsExportingPdf(true);
+    toast({ title: 'Generazione PDF A4 della scheda...' });
+    try {
+      const result = await exportCharacterSheetPdf(data, {
+        characterNameFallback: character?.name || defaultCharacterName,
+        classLabel: activeTemplate.label,
+      });
+      notifyExportSuccess(toast, result, 'Scheda PDF A4 salvata!');
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Errore esportazione PDF',
+        description: err?.message || 'Impossibile generare il PDF della scheda.',
+      });
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1080,13 +1105,17 @@ export function UnifiedCharacterSheet({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => {
-                if (typeof window !== 'undefined') window.print();
-              }}
+              disabled={isExportingPdf}
+              onClick={handleExportPdf}
               className="h-8 px-2.5 text-xs gap-1.5 border-border/80 bg-background/60 hover:bg-muted shrink-0 print:hidden"
             >
-              <Printer className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Stampa / A4</span>
+              {isExportingPdf ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileDown className="h-3.5 w-3.5 text-primary" />
+              )}
+              <span className="hidden sm:inline">{isExportingPdf ? 'Generazione...' : 'Scarica PDF A4'}</span>
+              <span className="sm:hidden">{isExportingPdf ? 'PDF...' : 'PDF A4'}</span>
             </Button>
 
             <Button

@@ -1,4 +1,5 @@
-import type { ImgHTMLAttributes } from "react";
+import type { ImgHTMLAttributes, SVGAttributes } from "react";
+import { Dices } from "lucide-react";
 import appIconEmblem from "@/assets/images/app_icon_emblem_1796669334502.jpg";
 import { cn } from "@/lib/utils";
 
@@ -14,5 +15,8 @@ export const Icons = {
       )}
       {...props}
     />
+  ),
+  dice: ({ className, ...props }: SVGAttributes<SVGElement>) => (
+    <Dices className={cn("shrink-0", className)} {...props} />
   ),
 };

@@ -12,15 +12,18 @@ import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { createRoot } from 'react-dom/client';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+    exportCanvasesToPdf,
+    getOptimalPdfCaptureScale,
+    resolveCardAssetBackground,
+} from '@/lib/export-utils';
+import { notifyExportSuccess } from '@/lib/export-notify';
 
 // --- Dimensioni Standard (A4 96 DPI - Landscape) ---
 const A4_WIDTH = 1123;  // 297mm
 const A4_HEIGHT = 794;   // 210mm
 const CARD_WIDTH = 212;  // 5.6cm
 const CARD_HEIGHT = 333; // 8.8cm
-
-// --- Scala per Alta Risoluzione (600 DPI) ---
-const PRINT_SCALE = 6.25; 
 
 const BannerIcon = ({ className }: { className?: string }) => (
     <svg className={className} viewBox="0 0 40 50" preserveAspectRatio="none">
@@ -126,9 +129,11 @@ const CardDisplay = memo(({ originalName, card, onUpdate, isForPrinting = false 
         }
     };
 
-    const bgUrl = card.type?.toLowerCase().includes('magie') 
-        ? "url('/api/assets/card-front-magie.jpg'), url('/api/assets/card-background.jpg')" 
-        : "url('/api/assets/card-front-oggetti.jpg'), url('/api/assets/card-background.jpg')";
+    const frontAsset = card.type?.toLowerCase().includes('magie')
+        ? resolveCardAssetBackground('card-front-magie.jpg', '/card-background.jpg')
+        : resolveCardAssetBackground('card-front-oggetti.jpg', '/card-background.jpg');
+    const fallbackBg = resolveCardAssetBackground('card-background.jpg', '/card-background.jpg');
+    const bgUrl = `url('${frontAsset}'), url('${fallbackBg}')`;
     
     return (
         <div 
@@ -316,7 +321,10 @@ const SpellCardDisplay = memo(({ originalName, card, onUpdate, isForPrinting = f
         >
             <div 
               className="absolute inset-0 bg-cover bg-center z-0 opacity-15 pointer-events-none"
-              style={{ backgroundImage: "url('/api/assets/card-front-magie.jpg'), url('/api/assets/card-background.jpg')", imageRendering: '-webkit-optimize-contrast' }}
+              style={{
+                backgroundImage: `url('${resolveCardAssetBackground('card-front-magie.jpg', '/card-background.jpg')}'), url('${resolveCardAssetBackground('card-background.jpg', '/card-background.jpg')}')`,
+                imageRendering: '-webkit-optimize-contrast'
+              }}
             />
             
             <div className="relative z-10 flex flex-col h-full">
@@ -533,7 +541,7 @@ export function UnifiedCardGenerator({ allItems, dbSpells }: UnifiedCardGenerato
             const html2canvas = html2canvasModule.default || html2canvasModule;
             const canvas = await html2canvas(printContainer, { 
                 backgroundColor: "#ffffff",
-                scale: PRINT_SCALE,
+                scale: getOptimalPdfCaptureScale(),
                 useCORS: true,
                 width: A4_WIDTH,
                 height: A4_HEIGHT,
@@ -549,12 +557,11 @@ export function UnifiedCardGenerator({ allItems, dbSpells }: UnifiedCardGenerato
             else if (!hasItems && hasSpells) prefix = 'MC';
             else if (hasItems && hasSpells) prefix = 'IC_MC';
 
-            const link = document.createElement('a');
-            link.download = `${prefix}_${dateStr}.png`;
-            link.href = canvas.toDataURL('image/png');
-            link.click();
-            
-            toast({ title: 'Foglio scaricato correttamente!' });
+            const savedResult = await exportCanvasesToPdf([canvas], {
+                filename: `${prefix}_${dateStr}.pdf`,
+                orientation: 'landscape',
+            });
+            notifyExportSuccess(toast, savedResult, 'Foglio Carte PDF A4 salvato!');
         } catch (error: any) {
             console.error("Error generating image:", error);
             toast({ variant: 'destructive', title: 'Errore', description: error.message });
@@ -616,7 +623,7 @@ export function UnifiedCardGenerator({ allItems, dbSpells }: UnifiedCardGenerato
             <div className="md:col-span-2 flex flex-col gap-4">
                 <Button onClick={handleGenerateImages} disabled={selectedCards.length === 0 || isGenerating} size="lg" className="w-full shadow-lg">
                     {isGenerating ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
-                    {isGenerating ? 'Generazione in corso...' : `Genera Foglio A4 (${selectedCards.length}/9)`}
+                    {isGenerating ? 'Generazione PDF in corso...' : `Scarica PDF A4 (${selectedCards.length}/9)`}
                 </Button>
 
                 <Card>

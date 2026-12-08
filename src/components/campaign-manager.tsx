@@ -127,7 +127,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from './ui/sheet';
 import { Label } from './ui/label';
 import { Input } from './ui/input';
-import { Icons } from './icons';
+import { SidebarTriggerIcon } from './sidebar-trigger-icon';
 import { QuickLockButton } from './quick-lock-button';
 import { PlayerModeToggle } from './player-mode-toggle';
 import { LiveStatusBadge } from './live-status-badge';
@@ -665,7 +665,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
                                     aria-label="Menu"
                                     title="Apri/Chiudi Menu di Navigazione"
                                 >
-                                    <Icons.logo className="h-6 w-6 pointer-events-none" />
+                                    <SidebarTriggerIcon className="h-6 w-6 pointer-events-none" />
                                 </Button>
                             </div>
                             <div className="flex items-center gap-2 ml-auto">

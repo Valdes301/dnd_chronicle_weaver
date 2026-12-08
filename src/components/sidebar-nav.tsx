@@ -44,7 +44,7 @@ import {
   QrCode,
   FileText
 } from 'lucide-react';
-import { Icons } from './icons';
+import { SidebarTriggerIcon } from './sidebar-trigger-icon';
 import { cn } from "@/lib/utils";
 import { useToast } from '@/hooks/use-toast';
 import {
@@ -377,7 +377,7 @@ export const SidebarNav = memo(function SidebarNav({ activeView, onViewChange, o
                       tooltip="Contrai/Espandi Navigazione"
                       className="touch-manipulation cursor-pointer active:scale-95 transition-transform"
                   >
-                      <Icons.logo className="size-4 shrink-0 pointer-events-none" />
+                      <SidebarTriggerIcon className="size-4 shrink-0 pointer-events-none" />
                       <span className="truncate font-headline font-bold text-lg pointer-events-none">Tessitore</span>
                   </SidebarMenuButton>
               </SidebarMenuItem>

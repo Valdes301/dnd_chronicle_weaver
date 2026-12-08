@@ -53,6 +53,13 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { PlayerPermissionsMatrix } from './player-permissions-matrix';
 import { LiveTableHostPanel } from './live-table-host-panel';
+import { Icons } from './icons';
+import {
+  SIDEBAR_ICON_SETTING_KEY,
+  SIDEBAR_ICON_STORAGE_KEY,
+  type SidebarIconVariant,
+  normalizeSidebarIconVariant,
+} from './sidebar-trigger-icon';
 import * as actions from '@/lib/platform/client-actions';
 
 type SystemTabId =
@@ -93,6 +100,12 @@ export function SystemPanel({
     }
     return true;
   });
+  const [sidebarIconType, setSidebarIconType] = useState<SidebarIconVariant>(() => {
+    if (typeof window !== 'undefined') {
+      return normalizeSidebarIconVariant(localStorage.getItem(SIDEBAR_ICON_STORAGE_KEY));
+    }
+    return 'dice';
+  });
 
   useEffect(() => {
     setPinReady(isPinConfigured());
@@ -108,11 +121,26 @@ export function SystemPanel({
       })
       .catch(() => {});
 
+    actions
+      .getAppSettingAction(SIDEBAR_ICON_SETTING_KEY, 'dice')
+      .then((res) => {
+        if (res && res.success && res.data) {
+          const val = normalizeSidebarIconVariant(String(res.data));
+          setSidebarIconType(val);
+          localStorage.setItem(SIDEBAR_ICON_STORAGE_KEY, val);
+        }
+      })
+      .catch(() => {});
+
     const handleSettingChange = (e: any) => {
       if (e.detail?.key === 'autoCloseSidebar') {
         const val = e.detail?.value !== 'false';
         setAutoCloseSidebar(val);
         localStorage.setItem('dnd_auto_close_sidebar', val ? 'true' : 'false');
+      } else if (e.detail?.key === SIDEBAR_ICON_SETTING_KEY) {
+        const val = normalizeSidebarIconVariant(String(e.detail?.value || 'dice'));
+        setSidebarIconType(val);
+        localStorage.setItem(SIDEBAR_ICON_STORAGE_KEY, val);
       }
     };
     const handlePinChange = () => {
@@ -247,7 +275,7 @@ export function SystemPanel({
                   Regola la chiusura automatica del menu laterale quando clicchi o tocchi fuori su PC e tablet.
                 </CardDescription>
               </CardHeader>
-              <CardContent className="p-4 sm:p-5 pt-0">
+              <CardContent className="p-4 sm:p-5 pt-0 space-y-3">
                 <div className="flex items-center justify-between gap-4 p-3 rounded-lg bg-stone-900/60 border border-stone-800">
                   <div className="space-y-0.5 min-w-0">
                     <Label
@@ -279,6 +307,64 @@ export function SystemPanel({
                       });
                     }}
                   />
+                </div>
+
+                <div className="p-3 rounded-lg bg-stone-900/60 border border-stone-800 space-y-2.5">
+                  <div className="space-y-0.5">
+                    <Label className="text-xs sm:text-sm font-medium text-foreground">
+                      Icona sidebar e pulsante menu
+                    </Label>
+                    <p className="text-[11px] text-muted-foreground">
+                      Scegli l&apos;icona mostrata per aprire il menu laterale e nell&apos;intestazione della sidebar.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSidebarIconType('dice');
+                        localStorage.setItem(SIDEBAR_ICON_STORAGE_KEY, 'dice');
+                        actions.setAppSettingAction(SIDEBAR_ICON_SETTING_KEY, 'dice');
+                        window.dispatchEvent(
+                          new CustomEvent('dnd-setting-changed', {
+                            detail: { key: SIDEBAR_ICON_SETTING_KEY, value: 'dice' },
+                          })
+                        );
+                        toast({ title: 'Icona Sidebar: Due Dadi' });
+                      }}
+                      className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-all ${
+                        sidebarIconType === 'dice'
+                          ? 'border-primary bg-primary/15 text-primary shadow-sm'
+                          : 'border-stone-700/80 bg-stone-950/50 text-stone-300 hover:bg-stone-800/70'
+                      }`}
+                    >
+                      <Icons.dice className="h-5 w-5" />
+                      <span>Due Dadi</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSidebarIconType('emblem');
+                        localStorage.setItem(SIDEBAR_ICON_STORAGE_KEY, 'emblem');
+                        actions.setAppSettingAction(SIDEBAR_ICON_SETTING_KEY, 'emblem');
+                        window.dispatchEvent(
+                          new CustomEvent('dnd-setting-changed', {
+                            detail: { key: SIDEBAR_ICON_SETTING_KEY, value: 'emblem' },
+                          })
+                        );
+                        toast({ title: 'Icona Sidebar: Icona App' });
+                      }}
+                      className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-all ${
+                        sidebarIconType === 'emblem'
+                          ? 'border-primary bg-primary/15 text-primary shadow-sm'
+                          : 'border-stone-700/80 bg-stone-950/50 text-stone-300 hover:bg-stone-800/70'
+                      }`}
+                    >
+                      <Icons.logo className="h-5 w-5" />
+                      <span>Icona App</span>
+                    </button>
+                  </div>
                 </div>
               </CardContent>
             </Card>
