@@ -20,13 +20,16 @@ import {
   CheckCircle2,
   Globe,
   ImageUp,
+  KeyRound,
   Loader2,
   LogOut,
   QrCode,
   Radio,
   Server,
+  ShieldCheck,
   Smartphone,
   StopCircle,
+  Trash2,
   User,
   Wifi,
   X,
@@ -34,6 +37,13 @@ import {
 import { useLiveSession } from '@/lib/live-sync/live-session-context';
 import { decodeQrFromImageFile, decodeQrFromVideoFrame } from '@/lib/live-sync/qr-utils';
 import { type LiveJoinDescriptor, normalizeRoomCode, parseJoinInput } from '@/lib/live-sync/types';
+import { isCapacitorNative, isStandaloneMobileRuntime } from '@/lib/platform/runtime';
+import {
+  clearMtlsClientCertificate,
+  getMtlsCertificateStatus,
+  selectMtlsClientCertificate,
+  type MtlsCertStatus,
+} from '@/lib/platform/http-client';
 import { useToast } from '@/hooks/use-toast';
 
 export function JoinTableDialog() {
@@ -61,12 +71,20 @@ export function JoinTableDialog() {
   } = useLiveSession();
 
   const { toast } = useToast();
+  const isCapacitorApp = isCapacitorNative();
   const [activeTab, setActiveTab] = useState<'p2p' | 'nearby' | 'server'>('p2p');
   const [charNameInput, setCharNameInput] = useState('');
   const [charNameError, setCharNameError] = useState(false);
   const [pendingJoinDescriptor, setPendingJoinDescriptor] = useState<LiveJoinDescriptor | null>(null);
   const [roomInput, setRoomInput] = useState('');
-  const [serverUrlInput, setServerUrlInput] = useState('');
+  const [serverLocalInput, setServerLocalInput] = useState('');
+  const [serverExternalInput, setServerExternalInput] = useState('');
+  const [mtlsStatus, setMtlsStatus] = useState<MtlsCertStatus>({
+    supported: false,
+    hasAlias: false,
+    alias: null,
+  });
+  const [isSelectingMtls, setIsSelectingMtls] = useState(false);
   const [showAdvancedPeer, setShowAdvancedPeer] = useState(false);
   const [customHost, setCustomHost] = useState('');
   const [customPort, setCustomPort] = useState('443');
@@ -83,14 +101,27 @@ export function JoinTableDialog() {
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
+      const savedLocal = localStorage.getItem('dnd_live_last_server_local_url') || '';
+      const savedExternal = localStorage.getItem('dnd_live_last_server_external_url') || '';
       const savedUrl = localStorage.getItem('dnd_live_last_server_url') || '';
-      if (savedUrl) setServerUrlInput(savedUrl);
+      if (savedLocal) setServerLocalInput(savedLocal);
+      if (savedExternal) setServerExternalInput(savedExternal);
+      if (!savedLocal && !savedExternal && savedUrl) {
+        if (/^https:\/\/(?!localhost|127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(savedUrl)) {
+          setServerExternalInput(savedUrl);
+        } else {
+          setServerLocalInput(savedUrl);
+        }
+      }
       const savedChar = playerCharacterName || localStorage.getItem('dnd_player_character_name') || '';
       if (savedChar) {
         setCharNameInput((prev) => prev || savedChar);
       }
+      if (isCapacitorApp) {
+        void getMtlsCertificateStatus().then(setMtlsStatus).catch(() => {});
+      }
     }
-  }, [playerCharacterName]);
+  }, [playerCharacterName, isCapacitorApp]);
 
   useEffect(() => {
     if (isJoinDialogOpen) {
@@ -99,8 +130,11 @@ export function JoinTableDialog() {
         setCharNameInput(savedChar);
       }
       setCharNameError(false);
+      if (isCapacitorApp) {
+        void getMtlsCertificateStatus().then(setMtlsStatus).catch(() => {});
+      }
     }
-  }, [isJoinDialogOpen, playerCharacterName]);
+  }, [isJoinDialogOpen, playerCharacterName, isCapacitorApp]);
 
   const stopCameraScanner = () => {
     if (rafRef.current !== null) {
@@ -147,10 +181,27 @@ export function JoinTableDialog() {
     setPlayerCharacterName(pgName);
     setPendingJoinDescriptor(null);
 
-    if (descriptor.type === 'server-docker' && descriptor.serverUrl) {
+    if (
+      descriptor.type === 'server-docker' &&
+      (descriptor.serverUrl || descriptor.localServerUrl || descriptor.externalServerUrl)
+    ) {
       setActiveTab('server');
-      setServerUrlInput(descriptor.serverUrl);
-      connectToServerUrl(descriptor.serverUrl, pgName);
+      const lan = descriptor.localServerUrl || '';
+      const ext = descriptor.externalServerUrl || '';
+      const fallbackPrimary = descriptor.serverUrl || ext || lan || '';
+      if (lan) setServerLocalInput(lan);
+      if (ext) setServerExternalInput(ext);
+      if (!lan && !ext && fallbackPrimary) {
+        if (/^https:\/\/(?!localhost|127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(fallbackPrimary)) {
+          setServerExternalInput(fallbackPrimary);
+        } else {
+          setServerLocalInput(fallbackPrimary);
+        }
+      }
+      connectToServerUrl(fallbackPrimary, pgName, {
+        ...(lan ? { localUrl: lan } : {}),
+        ...(ext ? { externalUrl: ext } : {}),
+      });
       return;
     }
 
@@ -184,9 +235,17 @@ export function JoinTableDialog() {
 
     stopCameraScanner();
 
-    if (parsed.type === 'server-docker' && parsed.serverUrl) {
+    if (parsed.type === 'server-docker' && (parsed.serverUrl || parsed.localServerUrl || parsed.externalServerUrl)) {
       setActiveTab('server');
-      setServerUrlInput(parsed.serverUrl);
+      if (parsed.localServerUrl) setServerLocalInput(parsed.localServerUrl);
+      if (parsed.externalServerUrl) setServerExternalInput(parsed.externalServerUrl);
+      if (!parsed.localServerUrl && !parsed.externalServerUrl && parsed.serverUrl) {
+        if (/^https:\/\/(?!localhost|127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(parsed.serverUrl)) {
+          setServerExternalInput(parsed.serverUrl);
+        } else {
+          setServerLocalInput(parsed.serverUrl);
+        }
+      }
     } else if (parsed.type === 'p2p-webrtc' && parsed.code) {
       setActiveTab('p2p');
       setRoomInput(parsed.code);
@@ -302,7 +361,40 @@ export function JoinTableDialog() {
   const handleConnectServer = () => {
     const pgName = requireCharacterName();
     if (!pgName) return;
-    connectToServerUrl(serverUrlInput, pgName);
+    const lan = serverLocalInput.trim();
+    const ext = serverExternalInput.trim();
+    const primary = ext || lan;
+    if (!primary) return;
+    connectToServerUrl(primary, pgName, {
+      ...(lan ? { localUrl: lan } : {}),
+      ...(ext ? { externalUrl: ext } : {}),
+    });
+  };
+
+  const handleSelectMtlsCert = async () => {
+    setIsSelectingMtls(true);
+    try {
+      const res = await selectMtlsClientCertificate(serverExternalInput.trim() || serverLocalInput.trim());
+      const updated = await getMtlsCertificateStatus();
+      setMtlsStatus(updated);
+      if (res.selected && res.alias) {
+        toast({
+          title: 'Certificato mTLS (.p12) Collegato',
+          description: `Alias attivo: ${res.alias}`,
+        });
+      } else if (res.error) {
+        toast({ variant: 'destructive', title: 'Certificato mTLS', description: res.error });
+      }
+    } finally {
+      setIsSelectingMtls(false);
+    }
+  };
+
+  const handleClearMtlsCert = async () => {
+    await clearMtlsClientCertificate();
+    const updated = await getMtlsCertificateStatus();
+    setMtlsStatus(updated);
+    toast({ title: 'Certificato mTLS rimosso' });
   };
 
   const handleJoinNearby = async (endpointId: string) => {
@@ -351,7 +443,12 @@ export function JoinTableDialog() {
                 <p className="text-xs text-stone-400">
                   Master: {clientMasterName || 'Dungeon Master'} • Canale:{' '}
                   <Badge variant="outline" className="text-[10px] border-emerald-500/40 text-emerald-300 ml-1">
-                    {clientTransport === 'android-nearby' ? 'Nearby Offline' : 'P2P Live'} {clientRoomCode ? `(${clientRoomCode})` : ''}
+                    {clientTransport === 'android-nearby'
+                      ? 'Nearby Offline'
+                      : clientTransport === 'server-docker'
+                        ? 'Server Docker'
+                        : 'P2P Live'}{' '}
+                    {clientRoomCode ? `(${clientRoomCode})` : ''}
                   </Badge>
                 </p>
               </div>
@@ -434,7 +531,7 @@ export function JoinTableDialog() {
                 </TabsTrigger>
                 <TabsTrigger value="server" className="text-[11px] sm:text-xs py-2 gap-1.5 data-[state=active]:bg-amber-950/60 data-[state=active]:text-amber-300">
                   <Server className="h-3.5 w-3.5" />
-                  <span>Server Docker</span>
+                  <span>Server / Proxy</span>
                 </TabsTrigger>
               </TabsList>
 
@@ -630,40 +727,99 @@ export function JoinTableDialog() {
                 </div>
               </TabsContent>
 
-              {/* CANALE 3: Server Docker / Proxy / LAN URL */}
+              {/* CANALE 3: Server LAN & Proxy (HTTPS) */}
               <TabsContent value="server" className="space-y-4 pt-3">
                 <div className="p-3 rounded-lg bg-amber-950/20 border border-amber-500/30 text-xs text-stone-300 leading-relaxed space-y-1">
                   <div className="flex items-center gap-1.5 font-bold text-amber-300">
                     <Globe className="h-4 w-4" />
-                    <span>Connessione al Server Docker / Proxy del Master</span>
+                    <span>Connessione Perenne LAN &amp; Proxy (HTTPS)</span>
                   </div>
                   <p>
-                    Se il Master ospita l&apos;app su PC/NAS/Docker in rete locale o tramite Cloudflare Tunnel, incolla l&apos;indirizzo del server o scansiona il suo QR.
+                    Inserisci gli indirizzi o scansiona il QR dal pannello <strong>Codice / QR</strong>: l&apos;app memorizza entrambi gli indirizzi, prova prima il Wi-Fi locale e passa automaticamente al Proxy (HTTPS) quando sei fuori casa.
                   </p>
+                  {isStandaloneMobileRuntime() && (
+                    <p className="text-[11px] text-amber-200/90 pt-0.5">
+                      Il collegamento rimane attivo al riavvio dell&apos;app fino a disconnessione manuale.
+                    </p>
+                  )}
                 </div>
 
-                <div className="space-y-2">
-                  <Label htmlFor="docker-server-url" className="text-xs font-semibold uppercase tracking-wider text-stone-300">
-                    Indirizzo Server Master (URL)
-                  </Label>
-                  <div className="flex gap-2">
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="docker-server-local-url" className="text-xs font-semibold uppercase tracking-wider text-stone-300">
+                      Indirizzo Locale (LAN / Wi-Fi)
+                    </Label>
                     <Input
-                      id="docker-server-url"
-                      placeholder="es. http://192.168.1.50:3000 oppure https://tavolo.tuodominio.it"
-                      value={serverUrlInput}
-                      onChange={(e) => setServerUrlInput(e.target.value)}
+                      id="docker-server-local-url"
+                      placeholder="es. http://192.168.1.50:3000"
+                      value={serverLocalInput}
+                      onChange={(e) => setServerLocalInput(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && handleConnectServer()}
                       className="bg-stone-900 border-stone-700 text-xs font-mono"
                     />
-                    <Button
-                      type="button"
-                      onClick={handleConnectServer}
-                      disabled={!serverUrlInput.trim()}
-                      className="bg-amber-600 hover:bg-amber-500 text-stone-950 font-bold shrink-0"
-                    >
-                      Apri
-                    </Button>
                   </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="docker-server-external-url" className="text-xs font-semibold uppercase tracking-wider text-stone-300">
+                      Indirizzo Internet — Proxy (HTTPS)
+                    </Label>
+                    <Input
+                      id="docker-server-external-url"
+                      placeholder="es. https://tavolo.tuodominio.it"
+                      value={serverExternalInput}
+                      onChange={(e) => setServerExternalInput(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && handleConnectServer()}
+                      className="bg-stone-900 border-stone-700 text-xs font-mono"
+                    />
+                  </div>
+
+                  {isCapacitorApp && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-stone-900/70 border border-stone-800 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <ShieldCheck className={`h-4 w-4 shrink-0 ${mtlsStatus.hasAlias ? 'text-emerald-400' : 'text-amber-400'}`} />
+                        <span className="text-stone-300 truncate">
+                          {mtlsStatus.hasAlias
+                            ? `mTLS (.p12): ${mtlsStatus.alias}`
+                            : 'Proxy (HTTPS) mTLS (.p12): opzionale'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={isSelectingMtls}
+                          onClick={() => void handleSelectMtlsCert()}
+                          className="h-7 text-[11px] gap-1 border-amber-500/40 text-amber-200"
+                        >
+                          {isSelectingMtls ? <Loader2 className="h-3 w-3 animate-spin" /> : <KeyRound className="h-3 w-3" />}
+                          {mtlsStatus.hasAlias ? 'Cambia (.p12)' : 'Seleziona (.p12)'}
+                        </Button>
+                        {mtlsStatus.hasAlias && (
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            onClick={() => void handleClearMtlsCert()}
+                            className="h-7 w-7 text-rose-300 hover:bg-rose-950/30"
+                            title="Rimuovi certificato mTLS"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <Button
+                    type="button"
+                    onClick={handleConnectServer}
+                    disabled={(!serverLocalInput.trim() && !serverExternalInput.trim()) || isClientConnecting}
+                    className="w-full bg-amber-600 hover:bg-amber-500 text-stone-950 font-bold gap-2"
+                  >
+                    {isClientConnecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Server className="h-4 w-4" />}
+                    <span>Connetti al Server (Perenne LAN → Proxy (HTTPS))</span>
+                  </Button>
                 </div>
               </TabsContent>
             </Tabs>

@@ -1,19 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
 import fs from 'node:fs';
 import path from 'node:path';
+import { buildCorsHeaders, handleCorsOptions } from '@/lib/sync/server-cors';
 
 export const dynamic = 'force-dynamic';
+
+export async function OPTIONS(req: NextRequest) {
+    return handleCorsOptions(req, 'GET, OPTIONS');
+}
 
 export async function GET(
     request: NextRequest,
     context: { params: Promise<{ filename: string }> }
 ) {
+    const corsHeaders = buildCorsHeaders(request, 'GET, OPTIONS');
     const params = await context.params;
     const rawFilename = params?.filename || '';
     const filename = decodeURIComponent(rawFilename);
 
-    if (!filename || filename.includes('..')) {
-        return new NextResponse('Richiesta non valida', { status: 400 });
+    if (!filename || filename.includes('..') || filename.includes('/') || filename.includes('\\')) {
+        return new NextResponse('Richiesta non valida', { status: 400, headers: corsHeaders });
     }
 
     const baseDir = process.env.DATABASE_URL 
@@ -43,7 +49,7 @@ export async function GET(
     if (!foundPath) {
         return new NextResponse('File non trovato', {
             status: 404,
-            headers: { 'Cache-Control': 'no-store' },
+            headers: { ...corsHeaders, 'Cache-Control': 'no-store' },
         });
     }
 
@@ -57,6 +63,7 @@ export async function GET(
             return new NextResponse(null, {
                 status: 304,
                 headers: {
+                    ...corsHeaders,
                     'ETag': etag,
                     'Cache-Control': 'no-cache, must-revalidate',
                 },
@@ -67,6 +74,7 @@ export async function GET(
 
         return new NextResponse(fileBuffer, {
             headers: {
+                ...corsHeaders,
                 'Content-Type': mimeType,
                 'ETag': etag,
                 'Cache-Control': 'no-cache, must-revalidate',
@@ -74,7 +82,7 @@ export async function GET(
         });
     } catch (error) {
         console.error('[Assets Route] Errore lettura file:', foundPath, error);
-        return new NextResponse('Errore server', { status: 500 });
+        return new NextResponse('Errore server', { status: 500, headers: corsHeaders });
     }
 }
 

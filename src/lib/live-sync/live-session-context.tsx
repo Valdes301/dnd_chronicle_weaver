@@ -4,6 +4,9 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import type { PluginListenerHandle } from '@capacitor/core';
 import { fetchBootstrapData, triggerBootstrapReload } from '@/lib/platform/actions-adapter';
 import { deleteCharacterBackpackItem, getDevicesAction, getSystemSettings, getWhispersAction, markWhispersReadAction, registerDeviceAction, saveCharacterBackpackItem, savePlayerCharacter, saveSystemSetting, sendWhisperAction, updateDeviceConfigAction } from '@/lib/platform/client-actions';
+import { normalizeServerBaseUrl, platformHttpJson } from '@/lib/platform/http-client';
+import { getMasterServerSyncConfig, resolveDualServerEndpoint, syncMasterWithServer } from '@/lib/platform/mobile-sync';
+import { isStandaloneMobileRuntime } from '@/lib/platform/runtime';
 import {
   DEFAULT_BLOCKED_VIEWS,
   getBlockedBehavior,
@@ -83,7 +86,7 @@ interface LiveSessionContextValue {
   // Client (Player)
   isClientConnected: boolean;
   isClientConnecting: boolean;
-  clientTransport: 'p2p-webrtc' | 'android-nearby' | null;
+  clientTransport: 'p2p-webrtc' | 'android-nearby' | 'server-docker' | null;
   clientRoomCode: string;
   clientMasterName: string;
   clientCampaignName: string;
@@ -100,7 +103,11 @@ interface LiveSessionContextValue {
   stopNearbyDiscovery: () => Promise<void>;
   joinNearbyHost: (endpointId: string, characterName?: string) => Promise<void>;
   leaveLiveTable: () => Promise<void>;
-  connectToServerUrl: (serverUrl: string, characterName?: string) => void;
+  connectToServerUrl: (
+    serverUrl: string,
+    characterName?: string,
+    options?: { localUrl?: string; externalUrl?: string; silent?: boolean }
+  ) => void;
   submitPlayerCharacterToMaster: (
     pc: Partial<PlayerCharacter> & { name: string }
   ) => Promise<{ success: boolean; data?: any; error?: string }>;
@@ -291,7 +298,7 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
   // Client state
   const [isClientConnected, setIsClientConnected] = useState(false);
   const [isClientConnecting, setIsClientConnecting] = useState(false);
-  const [clientTransport, setClientTransport] = useState<'p2p-webrtc' | 'android-nearby' | null>(null);
+  const [clientTransport, setClientTransport] = useState<'p2p-webrtc' | 'android-nearby' | 'server-docker' | null>(null);
   const [clientRoomCode, setClientRoomCode] = useState('');
   const [clientMasterName, setClientMasterName] = useState('');
   const [clientCampaignName, setClientCampaignName] = useState('');
@@ -303,6 +310,8 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
 
   const webrtcHostRef = useRef<WebRtcTableHost | null>(null);
   const webrtcClientRef = useRef<WebRtcTableClient | null>(null);
+  const serverDockerBaseUrlRef = useRef<string>('');
+  const serverDockerPollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const connectedPeersRef = useRef<LivePeerDevice[]>([]);
   const commsPermissionsRef = useRef<LiveCommsPermissions>({ allowPlayerToMaster: true, allowPlayerToPlayer: false });
   const identityRef = useRef<{ id: string; name: string }>({ id: '', name: '' });
@@ -549,6 +558,10 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
     return () => {
       webrtcHostRef.current?.stop();
       webrtcClientRef.current?.disconnect();
+      if (serverDockerPollTimerRef.current) {
+        clearInterval(serverDockerPollTimerRef.current);
+        serverDockerPollTimerRef.current = null;
+      }
     };
   }, [addIncomingWhispers, getActiveCampaignIdHint]);
 
@@ -1090,9 +1103,26 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
             ? msg.pc.imageUrl
             : msg.pc.imageUrl || null;
 
+      let incomingSheetData = msg.pc.sheetData;
+      if (rawImage && incomingSheetData && typeof incomingSheetData === 'string') {
+        try {
+          const parsedSheet = JSON.parse(incomingSheetData);
+          if (parsedSheet && typeof parsedSheet === 'object') {
+            if (!parsedSheet.appearance || typeof parsedSheet.appearance !== 'object') {
+              parsedSheet.appearance = {};
+            }
+            if (!parsedSheet.appearance.portraitUrl || String(parsedSheet.appearance.portraitUrl).startsWith('data:')) {
+              parsedSheet.appearance.portraitUrl = rawImage;
+              incomingSheetData = JSON.stringify(parsedSheet);
+            }
+          }
+        } catch {}
+      }
+
       try {
         const res = await savePlayerCharacter({
           ...msg.pc,
+          ...(incomingSheetData !== undefined ? { sheetData: incomingSheetData } : {}),
           campaignId: targetCampaignId,
           ownerDeviceId,
           imageUrl: rawImage,
@@ -1397,6 +1427,34 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
         } else if (clientTransport === 'android-nearby' && nearbyClientEndpointRef.current) {
           await sendNearbyMessage(nearbyClientEndpointRef.current, frame);
           sent = true;
+        } else if (clientTransport === 'server-docker' && serverDockerBaseUrlRef.current) {
+          const rpcRes = await platformHttpJson<any>(`${serverDockerBaseUrlRef.current}/api/action`, {
+            method: 'POST',
+            body: {
+              action: 'sendWhisperAction',
+              args: [
+                {
+                  id: msgId,
+                  campaignId,
+                  targetDeviceId: targetId,
+                  targetPcName: optimistic.targetPcName,
+                  senderDeviceId: idObj.id,
+                  senderRole: 'player',
+                  senderName,
+                  content: cleanContent,
+                },
+              ],
+            },
+          });
+          sent = Boolean(rpcRes.ok && rpcRes.data?.ok && rpcRes.data?.result?.success !== false);
+          if (!sent) {
+            setWhispers((prev) => prev.filter((w) => w.id !== msgId));
+            return {
+              success: false,
+              error: rpcRes.data?.result?.error || rpcRes.error || 'Invio al Server non riuscito.',
+            };
+          }
+          return { success: true };
         }
         if (!sent) {
           setWhispers((prev) => prev.filter((w) => w.id !== msgId));
@@ -1716,6 +1774,47 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
       window.removeEventListener('dnd-data-updated', handleDataUpdated);
     };
   }, [broadcastSnapshotToAll, isNearbyHostActive, isWebRtcHostActive, syncPolicyToLivePeer]);
+
+  // Auto-Sync Master Android <-> Server Docker all'apertura e alla modifica dati quando abilitato
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!isStandaloneMobileRuntime()) return;
+
+    let startupTimer: ReturnType<typeof setTimeout> | null = null;
+    const bootCfg = getMasterServerSyncConfig();
+    if (
+      !isPlayerMode() &&
+      !isClientConnected &&
+      bootCfg.autoSync &&
+      bootCfg.syncToken &&
+      (bootCfg.localUrl || bootCfg.externalUrl || bootCfg.serverUrl)
+    ) {
+      startupTimer = setTimeout(() => {
+        if (!isPlayerMode() && !isClientConnected) {
+          void syncMasterWithServer('bidirectional');
+        }
+      }, 1500);
+    }
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const handleAutoSyncTrigger = (e: any) => {
+      if (e?.detail?.fromServerSync) return;
+      if (isPlayerMode() || isClientConnected) return;
+      const cfg = getMasterServerSyncConfig();
+      if (!cfg.autoSync || !cfg.syncToken || (!cfg.localUrl && !cfg.externalUrl && !cfg.serverUrl)) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        void syncMasterWithServer('bidirectional');
+      }, 2800);
+    };
+
+    window.addEventListener('dnd-data-updated', handleAutoSyncTrigger);
+    return () => {
+      if (startupTimer) clearTimeout(startupTimer);
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('dnd-data-updated', handleAutoSyncTrigger);
+    };
+  }, [isClientConnected]);
 
   // Sync live tableRoster to connected peers when roster changes on Host
   useEffect(() => {
@@ -2082,6 +2181,159 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
     [setPlayerCharacterName, toast]
   );
 
+  const rewriteServerAssetUrl = useCallback((baseUrl: string, rawUrl?: string | null) => {
+    if (!rawUrl || typeof rawUrl !== 'string') return rawUrl;
+    const trimmed = rawUrl.trim();
+    if (trimmed.startsWith('/api/assets/')) {
+      return `${baseUrl}${trimmed}`;
+    }
+    return trimmed;
+  }, []);
+
+  const syncFromRemoteDockerServer = useCallback(
+    async (baseUrl: string, charNameHint?: string) => {
+      const idObj = getOrInitDeviceIdentity();
+      const chosenChar = (charNameHint ?? playerCharacterNameRef.current ?? '').trim();
+
+      const regRes = await platformHttpJson<any>(`${baseUrl}/api/action`, {
+        method: 'POST',
+        body: {
+          action: 'registerDeviceAction',
+          args: [
+            idObj.id,
+            idObj.name,
+            undefined,
+            'android-apk',
+            typeof navigator !== 'undefined' ? navigator.userAgent : 'Android APK',
+            'player',
+            chosenChar || undefined,
+          ],
+        },
+        timeoutMs: 12000,
+      });
+
+      const bootRes = await platformHttpJson<any>(
+        `${baseUrl}/api/bootstrap?deviceId=${encodeURIComponent(idObj.id)}`,
+        { method: 'GET', timeoutMs: 20000 }
+      );
+
+      if (!bootRes.ok || !bootRes.data?.success || !bootRes.data?.data) {
+        throw new Error(bootRes.error || bootRes.data?.error || 'Impossibile scaricare i dati dal Server.');
+      }
+
+      const rawData = bootRes.data.data;
+      const devCfg = regRes.data?.result?.data;
+
+      let blockedViews = DEFAULT_BLOCKED_VIEWS;
+      try {
+        const useCustom = Boolean(devCfg?.use_custom_views);
+        if (useCustom && devCfg?.blocked_views) {
+          const parsed = JSON.parse(devCfg.blocked_views);
+          if (Array.isArray(parsed)) blockedViews = parsed;
+        } else if (rawData.dbSettings?.visible_views) {
+          const vis = JSON.parse(rawData.dbSettings.visible_views);
+          if (Array.isArray(vis)) blockedViews = NAV_SECTIONS.map((s) => s.id).filter((id) => !vis.includes(id));
+        }
+      } catch {}
+
+      let blockedNpcs: string[] = [];
+      let blockedLocations: string[] = [];
+      try {
+        if (devCfg?.blocked_npcs) blockedNpcs = JSON.parse(devCfg.blocked_npcs);
+      } catch {}
+      try {
+        if (devCfg?.blocked_locations) blockedLocations = JSON.parse(devCfg.blocked_locations);
+      } catch {}
+
+      const policy: LiveDevicePolicy = {
+        deviceId: idObj.id,
+        deviceName: devCfg?.name || idObj.name,
+        mode: devCfg?.mode === 'master' ? 'master' : 'player',
+        isBlocked: Boolean(devCfg?.is_blocked),
+        useCustomViews: Boolean(devCfg?.use_custom_views),
+        blockedViews,
+        blockedNpcs,
+        blockedLocations,
+        blockedBehavior: (rawData.dbSettings?.blocked_behavior === 'pin' ? 'pin' : 'hide'),
+        characterName: devCfg?.character_name || chosenChar || undefined,
+        assignedPcId: devCfg?.assigned_pc_id || undefined,
+        allowPlayerToMaster: rawData.dbSettings?.comms_allow_player_to_master !== 'false',
+        allowPlayerToPlayer: rawData.dbSettings?.comms_allow_player_to_player === 'true',
+      };
+
+      // Riscrivi gli URL /api/assets/... per puntare al Server remoto
+      const rewritePcs = (pcs: any[]) =>
+        (pcs || []).map((pc) => {
+          const nextImg = rewriteServerAssetUrl(baseUrl, pc.imageUrl);
+          let nextSheet = pc.sheetData;
+          if (typeof pc.sheetData === 'string' && pc.sheetData.includes('/api/assets/')) {
+            try {
+              const parsed = JSON.parse(pc.sheetData);
+              if (parsed?.appearance?.portraitUrl) {
+                parsed.appearance.portraitUrl = rewriteServerAssetUrl(baseUrl, parsed.appearance.portraitUrl);
+                nextSheet = JSON.stringify(parsed);
+              }
+            } catch {}
+          }
+          return { ...pc, imageUrl: nextImg, sheetData: nextSheet };
+        });
+
+      if (rawData.activeCampaign) {
+        rawData.activeCampaign.playerCharacters = rewritePcs(rawData.activeCampaign.playerCharacters || []);
+      }
+      if (Array.isArray(rawData.npcs)) {
+        rawData.npcs = rawData.npcs.map((npc: any) => {
+          if (typeof npc.details === 'string' && npc.details.includes('/api/assets/')) {
+            try {
+              const d = JSON.parse(npc.details);
+              if (d?.imageUrl) {
+                d.imageUrl = rewriteServerAssetUrl(baseUrl, d.imageUrl);
+                return { ...npc, details: JSON.stringify(d) };
+              }
+            } catch {}
+          }
+          return npc;
+        });
+      }
+
+      const snapshot = buildSanitizedSnapshotForDevice(
+        rawData,
+        policy,
+        'Server Host',
+        snapshotVersionRef.current + 1
+      );
+      snapshotVersionRef.current += 1;
+
+      setClientPolicy(policy);
+      applyClientPolicyToLocalStorage(policy);
+      applyCommsPermissionsState({
+        allowPlayerToMaster: Boolean(policy.allowPlayerToMaster),
+        allowPlayerToPlayer: Boolean(policy.allowPlayerToPlayer),
+      });
+      setRemoteSnapshot(snapshot);
+      setClientCampaignName(snapshot.activeCampaign?.name || 'Campagna Server');
+      setClientMasterName('Server Host');
+
+      // Carica eventuali sussurri dal Server
+      try {
+        const wRes = await platformHttpJson<any>(`${baseUrl}/api/action`, {
+          method: 'POST',
+          body: {
+            action: 'getWhispersAction',
+            args: [idObj.id, snapshot.activeCampaign?.id, policy.mode],
+          },
+          timeoutMs: 10000,
+        });
+        if (wRes.ok && wRes.data?.ok && Array.isArray(wRes.data?.result?.data)) {
+          addIncomingWhispers(wRes.data.result.data, false);
+        }
+      } catch {}
+
+      return { snapshot, policy };
+    },
+    [addIncomingWhispers, applyCommsPermissionsState, rewriteServerAssetUrl]
+  );
+
   const leaveLiveTable = useCallback(async () => {
     if (webrtcClientRef.current) {
       webrtcClientRef.current.disconnect();
@@ -2092,12 +2344,18 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
       } catch {}
       nearbyClientEndpointRef.current = null;
     }
+    if (serverDockerPollTimerRef.current) {
+      clearInterval(serverDockerPollTimerRef.current);
+      serverDockerPollTimerRef.current = null;
+    }
+    serverDockerBaseUrlRef.current = '';
     await stopNearbyDiscovery();
     await clearNearbyListeners();
 
     if (typeof window !== 'undefined') {
       localStorage.removeItem('dnd_live_client_active');
       localStorage.removeItem('dnd_device_is_blocked');
+      localStorage.removeItem('dnd_live_server_pinned');
     }
     setIsClientConnected(false);
     setIsClientConnecting(false);
@@ -2112,23 +2370,111 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
   }, [clearNearbyListeners, stopNearbyDiscovery, toast]);
 
   const connectToServerUrl = useCallback(
-    (rawUrl: string, characterName?: string) => {
-      const trimmed = (rawUrl || '').trim();
-      if (!/^https?:\/\//i.test(trimmed)) {
-        toast({
-          variant: 'destructive',
-          title: 'URL non valido',
-          description: 'Inserisci un indirizzo completo (es. http://192.168.1.50:3000 oppure https://mio-tavolo.trycloudflare.com).',
-        });
+    async (
+      rawUrl: string,
+      characterName?: string,
+      options?: { localUrl?: string; externalUrl?: string; silent?: boolean }
+    ) => {
+      const trimmed = normalizeServerBaseUrl(rawUrl);
+      const cleanLocal = normalizeServerBaseUrl(options?.localUrl || '');
+      const cleanExt = normalizeServerBaseUrl(options?.externalUrl || '');
+      const primaryCandidate = cleanLocal || cleanExt || trimmed;
+
+      if (!/^https?:\/\//i.test(primaryCandidate)) {
+        if (!options?.silent) {
+          toast({
+            variant: 'destructive',
+            title: 'URL non valido',
+            description: 'Inserisci un indirizzo completo (es. http://192.168.1.50:3000 oppure https://tuo-server.esempio.it).',
+          });
+        }
         return;
       }
       const chosenCharName = (characterName ?? playerCharacterNameRef.current ?? '').trim();
       if (chosenCharName) {
         setPlayerCharacterName(chosenCharName);
       }
-      let finalUrl = trimmed;
+
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('dnd_live_last_server_url', primaryCandidate);
+        if (cleanLocal) localStorage.setItem('dnd_live_last_server_local_url', cleanLocal);
+        if (cleanExt) localStorage.setItem('dnd_live_last_server_external_url', cleanExt);
+      }
+
+      // Su Android APK o app standalone rimaniamo dentro la shell APK senza abbandonare il container
+      if (isStandaloneMobileRuntime()) {
+        setIsClientConnecting(true);
+        try {
+          if (serverDockerPollTimerRef.current) {
+            clearInterval(serverDockerPollTimerRef.current);
+            serverDockerPollTimerRef.current = null;
+          }
+
+          const savedLocal =
+            cleanLocal ||
+            (typeof window !== 'undefined' ? localStorage.getItem('dnd_live_last_server_local_url') || '' : '');
+          const savedExt =
+            cleanExt ||
+            (typeof window !== 'undefined' ? localStorage.getItem('dnd_live_last_server_external_url') || '' : '');
+
+          const resolvedEndpoint = await resolveDualServerEndpoint(
+            {
+              localUrl: savedLocal,
+              externalUrl: savedExt,
+              serverUrl: trimmed,
+            },
+            { probePath: '/api/bootstrap' }
+          );
+
+          const targetUrl = resolvedEndpoint.url || primaryCandidate;
+          if (resolvedEndpoint.error && !targetUrl) {
+            throw new Error(resolvedEndpoint.error);
+          }
+
+          serverDockerBaseUrlRef.current = targetUrl;
+          const { snapshot } = await syncFromRemoteDockerServer(targetUrl, chosenCharName);
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('dnd_live_server_pinned', 'true');
+            localStorage.setItem('dnd_live_last_server_url', targetUrl);
+          }
+          setIsClientConnected(true);
+          setClientTransport('server-docker');
+          setClientRoomCode(targetUrl.replace(/^https?:\/\//i, ''));
+          setJoinDialogOpen(false);
+
+          serverDockerPollTimerRef.current = setInterval(() => {
+            if (!serverDockerBaseUrlRef.current) return;
+            void syncFromRemoteDockerServer(serverDockerBaseUrlRef.current).catch(() => {});
+          }, 5000);
+
+          if (!options?.silent) {
+            toast({
+              title: `Connesso al Server "${snapshot.activeCampaign?.name || 'Campagna'}"`,
+              description:
+                resolvedEndpoint.activeEndpoint === 'local'
+                  ? 'Collegamento permanente attivo tramite rete locale (LAN).'
+                  : 'Collegamento permanente attivo tramite Proxy (HTTPS).',
+            });
+          }
+        } catch (err: any) {
+          serverDockerBaseUrlRef.current = '';
+          if (!options?.silent) {
+            toast({
+              variant: 'destructive',
+              title: 'Server Non Raggiungibile',
+              description: err?.message || 'Controlla indirizzo LAN / Proxy (HTTPS) o certificato mTLS (.p12).',
+            });
+          }
+        } finally {
+          setIsClientConnecting(false);
+        }
+        return;
+      }
+
+      // Su Browser Web standard naviga verso il Server Docker
+      let finalUrl = primaryCandidate;
       try {
-        const u = new URL(trimmed);
+        const u = new URL(primaryCandidate);
         u.searchParams.set('join', 'server');
         if (chosenCharName) {
           u.searchParams.set('pg', chosenCharName);
@@ -2137,12 +2483,34 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
       } catch {}
 
       if (typeof window !== 'undefined') {
-        localStorage.setItem('dnd_live_last_server_url', finalUrl);
         window.location.href = finalUrl;
       }
     },
-    [setPlayerCharacterName, toast]
+    [setPlayerCharacterName, syncFromRemoteDockerServer, toast]
   );
+
+  // Riconnessione automatica perenne del Giocatore Android verso il Server Docker al riavvio app
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!isStandaloneMobileRuntime()) return;
+    const pinned = localStorage.getItem('dnd_live_server_pinned') === 'true';
+    if (!pinned) return;
+    const savedUrl = localStorage.getItem('dnd_live_last_server_url') || '';
+    const savedLocal = localStorage.getItem('dnd_live_last_server_local_url') || '';
+    const savedExt = localStorage.getItem('dnd_live_last_server_external_url') || '';
+    const savedChar = localStorage.getItem('dnd_player_character_name') || '';
+    if (!savedUrl && !savedLocal && !savedExt) return;
+
+    const reconnectTimer = setTimeout(() => {
+      void connectToServerUrl(savedUrl || savedLocal || savedExt, savedChar, {
+        localUrl: savedLocal || undefined,
+        externalUrl: savedExt || undefined,
+        silent: true,
+      });
+    }, 900);
+
+    return () => clearTimeout(reconnectTimer);
+  }, [connectToServerUrl]);
 
   const submitPlayerCharacterToMaster = useCallback(
     async (pcInput: Partial<PlayerCharacter> & { name: string }): Promise<{ success: boolean; data?: any; error?: string }> => {
@@ -2200,6 +2568,31 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
         };
       });
 
+      if (clientTransport === 'server-docker' && serverDockerBaseUrlRef.current) {
+        const rpcRes = await platformHttpJson<any>(`${serverDockerBaseUrlRef.current}/api/action`, {
+          method: 'POST',
+          body: {
+            action: 'savePlayerCharacter',
+            args: [
+              {
+                ...cleanPc,
+                imageUrl: imageDataUrl || cleanPc.imageUrl || null,
+              },
+            ],
+          },
+          timeoutMs: 25000,
+        });
+        const ok = Boolean(rpcRes.ok && rpcRes.data?.ok && rpcRes.data?.result?.success);
+        if (!ok) {
+          return {
+            success: false,
+            error: rpcRes.data?.result?.error || rpcRes.error || 'Salvataggio sul Server non riuscito.',
+          };
+        }
+        void syncFromRemoteDockerServer(serverDockerBaseUrlRef.current, cleanPc.name).catch(() => {});
+        return { success: true, data: rpcRes.data?.result?.data || { id: pcId } };
+      }
+
       const frame: LiveProtocolMessage = {
         type: 'PC_UPSERT',
         requestId,
@@ -2236,7 +2629,7 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
       }
       return { success: true, data: { id: ack.pcId || pcId } };
     },
-    [clientTransport, isClientConnected, remoteSnapshot?.activeCampaign?.id, setPlayerCharacterName]
+    [clientTransport, isClientConnected, remoteSnapshot?.activeCampaign?.id, setPlayerCharacterName, syncFromRemoteDockerServer]
   );
 
   const upsertBackpackItemToMaster = useCallback(
@@ -2280,6 +2673,25 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
           : [optimisticItem, ...currentItems];
         return { ...prev, backpackItems: nextItems };
       });
+
+      if (clientTransport === 'server-docker' && serverDockerBaseUrlRef.current) {
+        const rpcRes = await platformHttpJson<any>(`${serverDockerBaseUrlRef.current}/api/action`, {
+          method: 'POST',
+          body: {
+            action: 'saveCharacterBackpackItem',
+            args: [optimisticItem],
+          },
+          timeoutMs: 15000,
+        });
+        const ok = Boolean(rpcRes.ok && rpcRes.data?.ok && rpcRes.data?.result?.success);
+        if (!ok) {
+          return {
+            success: false,
+            error: rpcRes.data?.result?.error || rpcRes.error || 'Sincronizzazione zaino sul Server non riuscita.',
+          };
+        }
+        return { success: true, item: rpcRes.data?.result?.item || optimisticItem };
+      }
 
       const frame: LiveProtocolMessage = {
         type: 'BACKPACK_UPSERT',
@@ -2331,6 +2743,25 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
         const currentItems = Array.isArray(prev.backpackItems) ? prev.backpackItems : [];
         return { ...prev, backpackItems: currentItems.filter((entry) => entry.id !== itemId) };
       });
+
+      if (clientTransport === 'server-docker' && serverDockerBaseUrlRef.current) {
+        const rpcRes = await platformHttpJson<any>(`${serverDockerBaseUrlRef.current}/api/action`, {
+          method: 'POST',
+          body: {
+            action: 'deleteCharacterBackpackItem',
+            args: [itemId],
+          },
+          timeoutMs: 15000,
+        });
+        const ok = Boolean(rpcRes.ok && rpcRes.data?.ok && rpcRes.data?.result?.success);
+        if (!ok) {
+          return {
+            success: false,
+            error: rpcRes.data?.result?.error || rpcRes.error || 'Eliminazione sullo zaino del Server non riuscita.',
+          };
+        }
+        return { success: true };
+      }
 
       const frame: LiveProtocolMessage = {
         type: 'BACKPACK_DELETE',

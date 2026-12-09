@@ -234,6 +234,8 @@ export interface LiveJoinDescriptor {
   code?: string;
   sessionToken?: string;
   serverUrl?: string;
+  localServerUrl?: string;
+  externalServerUrl?: string;
   campaignId?: string;
   peerConfig?: LivePeerJsConfig;
 }
@@ -312,19 +314,30 @@ export function roomCodeToPeerId(roomCode: string): string {
 }
 
 export function encodeJoinQrPayload(descriptor: LiveJoinDescriptor): string {
-  if (descriptor.type === 'server-docker' && descriptor.serverUrl) {
+  if (
+    descriptor.type === 'server-docker' &&
+    (descriptor.serverUrl || descriptor.localServerUrl || descriptor.externalServerUrl)
+  ) {
+    const baseCandidate =
+      descriptor.externalServerUrl || descriptor.serverUrl || descriptor.localServerUrl || '';
     try {
-      const u = new URL(descriptor.serverUrl);
+      const u = new URL(baseCandidate);
       if (descriptor.campaignId && !u.searchParams.has('campaignId')) {
         u.searchParams.set('campaignId', descriptor.campaignId);
       }
       if (descriptor.sessionToken) {
         u.searchParams.set('token', descriptor.sessionToken);
       }
+      if (descriptor.localServerUrl) {
+        u.searchParams.set('lan', descriptor.localServerUrl.trim().replace(/\/+$/, ''));
+      }
+      if (descriptor.externalServerUrl) {
+        u.searchParams.set('pub', descriptor.externalServerUrl.trim().replace(/\/+$/, ''));
+      }
       u.searchParams.set('join', 'server');
       return u.toString();
     } catch {
-      return descriptor.serverUrl;
+      return baseCandidate;
     }
   }
 
@@ -401,9 +414,14 @@ export function parseJoinInput(rawInput: string): LiveJoinDescriptor | null {
           campaignId: u.searchParams.get('campaignId') || undefined,
         };
       }
+      const lanUrl = u.searchParams.get('lan') || undefined;
+      const pubUrl = u.searchParams.get('pub') || undefined;
+      const cleanBase = `${u.origin}${u.pathname === '/' ? '' : u.pathname}`.replace(/\/+$/, '');
       return {
         type: 'server-docker',
-        serverUrl: trimmed,
+        serverUrl: lanUrl || pubUrl || cleanBase || trimmed,
+        localServerUrl: lanUrl,
+        externalServerUrl: pubUrl || cleanBase,
         sessionToken: u.searchParams.get('token') || undefined,
         campaignId: u.searchParams.get('campaignId') || undefined,
       };

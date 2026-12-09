@@ -1,0 +1,88 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { buildCorsHeaders, handleCorsOptions } from '@/lib/sync/server-cors';
+import {
+  applyClientSyncToServer,
+  exportServerSyncPayload,
+  extractSyncTokenFromHeaders,
+  getServerSyncStatus,
+  listServerAssets,
+  verifySyncToken,
+} from '@/lib/sync/server-sync';
+
+export const dynamic = 'force-dynamic';
+export const maxDuration = 120;
+
+export async function OPTIONS(req: NextRequest) {
+  return handleCorsOptions(req, 'GET, POST, OPTIONS');
+}
+
+export async function GET(req: NextRequest) {
+  const headers = buildCorsHeaders(req, 'GET, POST, OPTIONS');
+  const token = extractSyncTokenFromHeaders(req.headers);
+
+  if (!verifySyncToken(token)) {
+    return NextResponse.json(
+      { success: false, error: 'Token di sincronizzazione non valido o mancante.' },
+      { status: 401, headers }
+    );
+  }
+
+  try {
+    const action = (req.nextUrl.searchParams.get('action') || 'status').trim();
+
+    if (action === 'pull') {
+      const tables = exportServerSyncPayload();
+      const assets = listServerAssets();
+      return NextResponse.json(
+        {
+          success: true,
+          serverTime: new Date().toISOString(),
+          tables,
+          assets,
+        },
+        { status: 200, headers }
+      );
+    }
+
+    const status = getServerSyncStatus();
+    return NextResponse.json({ success: true, ...status }, { status: 200, headers });
+  } catch (err: any) {
+    return NextResponse.json(
+      { success: false, error: err?.message || 'Errore lettura stato sincronizzazione server.' },
+      { status: 500, headers }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const headers = buildCorsHeaders(req, 'GET, POST, OPTIONS');
+  const token = extractSyncTokenFromHeaders(req.headers);
+
+  if (!verifySyncToken(token)) {
+    return NextResponse.json(
+      { success: false, error: 'Token di sincronizzazione non valido o mancante.' },
+      { status: 401, headers }
+    );
+  }
+
+  try {
+    const body = await req.json();
+    const mode = body?.mode === 'push_overwrite' ? 'push_overwrite' : 'merge';
+    const tables = body?.tables;
+
+    if (!tables || typeof tables !== 'object') {
+      return NextResponse.json(
+        { success: false, error: 'Payload tabelle mancante o non valido.' },
+        { status: 400, headers }
+      );
+    }
+
+    const result = applyClientSyncToServer(tables, mode);
+    return NextResponse.json({ success: true, ...result }, { status: 200, headers });
+  } catch (err: any) {
+    return NextResponse.json(
+      { success: false, error: err?.message || 'Errore sincronizzazione verso il server.' },
+      { status: 500, headers }
+    );
+  }
+}

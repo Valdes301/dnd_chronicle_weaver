@@ -12,6 +12,8 @@ const appGradlePath = path.join(androidDir, 'app', 'build.gradle');
 const androidJavaPkgDir = path.join(androidDir, 'app', 'src', 'main', 'java', 'it', 'tessitoredicronache', 'app');
 const pluginSourcePath = path.join(rootDir, 'scripts', 'android-plugins', 'NearbyConnectionsPlugin.java');
 const exportPluginSourcePath = path.join(rootDir, 'scripts', 'android-plugins', 'DeviceExportPlugin.java');
+const mtlsPluginSourcePath = path.join(rootDir, 'scripts', 'android-plugins', 'MtlsHttpPlugin.java');
+const resXmlDir = path.join(androidDir, 'app', 'src', 'main', 'res', 'xml');
 
 function run(cmd) {
   console.log(`⚙️  [Capacitor Setup] Esecuzione: ${cmd}`);
@@ -63,9 +65,30 @@ function ensureManifestPermissions() {
   if (!xml.includes('android:usesCleartextTraffic=')) {
     xml = xml.replace('<application', '<application\n        android:usesCleartextTraffic="true"');
   }
+  if (!xml.includes('android:networkSecurityConfig=')) {
+    xml = xml.replace('<application', '<application\n        android:networkSecurityConfig="@xml/network_security_config"');
+  }
 
   fs.writeFileSync(manifestPath, xml, 'utf-8');
-  console.log('✅ [Capacitor Setup] Permessi (Camera, Bluetooth, Nearby Wi-Fi Direct) aggiornati in AndroidManifest.xml.');
+  console.log('✅ [Capacitor Setup] Permessi (Camera, Bluetooth, Nearby Wi-Fi Direct, Network Security) aggiornati in AndroidManifest.xml.');
+}
+
+function ensureNetworkSecurityConfig() {
+  if (!fs.existsSync(path.join(androidDir, 'app', 'src', 'main'))) return;
+  fs.mkdirSync(resXmlDir, { recursive: true });
+  const xmlPath = path.join(resXmlDir, 'network_security_config.xml');
+  const content = `<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
+`;
+  fs.writeFileSync(xmlPath, content, 'utf-8');
+  console.log('✅ [Capacitor Setup] network_security_config.xml configurato (LAN HTTP + certificati sistema/utente).');
 }
 
 function ensureStringsXml() {
@@ -106,27 +129,62 @@ function ensureNearbyPluginFiles() {
   if (fs.existsSync(exportPluginSourcePath)) {
     fs.copyFileSync(exportPluginSourcePath, path.join(androidJavaPkgDir, 'DeviceExportPlugin.java'));
   }
+  if (fs.existsSync(mtlsPluginSourcePath)) {
+    fs.copyFileSync(mtlsPluginSourcePath, path.join(androidJavaPkgDir, 'MtlsHttpPlugin.java'));
+  }
 
   const mainActivityPath = path.join(androidJavaPkgDir, 'MainActivity.java');
   const desiredMainActivity = `package it.tessitoredicronache.app;
 
 import android.graphics.Color;
 import android.os.Bundle;
+import android.security.KeyChain;
 import android.view.View;
 import android.view.Window;
+import android.webkit.ClientCertRequest;
+import android.webkit.WebView;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
+import java.security.PrivateKey;
+import java.security.cert.X509Certificate;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NearbyConnectionsPlugin.class);
         registerPlugin(DeviceExportPlugin.class);
+        registerPlugin(MtlsHttpPlugin.class);
         super.onCreate(savedInstanceState);
+
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().setWebViewClient(new BridgeWebViewClient(getBridge()) {
+                @Override
+                public void onReceivedClientCertRequest(WebView view, final ClientCertRequest request) {
+                    final String savedAlias = MtlsHttpPlugin.getSavedAlias(MainActivity.this);
+                    if (savedAlias != null) {
+                        Executors.newSingleThreadExecutor().execute(() -> {
+                            try {
+                                PrivateKey key = KeyChain.getPrivateKey(MainActivity.this, savedAlias);
+                                X509Certificate[] chain = KeyChain.getCertificateChain(MainActivity.this, savedAlias);
+                                if (key != null && chain != null && chain.length > 0) {
+                                    request.proceed(key, chain);
+                                    return;
+                                }
+                            } catch (Throwable ignored) {}
+                            MainActivity.this.runOnUiThread(() -> promptClientCertSelection(request));
+                        });
+                        return;
+                    }
+                    promptClientCertSelection(request);
+                }
+            });
+        }
 
         Window window = getWindow();
         WindowCompat.setDecorFitsSystemWindows(window, false);
@@ -153,10 +211,41 @@ public class MainActivity extends BridgeActivity {
             ViewCompat.requestApplyInsets(contentView);
         }
     }
+
+    private void promptClientCertSelection(final ClientCertRequest request) {
+        KeyChain.choosePrivateKeyAlias(
+            MainActivity.this,
+            alias -> {
+                if (alias == null) {
+                    request.cancel();
+                    return;
+                }
+                MtlsHttpPlugin.saveAlias(MainActivity.this, alias);
+                Executors.newSingleThreadExecutor().execute(() -> {
+                    try {
+                        PrivateKey key = KeyChain.getPrivateKey(MainActivity.this, alias);
+                        X509Certificate[] chain = KeyChain.getCertificateChain(MainActivity.this, alias);
+                        if (key != null && chain != null && chain.length > 0) {
+                            request.proceed(key, chain);
+                        } else {
+                            request.cancel();
+                        }
+                    } catch (Throwable t) {
+                        request.cancel();
+                    }
+                });
+            },
+            request.getKeyTypes(),
+            request.getPrincipals(),
+            request.getHost(),
+            request.getPort(),
+            null
+        );
+    }
 }
 `;
   fs.writeFileSync(mainActivityPath, desiredMainActivity, 'utf-8');
-  console.log('✅ [Capacitor Setup] MainActivity.java configurata con banda nera per status bar + NearbyConnections.');
+  console.log('✅ [Capacitor Setup] MainActivity.java configurata con NearbyConnections, DeviceExport e MtlsHttp (.p12 KeyChain).');
 }
 
 function ensureAppBuildGradleSigning() {
@@ -230,6 +319,7 @@ async function main() {
   }
 
   ensureManifestPermissions();
+  ensureNetworkSecurityConfig();
   ensureStringsXml();
   ensureStylesXml();
   ensureNearbyPluginFiles();

@@ -1,0 +1,610 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import db, { ensureSystemCampaignRow, getAppSetting, setAppSetting } from '@/lib/db';
+import { getAssetDir } from '@/lib/actions/utils';
+
+export const SYNC_SECRET_SETTING_KEY = 'sync_master_secret';
+export const SERVER_LOCAL_URL_KEY = 'server_local_url';
+export const SERVER_EXTERNAL_URL_KEY = 'server_external_url';
+
+const SYNC_TABLE_ORDER = [
+  'Campaign',
+  'StoryArc',
+  'Session',
+  'MagicItem',
+  'Monster',
+  'SessionLoot',
+  'Reward',
+  'CharacterEvent',
+  'PlayerCharacter',
+  'CharacterBackpackItem',
+  'CustomSpell',
+  'CustomSkill',
+  'PossessedItems',
+  'LetterPreset',
+  'Shop',
+  'WorldLocation',
+  'Npc',
+  'Combat',
+  'HomebrewRule',
+  'LoreEntry',
+  'LoreVersion',
+  'SystemPrompt',
+  'Device',
+  'PlayerMessage',
+  'AppSetting',
+  'SystemSetting',
+] as const;
+
+export type SyncTableName = (typeof SYNC_TABLE_ORDER)[number];
+
+const SENSITIVE_SETTING_EXACT = new Set([
+  'gemini_api_key',
+  'sync_master_secret',
+  SERVER_LOCAL_URL_KEY,
+  SERVER_EXTERNAL_URL_KEY,
+]);
+
+function isSensitiveSettingKey(key: string): boolean {
+  const lower = String(key || '').trim().toLowerCase();
+  if (!lower) return true;
+  if (SENSITIVE_SETTING_EXACT.has(lower)) return true;
+  if (lower.startsWith('api_key_override_')) return true;
+  if (lower.startsWith('__sys_json:')) return true;
+  return false;
+}
+
+export function getOrCreateSyncSecret(): string {
+  const existing = (getAppSetting(SYNC_SECRET_SETTING_KEY) || '').trim();
+  if (existing && existing.length >= 24) {
+    return existing;
+  }
+  const secret = crypto.randomBytes(24).toString('base64url');
+  setAppSetting(SYNC_SECRET_SETTING_KEY, secret);
+  return secret;
+}
+
+export function regenerateSyncSecret(): string {
+  const secret = crypto.randomBytes(24).toString('base64url');
+  setAppSetting(SYNC_SECRET_SETTING_KEY, secret);
+  return secret;
+}
+
+function normalizeServerUrlInput(raw?: string | null): string {
+  const clean = String(raw || '').trim().replace(/\/+$/, '');
+  if (!clean) return '';
+  if (!/^https?:\/\//i.test(clean)) return '';
+  return clean;
+}
+
+export function detectServerLanUrls(port = process.env.PORT || '3000'): string[] {
+  const urls: string[] = [];
+  try {
+    const nets = os.networkInterfaces();
+    const candidates: Array<{ address: string; priority: number }> = [];
+    for (const ifaceList of Object.values(nets)) {
+      if (!ifaceList) continue;
+      for (const iface of ifaceList) {
+        if (!iface || iface.internal) continue;
+        const isV4 = iface.family === 'IPv4' || (iface as any).family === 4;
+        if (!isV4 || !iface.address) continue;
+        if (iface.address.startsWith('169.254.')) continue;
+        let priority = 3;
+        if (iface.address.startsWith('192.168.')) priority = 0;
+        else if (iface.address.startsWith('10.')) priority = 1;
+        else if (/^172\.(1[6-9]|2\d|3[01])\./.test(iface.address)) {
+          // Deprioritize default Docker bridge 172.17.x.x if a LAN interface exists
+          priority = iface.address.startsWith('172.17.') ? 4 : 2;
+        }
+        candidates.push({ address: iface.address, priority });
+      }
+    }
+    candidates.sort((a, b) => a.priority - b.priority);
+    const portSuffix = port && port !== '80' ? `:${port}` : '';
+    for (const c of candidates) {
+      const candidateUrl = `http://${c.address}${portSuffix}`;
+      if (!urls.includes(candidateUrl)) urls.push(candidateUrl);
+    }
+  } catch {}
+  return urls;
+}
+
+export function getServerEndpointConfig(): {
+  localUrl: string;
+  externalUrl: string;
+  detectedLanUrls: string[];
+} {
+  const detectedLanUrls = detectServerLanUrls();
+  const savedLocal = normalizeServerUrlInput(getAppSetting(SERVER_LOCAL_URL_KEY));
+  const savedExternal = normalizeServerUrlInput(getAppSetting(SERVER_EXTERNAL_URL_KEY));
+  return {
+    localUrl: savedLocal || detectedLanUrls[0] || '',
+    externalUrl: savedExternal,
+    detectedLanUrls,
+  };
+}
+
+export function saveServerEndpointConfig(localUrl: string, externalUrl: string) {
+  const cleanLocal = localUrl.trim() ? normalizeServerUrlInput(localUrl) : '';
+  const cleanExternal = externalUrl.trim() ? normalizeServerUrlInput(externalUrl) : '';
+  if (localUrl.trim() && !cleanLocal) {
+    throw new Error('Indirizzo locale LAN non valido: deve iniziare con http:// o https://');
+  }
+  if (externalUrl.trim() && !cleanExternal) {
+    throw new Error('Indirizzo esterno Cloudflare non valido: deve iniziare con http:// o https://');
+  }
+  setAppSetting(SERVER_LOCAL_URL_KEY, cleanLocal);
+  setAppSetting(SERVER_EXTERNAL_URL_KEY, cleanExternal);
+  return getServerEndpointConfig();
+}
+
+export function extractSyncTokenFromHeaders(headers: Headers): string {
+  const direct = (headers.get('x-sync-token') || '').trim();
+  if (direct) return direct;
+  const auth = (headers.get('authorization') || '').trim();
+  if (/^bearer\s+/i.test(auth)) {
+    return auth.replace(/^bearer\s+/i, '').trim();
+  }
+  return '';
+}
+
+export function verifySyncToken(candidateToken: string): boolean {
+  const candidate = (candidateToken || '').trim();
+  if (!candidate) return false;
+  const stored = getOrCreateSyncSecret();
+  const a = Buffer.from(candidate, 'utf8');
+  const b = Buffer.from(stored, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function canonicalizeAssetReference(rawUrl?: string | null): string | null | undefined {
+  if (rawUrl === null || rawUrl === undefined) return rawUrl;
+  if (typeof rawUrl !== 'string') return rawUrl;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return trimmed;
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return trimmed;
+
+  const isLocalAssetLike =
+    trimmed.includes('/api/assets/') ||
+    trimmed.includes('/_capacitor_file_/') ||
+    trimmed.startsWith('assets/') ||
+    trimmed.startsWith('/assets/');
+
+  if (!isLocalAssetLike) return trimmed;
+
+  const cleanPath = trimmed.split('?')[0].split('#')[0];
+  const rawLeaf = cleanPath.split(/[\\/]/).pop() || '';
+  if (!rawLeaf) return trimmed;
+  let leaf = rawLeaf;
+  try {
+    leaf = decodeURIComponent(rawLeaf);
+  } catch {}
+  const safeLeaf = path.basename(leaf);
+  if (!safeLeaf || safeLeaf === '.' || safeLeaf === '..') return trimmed;
+  return `/api/assets/${safeLeaf}`;
+}
+
+function normalizeRowForSync(table: SyncTableName, row: Record<string, any>): Record<string, any> {
+  const copy: Record<string, any> = { ...row };
+  if ('imageUrl' in copy && typeof copy.imageUrl === 'string') {
+    copy.imageUrl = canonicalizeAssetReference(copy.imageUrl);
+  }
+  if ('thumbnailUrl' in copy && typeof copy.thumbnailUrl === 'string') {
+    copy.thumbnailUrl = canonicalizeAssetReference(copy.thumbnailUrl);
+  }
+
+  if (table === 'PlayerCharacter' && typeof copy.sheetData === 'string' && copy.sheetData.trim()) {
+    try {
+      const parsed = JSON.parse(copy.sheetData);
+      if (parsed && typeof parsed === 'object' && parsed.appearance?.portraitUrl) {
+        const canon = canonicalizeAssetReference(parsed.appearance.portraitUrl);
+        if (canon && canon !== parsed.appearance.portraitUrl) {
+          parsed.appearance.portraitUrl = canon;
+          copy.sheetData = JSON.stringify(parsed);
+        }
+      }
+    } catch {}
+  }
+
+  if (table === 'Npc' && typeof copy.details === 'string' && copy.details.trim()) {
+    try {
+      const parsed = JSON.parse(copy.details);
+      if (parsed && typeof parsed === 'object' && parsed.imageUrl) {
+        const canon = canonicalizeAssetReference(parsed.imageUrl);
+        if (canon && canon !== parsed.imageUrl) {
+          parsed.imageUrl = canon;
+          copy.details = JSON.stringify(parsed);
+        }
+      }
+    } catch {}
+  }
+
+  return copy;
+}
+
+export interface ServerAssetMeta {
+  name: string;
+  size: number;
+  mtimeMs: number;
+}
+
+export function listServerAssets(): ServerAssetMeta[] {
+  const assetDir = getAssetDir();
+  if (!fs.existsSync(assetDir)) return [];
+  const entries = fs.readdirSync(assetDir, { withFileTypes: true });
+  const result: ServerAssetMeta[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const full = path.resolve(assetDir, entry.name);
+    if (!full.startsWith(assetDir + path.sep)) continue;
+    try {
+      const stat = fs.statSync(full);
+      result.push({
+        name: entry.name,
+        size: stat.size,
+        mtimeMs: Math.floor(stat.mtimeMs),
+      });
+    } catch {}
+  }
+  return result.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function getMimeFromFilename(filename: string): string {
+  const ext = path.extname(filename).toLowerCase();
+  switch (ext) {
+    case '.png':
+      return 'image/png';
+    case '.webp':
+      return 'image/webp';
+    case '.gif':
+      return 'image/gif';
+    case '.svg':
+      return 'image/svg+xml';
+    default:
+      return 'image/jpeg';
+  }
+}
+
+export function readServerAssetAsDataUrl(rawName: string): {
+  name: string;
+  dataUrl: string;
+  size: number;
+} | null {
+  const assetDir = path.resolve(getAssetDir());
+  const safeName = path.basename(String(rawName || '').trim());
+  if (!safeName || safeName === '.' || safeName === '..' || safeName.includes('..')) {
+    return null;
+  }
+  const resolved = path.resolve(assetDir, safeName);
+  if (!resolved.startsWith(assetDir + path.sep)) {
+    return null;
+  }
+  if (!fs.existsSync(resolved)) {
+    return null;
+  }
+  const stat = fs.statSync(resolved);
+  if (!stat.isFile() || stat.size > 15 * 1024 * 1024) {
+    return null;
+  }
+  const buf = fs.readFileSync(resolved);
+  const mime = getMimeFromFilename(safeName);
+  return {
+    name: safeName,
+    dataUrl: `data:${mime};base64,${buf.toString('base64')}`,
+    size: stat.size,
+  };
+}
+
+export function saveServerAssetsFromPayload(
+  images: Array<{ name?: string; content?: string; dataUrl?: string }>
+): { saved: string[]; skipped: number } {
+  const assetDir = path.resolve(getAssetDir());
+  const saved: string[] = [];
+  let skipped = 0;
+
+  for (const img of images) {
+    if (!img || typeof img !== 'object') {
+      skipped++;
+      continue;
+    }
+    const rawContent = img.content || img.dataUrl || '';
+    if (typeof rawContent !== 'string' || !rawContent.trim()) {
+      skipped++;
+      continue;
+    }
+
+    let base64Payload = rawContent.trim();
+    let detectedExt = 'jpg';
+    const dataUrlMatch = base64Payload.match(/^data:([^;]+);base64,(.+)$/i);
+    if (dataUrlMatch && dataUrlMatch.length === 3) {
+      const extMatch = dataUrlMatch[1].match(/\/(png|jpg|jpeg|webp|svg\+xml|svg|gif)/i);
+      if (extMatch) {
+        detectedExt = extMatch[1].toLowerCase() === 'svg+xml' ? 'svg' : extMatch[1].toLowerCase();
+      }
+      base64Payload = dataUrlMatch[2];
+    }
+
+    const buffer = Buffer.from(base64Payload, 'base64');
+    if (buffer.length === 0 || buffer.length > 15 * 1024 * 1024) {
+      skipped++;
+      continue;
+    }
+
+    const rawLeaf = path.basename(String(img.name || '').trim()).replace(/[^\w.\-() ]+/g, '_');
+    let filename = rawLeaf && rawLeaf !== '.' && rawLeaf !== '..'
+      ? rawLeaf
+      : `sync_${Date.now()}_${Math.floor(Math.random() * 1000)}.${detectedExt}`;
+    if (!path.extname(filename)) {
+      filename = `${filename}.${detectedExt}`;
+    }
+
+    const resolved = path.resolve(assetDir, filename);
+    if (!resolved.startsWith(assetDir + path.sep)) {
+      skipped++;
+      continue;
+    }
+
+    fs.writeFileSync(resolved, buffer);
+    saved.push(filename);
+  }
+
+  return { saved, skipped };
+}
+
+export function getServerSyncStatus() {
+  const existingTables = new Set(
+    (db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((r) => r.name)
+  );
+  const campaigns = existingTables.has('Campaign')
+    ? (db
+        .prepare("SELECT id, name, setting, updatedAt FROM Campaign WHERE id != 'system' ORDER BY updatedAt DESC")
+        .all() as Array<{ id: string; name: string; setting: string; updatedAt: string }>)
+    : [];
+
+  const counts: Record<string, number> = {};
+  for (const t of ['Campaign', 'Session', 'PlayerCharacter', 'Npc', 'WorldLocation', 'MagicItem', 'Monster', 'LoreEntry']) {
+    if (!existingTables.has(t)) continue;
+    const row = db.prepare(`SELECT COUNT(*) as c FROM "${t}"`).get() as { c: number } | undefined;
+    counts[t] = row?.c || 0;
+  }
+
+  const assets = listServerAssets();
+  return {
+    serverTime: new Date().toISOString(),
+    campaigns,
+    counts,
+    assetsCount: assets.length,
+    assets,
+  };
+}
+
+export function exportServerSyncPayload(): Record<string, any[]> {
+  const existingTables = new Set(
+    (db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((r) => r.name)
+  );
+
+  const tables: Record<string, any[]> = {};
+  for (const table of SYNC_TABLE_ORDER) {
+    if (!existingTables.has(table)) {
+      tables[table] = [];
+      continue;
+    }
+    const rawRows = db.prepare(`SELECT * FROM "${table}"`).all() as Record<string, any>[];
+    if (table === 'AppSetting' || table === 'SystemSetting') {
+      tables[table] = rawRows.filter((r) => r?.key && !isSensitiveSettingKey(String(r.key)));
+    } else {
+      tables[table] = rawRows.map((r) => normalizeRowForSync(table, r));
+    }
+  }
+  return tables;
+}
+
+function parseSyncTimestamp(row: any): number {
+  if (!row || typeof row !== 'object') return 0;
+  const candidate = row.updatedAt || row.last_active || row.createdAt || row.updated_at || row.created_at;
+  if (!candidate) return 0;
+  const ms = Date.parse(String(candidate));
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+export interface ServerSyncMergeStats {
+  mode: 'push_overwrite' | 'merge';
+  inserted: number;
+  updated: number;
+  keptServer: number;
+}
+
+export function applyClientSyncToServer(
+  incomingTables: Record<string, any[]>,
+  mode: 'push_overwrite' | 'merge' = 'merge'
+): {
+  stats: ServerSyncMergeStats;
+  tables: Record<string, any[]>;
+  assets: ServerAssetMeta[];
+  serverTime: string;
+} {
+  const existingTables = new Set(
+    (db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((r) => r.name)
+  );
+
+  const stats: ServerSyncMergeStats = {
+    mode,
+    inserted: 0,
+    updated: 0,
+    keptServer: 0,
+  };
+
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    db.transaction(() => {
+      for (const table of SYNC_TABLE_ORDER) {
+        if (!existingTables.has(table)) continue;
+        const incomingRowsRaw = incomingTables?.[table];
+        if (!Array.isArray(incomingRowsRaw)) continue;
+
+        const colInfo = db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>;
+        const validCols = colInfo.map((c) => c.name);
+        if (validCols.length === 0) continue;
+
+        const cleanRows = incomingRowsRaw
+          .filter((r) => r && typeof r === 'object')
+          .map((r) => normalizeRowForSync(table, r));
+
+        if (mode === 'push_overwrite') {
+          if (table === 'AppSetting' || table === 'SystemSetting') {
+            db.prepare(
+              `DELETE FROM "${table}" WHERE key NOT IN (?, ?, ?, 'gemini_api_key') AND key NOT LIKE 'api_key_override_%' AND key NOT LIKE '__sys_json:%'`
+            ).run(SYNC_SECRET_SETTING_KEY, SERVER_LOCAL_URL_KEY, SERVER_EXTERNAL_URL_KEY);
+          } else if (table === 'Device') {
+            // Non cancellare eventuali record Device di altri client se non necessario, ma aggiorna/unisci
+          } else {
+            db.prepare(`DELETE FROM "${table}"`).run();
+          }
+        }
+
+        // Handle special key tables
+        if (table === 'AppSetting' || table === 'SystemSetting') {
+          const selectStmt = db.prepare(`SELECT key, value, updatedAt FROM "${table}" WHERE key = ?`);
+          const upsertStmt = db.prepare(
+            `INSERT INTO "${table}" (key, value, updatedAt) VALUES (?, ?, ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt`
+          );
+
+          for (const row of cleanRows) {
+            const key = String(row.key || '').trim();
+            if (!key || isSensitiveSettingKey(key)) continue;
+            const existing = selectStmt.get(key) as any;
+            if (!existing) {
+              upsertStmt.run(key, String(row.value ?? ''), row.updatedAt || new Date().toISOString());
+              stats.inserted++;
+            } else if (mode === 'push_overwrite' || parseSyncTimestamp(row) >= parseSyncTimestamp(existing)) {
+              upsertStmt.run(key, String(row.value ?? ''), row.updatedAt || new Date().toISOString());
+              stats.updated++;
+            } else {
+              stats.keptServer++;
+            }
+          }
+          continue;
+        }
+
+        if (table === 'SystemPrompt') {
+          const selectStmt = db.prepare('SELECT * FROM SystemPrompt WHERE slug = ?');
+          const upsertCols = validCols.filter((c) => cleanRows.some((r) => r[c] !== undefined));
+          for (const row of cleanRows) {
+            const slug = String(row.slug || '').trim();
+            if (!slug) continue;
+            const existing = selectStmt.get(slug) as any;
+            if (!existing || mode === 'push_overwrite' || parseSyncTimestamp(row) > parseSyncTimestamp(existing)) {
+              const rowCols = validCols.filter((c) => row[c] !== undefined);
+              if (rowCols.length === 0) continue;
+              const placeholders = rowCols.map(() => '?').join(',');
+              const vals = rowCols.map((c) => {
+                const v = row[c];
+                return v !== null && typeof v === 'object' ? JSON.stringify(v) : v;
+              });
+              db.prepare(`INSERT OR REPLACE INTO "SystemPrompt" (${rowCols.map((c) => `"${c}"`).join(',')}) VALUES (${placeholders})`).run(...vals);
+              if (existing) stats.updated++;
+              else stats.inserted++;
+            } else {
+              stats.keptServer++;
+            }
+          }
+          void upsertCols;
+          continue;
+        }
+
+        if (table === 'SessionLoot') {
+          const ins = db.prepare('INSERT OR IGNORE INTO SessionLoot (sessionId, entityId, entityType) VALUES (?, ?, ?)');
+          for (const row of cleanRows) {
+            if (!row.sessionId || !row.entityId) continue;
+            const res = ins.run(String(row.sessionId), String(row.entityId), String(row.entityType || 'MagicItem'));
+            if (res.changes > 0) stats.inserted++;
+          }
+          continue;
+        }
+
+        if (table === 'PossessedItems') {
+          const ins = db.prepare('INSERT OR IGNORE INTO PossessedItems (campaignId, itemName) VALUES (?, ?)');
+          for (const row of cleanRows) {
+            if (!row.campaignId || !row.itemName) continue;
+            const res = ins.run(String(row.campaignId), String(row.itemName));
+            if (res.changes > 0) stats.inserted++;
+          }
+          continue;
+        }
+
+        // Standard primary-key tables ('id')
+        const hasUniqueNameScope =
+          table === 'MagicItem' ||
+          table === 'Monster' ||
+          table === 'CustomSpell' ||
+          table === 'CustomSkill';
+
+        const selectById = db.prepare(`SELECT * FROM "${table}" WHERE id = ?`);
+        const selectByNameCamp = hasUniqueNameScope
+          ? db.prepare(`SELECT * FROM "${table}" WHERE name = ? AND campaignId = ?`)
+          : null;
+
+        for (const row of cleanRows) {
+          const rowId = row.id ? String(row.id) : '';
+          if (!rowId) continue;
+
+          let existing = selectById.get(rowId) as Record<string, any> | undefined;
+          let matchedByComposite = false;
+          if (!existing && selectByNameCamp && row.name && row.campaignId) {
+            existing = selectByNameCamp.get(String(row.name), String(row.campaignId)) as Record<string, any> | undefined;
+            if (existing) matchedByComposite = true;
+          }
+
+          if (existing && mode === 'merge') {
+            const incomingTs = parseSyncTimestamp(row);
+            const serverTs = parseSyncTimestamp(existing);
+            if (incomingTs < serverTs) {
+              stats.keptServer++;
+              continue;
+            }
+          }
+
+          const effectiveRow = matchedByComposite && existing ? { ...row, id: existing.id } : row;
+          const colsToWrite = validCols.filter((c) => effectiveRow[c] !== undefined);
+          if (colsToWrite.length === 0) continue;
+
+          const colSql = colsToWrite.map((c) => `"${c}"`).join(',');
+          const placeholderSql = colsToWrite.map(() => '?').join(',');
+          const values = colsToWrite.map((c) => {
+            const v = effectiveRow[c];
+            if (typeof v === 'boolean') return v ? 1 : 0;
+            if (v !== null && typeof v === 'object') return JSON.stringify(v);
+            return v;
+          });
+
+          if (hasUniqueNameScope && existing && !matchedByComposite) {
+            db.prepare(`DELETE FROM "${table}" WHERE name = ? AND campaignId = ? AND id != ?`).run(
+              String(effectiveRow.name || ''),
+              String(effectiveRow.campaignId || ''),
+              String(effectiveRow.id)
+            );
+          }
+
+          db.prepare(`INSERT OR REPLACE INTO "${table}" (${colSql}) VALUES (${placeholderSql})`).run(...values);
+          if (existing) stats.updated++;
+          else stats.inserted++;
+        }
+      }
+
+      ensureSystemCampaignRow();
+    })();
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+
+  return {
+    stats,
+    tables: exportServerSyncPayload(),
+    assets: listServerAssets(),
+    serverTime: new Date().toISOString(),
+  };
+}

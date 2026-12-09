@@ -43,9 +43,24 @@ export async function resolveImageUrlToDataUri(rawUrl?: string | null): Promise<
     return trimmed.length <= 450_000 ? trimmed : null;
   }
 
+  // Verifica prima se il file risiede nella cache IndexedDB locale dell'APK/PWA Android
+  if (typeof window !== 'undefined') {
+    try {
+      const { mobileResolveDataUriForLive } = await import('@/lib/platform/mobile-assets');
+      const localDataUri = await mobileResolveDataUriForLive(trimmed);
+      if (localDataUri && localDataUri.length <= 450_000) {
+        return localDataUri;
+      }
+    } catch {}
+  }
+
   // Only convert relative /api/assets or blob URLs on client host
   if (typeof window === 'undefined') return null;
-  if (!trimmed.startsWith('/') && !trimmed.startsWith('blob:')) {
+  if (
+    !trimmed.startsWith('/') &&
+    !trimmed.startsWith('blob:') &&
+    !trimmed.includes('/_capacitor_file_/')
+  ) {
     return trimmed;
   }
 
@@ -86,6 +101,13 @@ export async function collectInlineAssetMap(
     if (!pcMatchesPolicy(pc, policy)) continue;
     if (pc?.imageUrl && typeof pc.imageUrl === 'string') {
       urlsToResolve.add(pc.imageUrl);
+    }
+    if (pc?.sheetData) {
+      const parsedSheet = safeParseJson<any>(pc.sheetData, null);
+      const portrait = parsedSheet?.appearance?.portraitUrl;
+      if (portrait && typeof portrait === 'string') {
+        urlsToResolve.add(portrait);
+      }
     }
   }
 
@@ -212,10 +234,23 @@ export function buildSanitizedSnapshotForDevice(
 
   const filteredPcs = (rawCampaign?.playerCharacters || [])
     .filter((pc) => pcMatchesPolicy(pc, policy))
-    .map((pc) => ({
-      ...pc,
-      imageUrl: pc.imageUrl && assetMap[pc.imageUrl] ? assetMap[pc.imageUrl] : pc.imageUrl,
-    }));
+    .map((pc) => {
+      const nextImage = pc.imageUrl && assetMap[pc.imageUrl] ? assetMap[pc.imageUrl] : pc.imageUrl;
+      let nextSheetData = pc.sheetData;
+      if (pc.sheetData) {
+        const parsedSheet = safeParseJson<any>(pc.sheetData, null);
+        const rawPortrait = parsedSheet?.appearance?.portraitUrl;
+        if (parsedSheet && rawPortrait && assetMap[rawPortrait]) {
+          parsedSheet.appearance.portraitUrl = assetMap[rawPortrait];
+          nextSheetData = typeof pc.sheetData === 'string' ? JSON.stringify(parsedSheet) : parsedSheet;
+        }
+      }
+      return {
+        ...pc,
+        imageUrl: nextImage,
+        sheetData: nextSheetData,
+      };
+    });
 
   const filteredNpcs = rawNpcs
     .map((npc) => filterNpcForPolicy(npc, policy, assetMap))

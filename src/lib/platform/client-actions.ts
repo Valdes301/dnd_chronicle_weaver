@@ -158,6 +158,18 @@ async function callServerRpc<T = any>(action: string, ...args: any[]): Promise<T
         case 'getAssetsBackup': res = await mobileAssets.mobileGetAssetsBackup(); break;
         case 'restoreBackupData': res = await mobileSql.mobileRestoreBackupData(args[0]); break;
         case 'getSystemStatus': res = await mobileSql.mobileGetSystemStatus(); break;
+        case 'getSyncPairingInfoAction':
+          res = actionResponse(null, 'Il pairing token del Server va letto dal pannello del Server PC/Docker.');
+          break;
+        case 'regenerateSyncTokenAction':
+          res = actionResponse(null, 'La rigenerazione del token Server va eseguita dal pannello del Server PC/Docker.');
+          break;
+        case 'getServerNetworkConfigAction':
+          res = actionResponse({ localUrl: '', externalUrl: '', detectedLanUrls: [] });
+          break;
+        case 'saveServerNetworkConfigAction':
+          res = actionResponse(null, 'Gli indirizzi LAN/Cloudflare del Server si configurano dal pannello del Server PC/Docker.');
+          break;
 
         // Assets
         case 'listAssetFilesAction': res = await mobileAssets.mobileListAssetFilesAction(); break;
@@ -482,6 +494,11 @@ export const restoreBackupData = (backupData: any) =>
   callServerRpc('restoreBackupData', backupData);
 export const getSystemStatus = () => callServerRpc('getSystemStatus');
 export const reorderModelsAction = (orderedIds: string[]) => callServerRpc('reorderModelsAction', orderedIds);
+export const getSyncPairingInfoAction = () => callServerRpc('getSyncPairingInfoAction');
+export const regenerateSyncTokenAction = () => callServerRpc('regenerateSyncTokenAction');
+export const getServerNetworkConfigAction = () => callServerRpc('getServerNetworkConfigAction');
+export const saveServerNetworkConfigAction = (localUrl: string, externalUrl: string) =>
+  callServerRpc('saveServerNetworkConfigAction', localUrl, externalUrl);
 
 // Asset Actions
 export const listAssetFilesAction = () => callServerRpc('listAssetFilesAction');

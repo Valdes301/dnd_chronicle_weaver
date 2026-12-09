@@ -18,22 +18,28 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
+import { Input } from '@/components/ui/input';
 import {
   BookOpen,
+  Check,
   Cpu,
   Database,
   Download,
+  Globe,
   Hammer,
   Image as ImageIcon,
   KeyRound,
+  Loader2,
   Lock,
   Palette,
   PanelLeft,
   Plus,
   QrCode,
+  Server,
   ShieldCheck,
   Sliders,
   Sparkles,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { SettingsView } from './settings-view';
@@ -61,6 +67,13 @@ import {
   normalizeSidebarIconVariant,
 } from './sidebar-trigger-icon';
 import * as actions from '@/lib/platform/client-actions';
+import { isCapacitorNative, isStandaloneMobileRuntime } from '@/lib/platform/runtime';
+import {
+  clearMtlsClientCertificate,
+  getMtlsCertificateStatus,
+  selectMtlsClientCertificate,
+  type MtlsCertStatus,
+} from '@/lib/platform/http-client';
 
 type SystemTabId =
   | 'control'
@@ -107,6 +120,21 @@ export function SystemPanel({
     return 'dice';
   });
 
+  const isMobileRuntime = isStandaloneMobileRuntime();
+  const isCapacitorApp = isCapacitorNative();
+  const [serverLocalUrl, setServerLocalUrl] = useState('');
+  const [serverExternalUrl, setServerExternalUrl] = useState('');
+  const [detectedLanUrls, setDetectedLanUrls] = useState<string[]>([]);
+  const [isLoadingServerNet, setIsLoadingServerNet] = useState(false);
+  const [isSavingServerNet, setIsSavingServerNet] = useState(false);
+
+  const [mtlsStatus, setMtlsStatus] = useState<MtlsCertStatus>({
+    supported: false,
+    hasAlias: false,
+    alias: null,
+  });
+  const [isSelectingMtls, setIsSelectingMtls] = useState(false);
+
   useEffect(() => {
     setPinReady(isPinConfigured());
     setAllowPlayerMasterSwitch(isPlayerMasterSwitchAllowed());
@@ -132,6 +160,26 @@ export function SystemPanel({
       })
       .catch(() => {});
 
+    if (!isMobileRuntime) {
+      setIsLoadingServerNet(true);
+      actions
+        .getServerNetworkConfigAction()
+        .then((res: any) => {
+          if (res?.success && res.data) {
+            const lanList: string[] = Array.isArray(res.data.detectedLanUrls)
+              ? res.data.detectedLanUrls
+              : [];
+            setDetectedLanUrls(lanList);
+            setServerLocalUrl(String(res.data.localUrl || lanList[0] || ''));
+            setServerExternalUrl(String(res.data.externalUrl || ''));
+          }
+        })
+        .catch(() => {})
+        .finally(() => setIsLoadingServerNet(false));
+    } else if (isCapacitorApp) {
+      void getMtlsCertificateStatus().then(setMtlsStatus).catch(() => {});
+    }
+
     const handleSettingChange = (e: any) => {
       if (e.detail?.key === 'autoCloseSidebar') {
         const val = e.detail?.value !== 'false';
@@ -153,17 +201,88 @@ export function SystemPanel({
         setAllowPlayerMasterSwitch(isPlayerMasterSwitchAllowed());
       }
     };
+    const handleServerNetUpdated = (e: any) => {
+      if (e?.detail) {
+        if (typeof e.detail.localUrl === 'string') setServerLocalUrl(e.detail.localUrl);
+        if (typeof e.detail.externalUrl === 'string') setServerExternalUrl(e.detail.externalUrl);
+      }
+    };
     window.addEventListener('dnd-setting-changed', handleSettingChange);
     window.addEventListener('dnd-pin-config-changed', handlePinChange);
     window.addEventListener('dnd-pin-changed', handlePinChange);
     window.addEventListener('dnd-allow-player-master-switch-changed', handleSwitchPermChange);
+    window.addEventListener('dnd-server-network-updated', handleServerNetUpdated);
     return () => {
       window.removeEventListener('dnd-setting-changed', handleSettingChange);
       window.removeEventListener('dnd-pin-config-changed', handlePinChange);
       window.removeEventListener('dnd-pin-changed', handlePinChange);
       window.removeEventListener('dnd-allow-player-master-switch-changed', handleSwitchPermChange);
+      window.removeEventListener('dnd-server-network-updated', handleServerNetUpdated);
     };
-  }, []);
+  }, [isMobileRuntime, isCapacitorApp]);
+
+  const handleSaveServerNetwork = async () => {
+    setIsSavingServerNet(true);
+    try {
+      const res: any = await actions.saveServerNetworkConfigAction(serverLocalUrl, serverExternalUrl);
+      if (res?.success) {
+        const savedLocal = String(res.data?.localUrl ?? serverLocalUrl).trim();
+        const savedExternal = String(res.data?.externalUrl ?? serverExternalUrl).trim();
+        setServerLocalUrl(savedLocal);
+        setServerExternalUrl(savedExternal);
+        window.dispatchEvent(
+          new CustomEvent('dnd-server-network-updated', {
+            detail: { localUrl: savedLocal, externalUrl: savedExternal },
+          })
+        );
+        toast({
+          title: 'Indirizzi Server Salvati',
+          description: 'I QR di collegamento includeranno automaticamente rete locale LAN e Proxy (HTTPS).',
+        });
+      } else {
+        toast({
+          variant: 'destructive',
+          title: 'Errore Salvataggio Indirizzi',
+          description: res?.error || 'Impossibile salvare la configurazione di rete del server.',
+        });
+      }
+    } finally {
+      setIsSavingServerNet(false);
+    }
+  };
+
+  const handleSelectMtlsCert = async () => {
+    setIsSelectingMtls(true);
+    try {
+      const res = await selectMtlsClientCertificate();
+      const updated = await getMtlsCertificateStatus();
+      setMtlsStatus(updated);
+      if (res.selected && res.alias) {
+        toast({
+          title: 'Certificato mTLS (.p12) Collegato',
+          description: `Alias selezionato: ${res.alias}`,
+        });
+      } else if (res.error) {
+        toast({
+          variant: 'destructive',
+          title: 'Selezione Certificato Non Riuscita',
+          description: res.error,
+        });
+      }
+    } finally {
+      setIsSelectingMtls(false);
+    }
+  };
+
+  const handleClearMtlsCert = async () => {
+    await clearMtlsClientCertificate();
+    const updated = await getMtlsCertificateStatus();
+    setMtlsStatus(updated);
+    toast({
+      title: 'Certificato mTLS Scollegato',
+      description: 'Le richieste HTTPS non invieranno più il certificato client selezionato.',
+    });
+  };
 
   const handleQuickLock = () => {
     if (isPinConfigured()) {
@@ -446,6 +565,152 @@ export function SystemPanel({
               </CardContent>
             </Card>
           </div>
+
+          {/* Riga 1.5: Indirizzi Server Perenni (su Server) OPPURE Certificato Client mTLS .p12 (su Android) */}
+          {!isMobileRuntime ? (
+            <Card className="bg-card/75 border-violet-500/35">
+              <CardHeader className="p-4 sm:p-5 pb-3">
+                <CardTitle className="text-base font-headline flex items-center gap-2 text-violet-200">
+                  <Server className="h-5 w-5 text-violet-400 shrink-0" />
+                  <span>Indirizzi Server per Collegamento Perenne (LAN &amp; Proxy (HTTPS))</span>
+                </CardTitle>
+                <CardDescription className="text-xs leading-relaxed">
+                  Configura sia l&apos;indirizzo locale Wi-Fi (LAN) sia l&apos;eventuale indirizzo pubblico via Proxy (HTTPS): il QR generato li conterrà entrambi e l&apos;App Android proverà prima la LAN e poi il Proxy (HTTPS) in automatico.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="p-4 sm:p-5 pt-0 space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="sys-server-local-url" className="text-xs font-medium text-foreground">
+                      Indirizzo Locale (LAN / Wi-Fi)
+                    </Label>
+                    <Input
+                      id="sys-server-local-url"
+                      value={serverLocalUrl}
+                      onChange={(e) => setServerLocalUrl(e.target.value)}
+                      placeholder="http://192.168.1.50:3000"
+                      disabled={isLoadingServerNet}
+                      className="h-9 text-xs font-mono bg-stone-900/80 border-stone-700"
+                    />
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {detectedLanUrls.map((lanUrl) => (
+                        <button
+                          key={lanUrl}
+                          type="button"
+                          onClick={() => setServerLocalUrl(lanUrl)}
+                          className={`text-[11px] font-mono px-2 py-0.5 rounded border transition-colors ${
+                            serverLocalUrl.trim() === lanUrl
+                              ? 'border-violet-400 bg-violet-950/60 text-violet-200'
+                              : 'border-stone-700 bg-stone-900/70 text-stone-300 hover:border-violet-500/50'
+                          }`}
+                        >
+                          {lanUrl}
+                        </button>
+                      ))}
+                      {typeof window !== 'undefined' && /^https?:\/\//i.test(window.location.origin) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const orig = window.location.origin;
+                            if (/^https:\/\/(?!localhost|127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(orig)) {
+                              setServerExternalUrl(orig);
+                            } else {
+                              setServerLocalUrl(orig);
+                            }
+                          }}
+                          className="text-[11px] px-2 py-0.5 rounded border border-stone-700 bg-stone-900/70 text-amber-300 hover:border-amber-500/50"
+                        >
+                          Usa URL corrente
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="sys-server-external-url" className="text-xs font-medium text-foreground flex items-center gap-1.5">
+                      <Globe className="h-3.5 w-3.5 text-sky-400" />
+                      <span>Indirizzo Internet — Proxy (HTTPS)</span>
+                    </Label>
+                    <Input
+                      id="sys-server-external-url"
+                      value={serverExternalUrl}
+                      onChange={(e) => setServerExternalUrl(e.target.value)}
+                      placeholder="https://tavolo.tuodominio.it"
+                      disabled={isLoadingServerNet}
+                      className="h-9 text-xs font-mono bg-stone-900/80 border-stone-700"
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      Se protetto da mTLS sul Proxy (HTTPS) con certificato <code className="text-violet-300">.p12</code>: il <strong>Master</strong> lo seleziona sul proprio Android in <strong>Sistema</strong> o <strong>Sezione 4 (SOLO MASTER)</strong>; i <strong>Giocatori</strong> lo selezionano direttamente in <strong>Unisciti al Tavolo → Server</strong>.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    onClick={() => void handleSaveServerNetwork()}
+                    disabled={isSavingServerNet || isLoadingServerNet}
+                    className="h-9 px-4 text-xs font-semibold gap-2 bg-violet-600 hover:bg-violet-500 text-white"
+                  >
+                    {isSavingServerNet ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                    <span>Salva Indirizzi in Sistema</span>
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          ) : (
+            <Card className="bg-card/75 border-violet-500/35">
+              <CardHeader className="p-4 sm:p-5 pb-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <CardTitle className="text-base font-headline flex items-center gap-2 text-violet-200">
+                    <ShieldCheck className="h-5 w-5 text-violet-400 shrink-0" />
+                    <span>Certificato Client mTLS (.p12 Android)</span>
+                  </CardTitle>
+                  <span
+                    className={
+                      mtlsStatus.hasAlias
+                        ? 'text-xs font-semibold text-emerald-400'
+                        : 'text-xs font-medium text-muted-foreground'
+                    }
+                  >
+                    {mtlsStatus.hasAlias ? `Attivo: ${mtlsStatus.alias}` : 'Nessun certificato selezionato'}
+                  </span>
+                </div>
+                <CardDescription className="text-xs leading-relaxed">
+                  Se il tuo Proxy (HTTPS) richiede autenticazione mTLS con file <code className="text-violet-300">.p12</code> installato nello spazio sicuro Android, collegalo qui una sola volta per sincronizzare il dispositivo Master.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="p-4 sm:p-5 pt-0 space-y-3">
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    onClick={() => void handleSelectMtlsCert()}
+                    disabled={isSelectingMtls || !isCapacitorApp}
+                    className="h-9 px-4 text-xs font-semibold gap-2 bg-violet-600 hover:bg-violet-500 text-white"
+                  >
+                    {isSelectingMtls ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
+                    <span>{mtlsStatus.hasAlias ? 'Cambia Certificato (.p12)' : 'Seleziona Certificato (.p12)'}</span>
+                  </Button>
+                  {mtlsStatus.hasAlias && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void handleClearMtlsCert()}
+                      className="h-9 px-3 text-xs gap-1.5 border-rose-500/40 text-rose-300 hover:bg-rose-950/30"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Rimuovi</span>
+                    </Button>
+                  )}
+                </div>
+                {!mtlsStatus.supported && isCapacitorApp && (
+                  <p className="text-[11px] text-amber-300/90">
+                    Nota: per attivare il selettore nativo KeyChain mTLS assicurati di aver compilato un APK aggiornato dopo questa modifica.
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+          )}
 
           {/* Riga 2: Backup & Ripristino (3 colonne uniformi) */}
           <div className="space-y-3">

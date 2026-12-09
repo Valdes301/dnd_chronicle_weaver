@@ -2,6 +2,12 @@
 
 import db, { dbPath, getAppSetting, setAppSetting, logApiUsage, ensureSystemCampaignRow } from '@/lib/db';
 import {
+  getOrCreateSyncSecret,
+  getServerEndpointConfig,
+  regenerateSyncSecret,
+  saveServerEndpointConfig,
+} from '@/lib/sync/server-sync';
+import {
   DISABLED_API_KEY_MARKER,
   getActiveFlashModel,
   getActiveGeminiApiKey,
@@ -1749,4 +1755,49 @@ export async function reorderModelsAction(orderedIds: string[]) {
         return actionResponse(null, e.message);
     }
 }
+
+export async function getSyncPairingInfoAction() {
+    'use server';
+    try {
+        const token = getOrCreateSyncSecret();
+        const endpoints = getServerEndpointConfig();
+        return actionResponse({
+            token,
+            syncToken: token,
+            ...endpoints,
+        });
+    } catch (e: any) {
+        return actionResponse(null, e?.message || 'Errore lettura token di sincronizzazione.');
+    }
+}
+
+export async function regenerateSyncTokenAction() {
+    'use server';
+    try {
+        const token = regenerateSyncSecret();
+        return actionResponse({ token, syncToken: token });
+    } catch (e: any) {
+        return actionResponse(null, e?.message || 'Errore rigenerazione token di sincronizzazione.');
+    }
+}
+
+export async function getServerNetworkConfigAction() {
+    'use server';
+    try {
+        return actionResponse(getServerEndpointConfig());
+    } catch (e: any) {
+        return actionResponse(null, e?.message || 'Errore lettura configurazione rete server.');
+    }
+}
+
+export async function saveServerNetworkConfigAction(localUrl: string, externalUrl: string) {
+    'use server';
+    try {
+        const updated = saveServerEndpointConfig(localUrl, externalUrl);
+        return actionResponse(updated);
+    } catch (e: any) {
+        return actionResponse(null, e?.message || 'Errore salvataggio indirizzi server.');
+    }
+}
+
 

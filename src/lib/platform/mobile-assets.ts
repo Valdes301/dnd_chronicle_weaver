@@ -424,3 +424,71 @@ export const mobileFindOrphanAssetsAction = () => mobileFindOrphanAssets([]);
 export const mobileCleanOrphanAssetsAction = () => mobileCleanOrphanAssets([]);
 export const mobileDeleteAssetAction = mobileDeleteAssetByUrlOrName;
 
+export function mobileExtractAssetFileName(rawUrl?: string | null): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return null;
+  const isLocalAssetRef =
+    !(/^https?:\/\//i.test(trimmed)) ||
+    /\/api\/assets\//i.test(trimmed) ||
+    /\/_capacitor_file_\//i.test(trimmed) ||
+    /\/assets\//i.test(trimmed);
+  if (!isLocalAssetRef) return null;
+
+  const cleanPath = trimmed.split('?')[0].split('#')[0];
+  const leaf = cleanPath.split(/[\\/]/).pop() || '';
+  if (!leaf || leaf === '.' || leaf === '..') return null;
+  try {
+    return decodeURIComponent(leaf);
+  } catch {
+    return leaf;
+  }
+}
+
+export function mobileCanonicalizeAssetUrl(rawUrl?: string | null): string | null | undefined {
+  if (rawUrl === null || rawUrl === undefined) return rawUrl;
+  if (typeof rawUrl !== 'string') return rawUrl;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return trimmed;
+  const fileName = mobileExtractAssetFileName(trimmed);
+  if (!fileName) return trimmed;
+  // Mantieni intatti i preset statici nella root public (/hero-dnd-bg.jpg, ecc.) se riferiti direttamente
+  const isPresetRoot =
+    trimmed.startsWith('/') &&
+    !trimmed.startsWith('/api/assets/') &&
+    !trimmed.startsWith('/assets/') &&
+    SYSTEM_PRESET_ASSETS.some((p) => p.filename.toLowerCase() === fileName.toLowerCase());
+  if (isPresetRoot) return `/${fileName}`;
+  return `/api/assets/${fileName}`;
+}
+
+export async function mobileGetAssetManifest(): Promise<Array<{ name: string; size: number; createdAt: string }>> {
+  const records = await idbGetAllAssets();
+  return records.map((r) => ({
+    name: r.name,
+    size: r.size,
+    createdAt: r.createdAt,
+  }));
+}
+
+export async function mobileGetAssetDataUrlByName(fileName: string): Promise<string | null> {
+  if (!fileName) return null;
+  const cached = getAssetCacheEntry(fileName);
+  if (cached && cached.startsWith('data:')) return cached;
+  const records = await idbGetAllAssets();
+  const targetLow = fileName.toLowerCase();
+  const found = records.find((r) => r.name.toLowerCase() === targetLow);
+  return found?.dataUrl || null;
+}
+
+export async function mobileResolveDataUriForLive(rawUrl?: string | null): Promise<string | null> {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('data:')) return trimmed;
+  const fileName = mobileExtractAssetFileName(trimmed);
+  if (!fileName) return null;
+  return mobileGetAssetDataUrlByName(fileName);
+}
+
+

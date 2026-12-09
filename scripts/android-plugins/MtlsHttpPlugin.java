@@ -1,0 +1,328 @@
+package it.tessitoredicronache.app;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.security.KeyChain;
+import android.security.KeyChainAliasCallback;
+import android.util.Log;
+
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import org.json.JSONTokener;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.Socket;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.security.Principal;
+import java.security.PrivateKey;
+import java.security.cert.X509Certificate;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.KeyManager;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509ExtendedKeyManager;
+
+@CapacitorPlugin(name = "MtlsHttp")
+public class MtlsHttpPlugin extends Plugin {
+
+    private static final String TAG = "MtlsHttpPlugin";
+    public static final String PREFS_NAME = "tessitore_mtls_prefs";
+    public static final String PREF_ALIAS_KEY = "mtls_cert_alias";
+
+    private final ExecutorService executor = Executors.newCachedThreadPool();
+
+    public static String getSavedAlias(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String alias = prefs.getString(PREF_ALIAS_KEY, null);
+        return (alias != null && !alias.trim().isEmpty()) ? alias.trim() : null;
+    }
+
+    public static void saveAlias(Context context, String alias) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (alias == null || alias.trim().isEmpty()) {
+            prefs.edit().remove(PREF_ALIAS_KEY).apply();
+        } else {
+            prefs.edit().putString(PREF_ALIAS_KEY, alias.trim()).apply();
+        }
+    }
+
+    @PluginMethod
+    public void getSelectedAlias(PluginCall call) {
+        String alias = getSavedAlias(getContext());
+        JSObject res = new JSObject();
+        res.put("hasAlias", alias != null);
+        res.put("alias", alias != null ? alias : JSONObject.NULL);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void clearSelectedAlias(PluginCall call) {
+        saveAlias(getContext(), null);
+        JSObject res = new JSObject();
+        res.put("cleared", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void selectClientCertificate(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Activity Android non disponibile per selezionare il certificato.");
+            return;
+        }
+
+        String rawHost = call.getString("host", null);
+        Integer rawPort = call.getInt("port", -1);
+        String host = null;
+        int port = (rawPort != null && rawPort > 0) ? rawPort : -1;
+
+        if (rawHost != null && !rawHost.trim().isEmpty()) {
+            String trimmed = rawHost.trim();
+            if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                try {
+                    Uri uri = Uri.parse(trimmed);
+                    host = uri.getHost();
+                    if (port <= 0 && uri.getPort() > 0) {
+                        port = uri.getPort();
+                    }
+                } catch (Throwable ignored) {}
+            } else {
+                host = trimmed;
+            }
+        }
+
+        String preselected = getSavedAlias(getContext());
+        final String targetHost = host;
+        final int targetPort = port;
+
+        activity.runOnUiThread(() -> {
+            try {
+                KeyChain.choosePrivateKeyAlias(
+                    activity,
+                    new KeyChainAliasCallback() {
+                        @Override
+                        public void alias(String chosenAlias) {
+                            JSObject out = new JSObject();
+                            if (chosenAlias != null && !chosenAlias.trim().isEmpty()) {
+                                saveAlias(getContext(), chosenAlias);
+                                out.put("selected", true);
+                                out.put("alias", chosenAlias.trim());
+                            } else {
+                                out.put("selected", false);
+                                out.put("alias", JSONObject.NULL);
+                            }
+                            call.resolve(out);
+                        }
+                    },
+                    null,
+                    null,
+                    targetHost,
+                    targetPort,
+                    preselected
+                );
+            } catch (Throwable t) {
+                call.reject("Impossibile aprire il selettore certificati Android: " + t.getMessage(), t);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void request(PluginCall call) {
+        String urlStr = call.getString("url", "");
+        String method = call.getString("method", "GET");
+        JSObject headersObj = call.getObject("headers", new JSObject());
+        Object bodyRaw = call.getData().opt("data");
+        int timeoutMs = call.getInt("timeoutMs", 25000);
+
+        if (urlStr == null || urlStr.trim().isEmpty()) {
+            call.reject("URL mancante");
+            return;
+        }
+
+        final Context appContext = getContext().getApplicationContext();
+        final String savedAlias = getSavedAlias(appContext);
+
+        executor.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(urlStr.trim());
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod(method != null ? method.toUpperCase() : "GET");
+                conn.setConnectTimeout(timeoutMs);
+                conn.setReadTimeout(timeoutMs);
+                conn.setInstanceFollowRedirects(true);
+
+                if (conn instanceof HttpsURLConnection && savedAlias != null) {
+                    SSLContext sslContext = buildMtlsSslContext(appContext, savedAlias);
+                    ((HttpsURLConnection) conn).setSSLSocketFactory(sslContext.getSocketFactory());
+                }
+
+                if (headersObj != null) {
+                    Iterator<String> keys = headersObj.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        String v = headersObj.optString(k, null);
+                        if (k != null && v != null) {
+                            conn.setRequestProperty(k, v);
+                        }
+                    }
+                }
+
+                if (bodyRaw != null && bodyRaw != JSONObject.NULL) {
+                    String upper = conn.getRequestMethod();
+                    if ("POST".equals(upper) || "PUT".equals(upper) || "PATCH".equals(upper) || "DELETE".equals(upper)) {
+                        conn.setDoOutput(true);
+                        String bodyStr = (bodyRaw instanceof String) ? (String) bodyRaw : bodyRaw.toString();
+                        byte[] payload = bodyStr.getBytes(StandardCharsets.UTF_8);
+                        if (conn.getRequestProperty("Content-Type") == null) {
+                            conn.setRequestProperty("Content-Type", "application/json");
+                        }
+                        try (OutputStream os = conn.getOutputStream()) {
+                            os.write(payload);
+                            os.flush();
+                        }
+                    }
+                }
+
+                int status = conn.getResponseCode();
+                InputStream stream = (status >= 200 && status < 400)
+                    ? conn.getInputStream()
+                    : conn.getErrorStream();
+
+                String rawResponse = "";
+                if (stream != null) {
+                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                        StringBuilder sb = new StringBuilder();
+                        char[] buf = new char[4096];
+                        int n;
+                        while ((n = reader.read(buf)) != -1) {
+                            sb.append(buf, 0, n);
+                        }
+                        rawResponse = sb.toString();
+                    }
+                }
+
+                JSObject res = new JSObject();
+                res.put("status", status);
+
+                JSObject resHeaders = new JSObject();
+                for (Map.Entry<String, List<String>> entry : conn.getHeaderFields().entrySet()) {
+                    if (entry.getKey() != null && entry.getValue() != null && !entry.getValue().isEmpty()) {
+                        resHeaders.put(entry.getKey(), entry.getValue().get(0));
+                    }
+                }
+                res.put("headers", resHeaders);
+
+                Object parsedData = parseResponseData(rawResponse);
+                res.put("data", parsedData);
+                call.resolve(res);
+            } catch (Exception e) {
+                Log.e(TAG, "Errore richiesta mTLS verso " + urlStr, e);
+                call.reject("Errore connessione HTTPS/mTLS: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e);
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        });
+    }
+
+    private Object parseResponseData(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return JSONObject.NULL;
+        }
+        String trimmed = raw.trim();
+        try {
+            Object tok = new JSONTokener(trimmed).nextValue();
+            if (tok instanceof JSONObject) {
+                return JSObject.fromJSONObject((JSONObject) tok);
+            }
+            if (tok instanceof JSONArray) {
+                return new JSArray(trimmed);
+            }
+        } catch (JSONException ignored) {}
+        return raw;
+    }
+
+    private SSLContext buildMtlsSslContext(final Context context, final String alias) throws Exception {
+        final PrivateKey privateKey = KeyChain.getPrivateKey(context, alias);
+        final X509Certificate[] certChain = KeyChain.getCertificateChain(context, alias);
+        if (privateKey == null || certChain == null || certChain.length == 0) {
+            throw new IllegalStateException("Certificato mTLS '" + alias + "' non accessibile o rimosso dal dispositivo.");
+        }
+
+        X509ExtendedKeyManager keyManager = new X509ExtendedKeyManager() {
+            @Override
+            public String[] getClientAliases(String keyType, Principal[] issuers) {
+                return new String[] { alias };
+            }
+
+            @Override
+            public String chooseClientAlias(String[] keyType, Principal[] issuers, Socket socket) {
+                return alias;
+            }
+
+            @Override
+            public String chooseEngineClientAlias(String[] keyType, Principal[] issuers, SSLEngine engine) {
+                return alias;
+            }
+
+            @Override
+            public String[] getServerAliases(String keyType, Principal[] issuers) {
+                return null;
+            }
+
+            @Override
+            public String chooseServerAlias(String keyType, Principal[] issuers, Socket socket) {
+                return null;
+            }
+
+            @Override
+            public String chooseEngineServerAlias(String[] keyType, Principal[] issuers, SSLEngine engine) {
+                return null;
+            }
+
+            @Override
+            public X509Certificate[] getCertificateChain(String requestedAlias) {
+                return alias.equals(requestedAlias) ? certChain : null;
+            }
+
+            @Override
+            public PrivateKey getPrivateKey(String requestedAlias) {
+                return alias.equals(requestedAlias) ? privateKey : null;
+            }
+        };
+
+        TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        tmf.init((KeyStore) null);
+        TrustManager[] trustManagers = tmf.getTrustManagers();
+
+        SSLContext sslContext = SSLContext.getInstance("TLS");
+        sslContext.init(new KeyManager[] { keyManager }, trustManagers, null);
+        return sslContext;
+    }
+}

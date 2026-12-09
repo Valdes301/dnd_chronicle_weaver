@@ -15,6 +15,7 @@ import {
   type MobileSystemJsonOverrides,
 } from './mobile-compendium';
 import {
+  mobileCanonicalizeAssetUrl,
   mobileDeleteAssetByUrlOrName,
   mobileListAssetsAction,
   resolveCachedMobileAsset,
@@ -97,7 +98,7 @@ export type MobileTableName =
   | 'Device'
   | 'PlayerMessage';
 
-const ALL_TABLES: MobileTableName[] = [
+export const ALL_TABLES: MobileTableName[] = [
   'Campaign',
   'StoryArc',
   'Session',
@@ -459,7 +460,7 @@ function createEmptyStore(): TableStoreMap {
   return map;
 }
 
-function ensureSystemSeeds(store: TableStoreMap): MobileTableName[] {
+export function ensureSystemSeeds(store: TableStoreMap): MobileTableName[] {
   const dirty: MobileTableName[] = [];
   const now = new Date().toISOString();
 
@@ -4233,5 +4234,314 @@ export async function mobileAssignQuestXpToCharacters(campaignId: string, awards
   await persist('PlayerCharacter');
   const updatedPcs = db.PlayerCharacter.filter((p) => p.campaignId === campaignId);
   return actionResponse(updatedPcs);
+}
+
+// ============================================================
+// SERVER <-> MOBILE MASTER SYNC HELPERS (LWW + PUSH/PULL)
+// ============================================================
+const MOBILE_SYNC_TABLES: MobileTableName[] = [
+  'Campaign',
+  'StoryArc',
+  'Session',
+  'MagicItem',
+  'Monster',
+  'SessionLoot',
+  'Reward',
+  'CharacterEvent',
+  'PlayerCharacter',
+  'CharacterBackpackItem',
+  'CustomSpell',
+  'CustomSkill',
+  'PossessedItems',
+  'LetterPreset',
+  'Shop',
+  'WorldLocation',
+  'Npc',
+  'Combat',
+  'HomebrewRule',
+  'LoreEntry',
+  'LoreVersion',
+  'SystemPrompt',
+  'Device',
+  'PlayerMessage',
+  'AppSetting',
+  'SystemSetting',
+];
+
+function isSensitiveSyncSettingKey(key: string): boolean {
+  const low = String(key || '').trim().toLowerCase();
+  if (!low) return true;
+  if (low === 'gemini_api_key' || low === 'sync_master_secret') return true;
+  if (low.startsWith('api_key_override_')) return true;
+  if (low.startsWith('__sys_json:')) return true;
+  return false;
+}
+
+function canonicalizeSyncRow(table: MobileTableName, row: Record<string, any>): Record<string, any> {
+  const copy: Record<string, any> = { ...row };
+  if ('imageUrl' in copy && typeof copy.imageUrl === 'string') {
+    copy.imageUrl = mobileCanonicalizeAssetUrl(copy.imageUrl);
+  }
+  if ('thumbnailUrl' in copy && typeof copy.thumbnailUrl === 'string') {
+    copy.thumbnailUrl = mobileCanonicalizeAssetUrl(copy.thumbnailUrl);
+  }
+  if (table === 'PlayerCharacter' && typeof copy.sheetData === 'string' && copy.sheetData.trim()) {
+    try {
+      const parsed = JSON.parse(copy.sheetData);
+      if (parsed && typeof parsed === 'object' && parsed.appearance?.portraitUrl) {
+        const canon = mobileCanonicalizeAssetUrl(parsed.appearance.portraitUrl);
+        if (canon && canon !== parsed.appearance.portraitUrl) {
+          parsed.appearance.portraitUrl = canon;
+          copy.sheetData = JSON.stringify(parsed);
+        }
+      }
+    } catch {}
+  }
+  if (table === 'Npc' && typeof copy.details === 'string' && copy.details.trim()) {
+    try {
+      const parsed = JSON.parse(copy.details);
+      if (parsed && typeof parsed === 'object' && parsed.imageUrl) {
+        const canon = mobileCanonicalizeAssetUrl(parsed.imageUrl);
+        if (canon && canon !== parsed.imageUrl) {
+          parsed.imageUrl = canon;
+          copy.details = JSON.stringify(parsed);
+        }
+      }
+    } catch {}
+  }
+  return copy;
+}
+
+function parseRowTimestampMs(row: any): number {
+  if (!row || typeof row !== 'object') return 0;
+  const candidate = row.updatedAt || row.last_active || row.createdAt || row.updated_at || row.created_at;
+  if (!candidate) return 0;
+  const ms = Date.parse(String(candidate));
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+export async function mobileExportSyncPayload(): Promise<Record<string, any[]>> {
+  const db = await getMobileDb();
+  const out: Record<string, any[]> = {};
+  for (const table of MOBILE_SYNC_TABLES) {
+    const rows = Array.isArray(db[table]) ? db[table] : [];
+    if (table === 'AppSetting' || table === 'SystemSetting') {
+      out[table] = rows.filter((r) => r?.key && !isSensitiveSyncSettingKey(String(r.key)));
+    } else {
+      out[table] = rows.map((r) => canonicalizeSyncRow(table, r));
+    }
+  }
+  return out;
+}
+
+export async function mobileApplyServerSyncPayload(
+  incomingTables: Record<string, any[]>,
+  mode: 'pull_overwrite' | 'merge' = 'merge'
+): Promise<{
+  inserted: number;
+  updated: number;
+  keptLocal: number;
+  relinkedCount: number;
+}> {
+  const db = await getMobileDb();
+  let inserted = 0;
+  let updated = 0;
+  let keptLocal = 0;
+  const dirty = new Set<MobileTableName>();
+
+  for (const table of MOBILE_SYNC_TABLES) {
+    const incomingRaw = incomingTables?.[table];
+    if (!Array.isArray(incomingRaw)) continue;
+
+    const cleanIncoming = incomingRaw
+      .filter((r) => r && typeof r === 'object')
+      .map((r) => canonicalizeSyncRow(table, r));
+
+    if (table === 'AppSetting' || table === 'SystemSetting') {
+      const preserved = (db[table] || []).filter((r) => r?.key && isSensitiveSyncSettingKey(String(r.key)));
+      if (mode === 'pull_overwrite') {
+        const incomingSafe = cleanIncoming.filter((r) => r?.key && !isSensitiveSyncSettingKey(String(r.key)));
+        db[table] = [...preserved, ...incomingSafe];
+        inserted += incomingSafe.length;
+        dirty.add(table);
+      } else {
+        const current = [...(db[table] || [])];
+        for (const row of cleanIncoming) {
+          const key = String(row.key || '').trim();
+          if (!key || isSensitiveSyncSettingKey(key)) continue;
+          const idx = current.findIndex((r) => r.key === key);
+          if (idx === -1) {
+            current.push(row);
+            inserted++;
+          } else if (parseRowTimestampMs(row) >= parseRowTimestampMs(current[idx])) {
+            current[idx] = row;
+            updated++;
+          } else {
+            keptLocal++;
+          }
+        }
+        db[table] = current;
+        dirty.add(table);
+      }
+      continue;
+    }
+
+    if (table === 'SystemPrompt') {
+      if (mode === 'pull_overwrite') {
+        db.SystemPrompt = cleanIncoming;
+        updated += cleanIncoming.length;
+        dirty.add('SystemPrompt');
+      } else {
+        const current = [...(db.SystemPrompt || [])];
+        for (const row of cleanIncoming) {
+          if (!row.slug) continue;
+          const idx = current.findIndex((r) => r.slug === row.slug);
+          if (idx === -1) {
+            current.push(row);
+            inserted++;
+          } else if (parseRowTimestampMs(row) > parseRowTimestampMs(current[idx])) {
+            current[idx] = row;
+            updated++;
+          } else {
+            keptLocal++;
+          }
+        }
+        db.SystemPrompt = current;
+        dirty.add('SystemPrompt');
+      }
+      continue;
+    }
+
+    if (table === 'SessionLoot') {
+      if (mode === 'pull_overwrite') {
+        db.SessionLoot = cleanIncoming;
+        inserted += cleanIncoming.length;
+      } else {
+        const current = [...(db.SessionLoot || [])];
+        const existingKeys = new Set(current.map((r) => `${r.sessionId}::${r.entityId}`));
+        for (const row of cleanIncoming) {
+          if (!row.sessionId || !row.entityId) continue;
+          const key = `${row.sessionId}::${row.entityId}`;
+          if (!existingKeys.has(key)) {
+            current.push(row);
+            existingKeys.add(key);
+            inserted++;
+          }
+        }
+        db.SessionLoot = current;
+      }
+      dirty.add('SessionLoot');
+      continue;
+    }
+
+    if (table === 'PossessedItems') {
+      if (mode === 'pull_overwrite') {
+        db.PossessedItems = cleanIncoming;
+        inserted += cleanIncoming.length;
+      } else {
+        const current = [...(db.PossessedItems || [])];
+        const existingKeys = new Set(current.map((r) => `${r.campaignId}::${r.itemName}`));
+        for (const row of cleanIncoming) {
+          if (!row.campaignId || !row.itemName) continue;
+          const key = `${row.campaignId}::${row.itemName}`;
+          if (!existingKeys.has(key)) {
+            current.push(row);
+            existingKeys.add(key);
+            inserted++;
+          }
+        }
+        db.PossessedItems = current;
+      }
+      dirty.add('PossessedItems');
+      continue;
+    }
+
+    if (mode === 'pull_overwrite' && table !== 'Device') {
+      db[table] = cleanIncoming;
+      inserted += cleanIncoming.length;
+      dirty.add(table);
+      continue;
+    }
+
+    // LWW Merge (anche per Device in entrambe le modalità per non perdere l'identità Master locale)
+    const hasUniqueNameScope =
+      table === 'MagicItem' ||
+      table === 'Monster' ||
+      table === 'CustomSpell' ||
+      table === 'CustomSkill';
+
+    const current = [...(db[table] || [])];
+    for (const row of cleanIncoming) {
+      if (!row.id) continue;
+      let idx = current.findIndex((r) => r.id === row.id);
+      if (idx === -1 && hasUniqueNameScope && row.name && row.campaignId) {
+        const nameLow = String(row.name).trim().toLowerCase();
+        idx = current.findIndex(
+          (r) => String(r.name || '').trim().toLowerCase() === nameLow && r.campaignId === row.campaignId
+        );
+      }
+      if (idx === -1) {
+        current.push(row);
+        inserted++;
+      } else {
+        const incomingTs = parseRowTimestampMs(row);
+        const localTs = parseRowTimestampMs(current[idx]);
+        if (incomingTs >= localTs) {
+          current[idx] = { ...current[idx], ...row, id: current[idx].id };
+          updated++;
+        } else {
+          keptLocal++;
+        }
+      }
+    }
+    db[table] = current;
+    dirty.add(table);
+  }
+
+  ensureSystemSeeds(db);
+
+  // Preserva sempre il dispositivo locale in modalità Master se è stato scelto Master su questo dispositivo Android
+  if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    const devId = localStorage.getItem('dnd_device_id');
+    const devName = localStorage.getItem('dnd_device_name') || 'Master Android';
+    const localWasPlayer = localStorage.getItem('dnd_master_is_player_mode') === 'true';
+    if (devId && !localWasPlayer) {
+      const now = new Date().toISOString();
+      const existingDev = db.Device.find((d) => d.id === devId);
+      if (existingDev) {
+        existingDev.mode = 'master';
+        existingDev.is_blocked = 0;
+        existingDev.last_active = now;
+      } else {
+        db.Device.push({
+          id: devId,
+          name: devName,
+          mode: 'master',
+          blocked_views: '[]',
+          blocked_npcs: '[]',
+          blocked_locations: '[]',
+          is_blocked: 0,
+          last_active: now,
+          campaignId: db.Campaign.find((c) => c.id !== 'system')?.id || null,
+          ip_address: 'locale',
+          network_name: 'Master Mobile',
+          userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'Capacitor',
+          use_custom_views: 0,
+        });
+      }
+      dirty.add('Device');
+    }
+  }
+
+  if (dirty.size > 0) {
+    await persist(Array.from(dirty));
+  }
+  const relinkRes = await mobileRelinkImages();
+  return {
+    inserted,
+    updated,
+    keptLocal,
+    relinkedCount: relinkRes?.data?.relinkedCount || 0,
+  };
 }
 

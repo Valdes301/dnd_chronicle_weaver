@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import db from '@/lib/db';
 import { getSystemSettings } from '@/lib/actions/system';
 import { getResolvedCompendia } from '@/lib/compendium-data';
+import { buildCorsHeaders, handleCorsOptions } from '@/lib/sync/server-cors';
 import type {
   Campaign,
   CampaignWithRelations,
@@ -140,14 +141,16 @@ async function loadBootstrapData(activeCampaignId?: string, deviceId?: string) {
             .prepare('SELECT * FROM PlayerCharacter WHERE campaignId = ? ORDER BY name ASC')
             .all(activeCampaignData.id) as PlayerCharacter[])
         : [];
-      if (deviceId && playerCharacters.length > 0) {
+      let callerIsMaster = !deviceId;
+      if (deviceId) {
         try {
           const callerDevice = db
             .prepare('SELECT id, mode, character_name, assigned_pc_id FROM Device WHERE id = ?')
             .get(deviceId) as
             | { id: string; mode?: string | null; character_name?: string | null; assigned_pc_id?: string | null }
             | undefined;
-          if (callerDevice && callerDevice.mode !== 'master') {
+          callerIsMaster = Boolean(callerDevice && callerDevice.mode === 'master');
+          if (callerDevice && callerDevice.mode !== 'master' && playerCharacters.length > 0) {
             const devCharLower = (callerDevice.character_name || '').trim().toLowerCase();
             playerCharacters = playerCharacters.filter((pc) => {
               if (callerDevice.assigned_pc_id && pc.id === callerDevice.assigned_pc_id) return true;
@@ -157,8 +160,13 @@ async function loadBootstrapData(activeCampaignId?: string, deviceId?: string) {
               }
               return false;
             });
+          } else if (!callerDevice) {
+            callerIsMaster = false;
+            playerCharacters = [];
           }
-        } catch {}
+        } catch {
+          callerIsMaster = false;
+        }
       }
       let backpackItems: CharacterBackpackItem[] = [];
       if (activeCampaignData && playerCharacters.length > 0) {
@@ -223,6 +231,7 @@ async function loadBootstrapData(activeCampaignId?: string, deviceId?: string) {
       }
 
       return {
+        callerIsMaster,
         campaigns,
         activeCampaign: activeCampaignData || null,
         activeArc: activeArc || null,
@@ -251,6 +260,7 @@ async function loadBootstrapData(activeCampaignId?: string, deviceId?: string) {
   }
 
   return {
+    callerIsMaster: !deviceId,
     campaigns: [],
     activeCampaign: null,
     activeArc: null,
@@ -272,7 +282,40 @@ async function loadBootstrapData(activeCampaignId?: string, deviceId?: string) {
   };
 }
 
+export async function OPTIONS(req: NextRequest) {
+  return handleCorsOptions(req, 'GET, OPTIONS');
+}
+
+function sanitizeDbSettingsForBootstrap(
+  rawSettings: Record<string, string>,
+  callerIsMaster: boolean
+): Record<string, string> {
+  const clean: Record<string, string> = {};
+  for (const [key, val] of Object.entries(rawSettings || {})) {
+    const low = key.toLowerCase();
+    if (
+      low === 'sync_master_secret' ||
+      low === 'gemini_api_key' ||
+      low.startsWith('api_key_override_')
+    ) {
+      continue;
+    }
+    if (
+      !callerIsMaster &&
+      (low === 'master_pin_hash' ||
+        low === 'master_password_hash' ||
+        low === 'server_local_url' ||
+        low === 'server_external_url')
+    ) {
+      continue;
+    }
+    clean[key] = val;
+  }
+  return clean;
+}
+
 export async function GET(req: NextRequest) {
+  const headers = buildCorsHeaders(req, 'GET, OPTIONS');
   try {
     const campaignId = req.nextUrl.searchParams.get('campaignId') || undefined;
     const deviceId =
@@ -280,7 +323,7 @@ export async function GET(req: NextRequest) {
       req.headers.get('x-device-id') ||
       undefined;
     const raw = await loadBootstrapData(campaignId, deviceId);
-    const dbSettings = await getSystemSettings();
+    const dbSettings = sanitizeDbSettingsForBootstrap(await getSystemSettings(), Boolean(raw.callerIsMaster));
 
     const compendia = getResolvedCompendia({
       createdItems: raw.magicItems,
@@ -305,34 +348,37 @@ export async function GET(req: NextRequest) {
         }
       : null;
 
-    return NextResponse.json({
-      success: true,
-      data: {
-        campaigns: raw.campaigns,
-        activeCampaign,
-        sessions: raw.sessions ?? [],
-        backpackItems: raw.backpackItems ?? [],
-        possessedItems: raw.possessedItems,
-        letterPresets: raw.letterPresets,
-        shops: raw.shops,
-        worldLocations: raw.worldLocations,
-        npcs: raw.npcs,
-        combats: raw.combats,
-        customSpells: raw.customSpells,
-        customSkills: raw.customSkills,
-        dbSettings,
-        dbMagicItems: compendia.dbMagicItems,
-        dbMonsters: compendia.dbMonsters,
-        dbSpells: compendia.dbSpells,
-        allArmor: compendia.allArmor,
-        allWeapons: compendia.allWeapons,
-        magicArmor: compendia.magicArmor,
-        magicWeapons: compendia.magicWeapons,
-        skills: compendia.skills,
-        allItems: compendia.allItems,
+    return NextResponse.json(
+      {
+        success: true,
+        data: {
+          campaigns: raw.campaigns,
+          activeCampaign,
+          sessions: raw.sessions ?? [],
+          backpackItems: raw.backpackItems ?? [],
+          possessedItems: raw.possessedItems,
+          letterPresets: raw.letterPresets,
+          shops: raw.shops,
+          worldLocations: raw.worldLocations,
+          npcs: raw.npcs,
+          combats: raw.combats,
+          customSpells: raw.customSpells,
+          customSkills: raw.customSkills,
+          dbSettings,
+          dbMagicItems: compendia.dbMagicItems,
+          dbMonsters: compendia.dbMonsters,
+          dbSpells: compendia.dbSpells,
+          allArmor: compendia.allArmor,
+          allWeapons: compendia.allWeapons,
+          magicArmor: compendia.magicArmor,
+          magicWeapons: compendia.magicWeapons,
+          skills: compendia.skills,
+          allItems: compendia.allItems,
+        },
+        error: null,
       },
-      error: null,
-    });
+      { headers }
+    );
   } catch (err: any) {
     return NextResponse.json(
       {
@@ -340,7 +386,7 @@ export async function GET(req: NextRequest) {
         data: null,
         error: err?.message || 'Errore durante il caricamento iniziale della campagna.',
       },
-      { status: 500 }
+      { status: 500, headers }
     );
   }
 }

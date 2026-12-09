@@ -8,9 +8,38 @@ import * as importerActions from '@/lib/actions/importer';
 import * as resetActions from '@/lib/actions/system-reset';
 import * as assetActions from '@/lib/actions/assets';
 import { parsePdfAction as standaloneParsePdfAction } from '@/lib/pdf-actions';
+import { buildCorsHeaders, handleCorsOptions } from '@/lib/sync/server-cors';
+import { extractSyncTokenFromHeaders, verifySyncToken } from '@/lib/sync/server-sync';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
+
+const HOST_ONLY_ACTIONS = new Set([
+  'getSyncPairingInfoAction',
+  'regenerateSyncTokenAction',
+  'getServerNetworkConfigAction',
+  'saveServerNetworkConfigAction',
+]);
+
+function isTrustedSameOriginHostRequest(req: NextRequest): boolean {
+  const origin = req.headers.get('origin')?.trim();
+  const host = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '').trim();
+  if (!origin) return true;
+  if (
+    origin === 'https://localhost' ||
+    origin === 'capacitor://localhost' ||
+    origin === 'ionic://localhost'
+  ) {
+    return false;
+  }
+  try {
+    const parsedOrigin = new URL(origin);
+    if (!host) return false;
+    return parsedOrigin.host.toLowerCase() === host.toLowerCase();
+  } catch {
+    return false;
+  }
+}
 
 const ACTION_REGISTRY: Record<string, (...args: any[]) => Promise<any>> = {
   // Reset
@@ -64,6 +93,10 @@ const ACTION_REGISTRY: Record<string, (...args: any[]) => Promise<any>> = {
   restoreBackupData: systemActions.restoreBackupData,
   getSystemStatus: systemActions.getSystemStatus,
   reorderModelsAction: systemActions.reorderModelsAction,
+  getSyncPairingInfoAction: systemActions.getSyncPairingInfoAction,
+  regenerateSyncTokenAction: systemActions.regenerateSyncTokenAction,
+  getServerNetworkConfigAction: systemActions.getServerNetworkConfigAction,
+  saveServerNetworkConfigAction: systemActions.saveServerNetworkConfigAction,
 
   // Assets
   listAssetFilesAction: assetActions.listAssetFilesAction,
@@ -206,7 +239,12 @@ const ACTION_REGISTRY: Record<string, (...args: any[]) => Promise<any>> = {
   analyzeManualQuestAction: importerActions.analyzeManualQuestAction,
 };
 
+export async function OPTIONS(req: NextRequest) {
+  return handleCorsOptions(req, 'POST, OPTIONS');
+}
+
 export async function POST(req: NextRequest) {
+  const headers = buildCorsHeaders(req, 'POST, OPTIONS');
   try {
     const body = await req.json();
     const actionName = typeof body?.action === 'string' ? body.action.trim() : '';
@@ -215,18 +253,29 @@ export async function POST(req: NextRequest) {
     if (!actionName || !Object.prototype.hasOwnProperty.call(ACTION_REGISTRY, actionName)) {
       return NextResponse.json(
         { ok: false, error: `Azione server "${actionName || 'sconosciuta'}" non registrata.` },
-        { status: 400 }
+        { status: 400, headers }
       );
+    }
+
+    if (HOST_ONLY_ACTIONS.has(actionName)) {
+      const hasValidSyncToken = verifySyncToken(extractSyncTokenFromHeaders(req.headers));
+      const sameOrigin = isTrustedSameOriginHostRequest(req);
+      if (!sameOrigin && !hasValidSyncToken) {
+        return NextResponse.json(
+          { ok: false, error: 'Operazione riservata al pannello locale del Server Host.' },
+          { status: 403, headers }
+        );
+      }
     }
 
     const handler = ACTION_REGISTRY[actionName];
     const result = await handler(...args);
 
-    return NextResponse.json({ ok: true, result });
+    return NextResponse.json({ ok: true, result }, { headers });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || 'Errore interno esecuzione azione.' },
-      { status: 500 }
+      { status: 500, headers }
     );
   }
 }
