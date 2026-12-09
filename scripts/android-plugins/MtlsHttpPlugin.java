@@ -145,7 +145,7 @@ public class MtlsHttpPlugin extends Plugin {
                     preselected
                 );
             } catch (Throwable t) {
-                call.reject("Impossibile aprire il selettore certificati Android: " + t.getMessage(), t);
+                call.reject("Impossibile aprire il selettore certificati Android: " + t.getMessage());
             }
         });
     }
@@ -242,7 +242,7 @@ public class MtlsHttpPlugin extends Plugin {
                 call.resolve(res);
             } catch (Exception e) {
                 Log.e(TAG, "Errore richiesta mTLS verso " + urlStr, e);
-                call.reject("Errore connessione HTTPS/mTLS: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e);
+                call.reject("Errore connessione HTTPS/mTLS: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
             } finally {
                 if (conn != null) {
                     conn.disconnect();
@@ -301,7 +301,6 @@ public class MtlsHttpPlugin extends Plugin {
                 return null;
             }
 
-            @Override
             public String chooseEngineServerAlias(String[] keyType, Principal[] issuers, SSLEngine engine) {
                 return null;
             }
