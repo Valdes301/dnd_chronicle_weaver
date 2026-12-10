@@ -297,6 +297,21 @@ db.exec(`
         FOREIGN KEY (campaignId) REFERENCES Campaign (id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS CampaignMap (
+        id TEXT PRIMARY KEY,
+        campaignId TEXT NOT NULL,
+        sessionId TEXT,
+        title TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'Dungeon',
+        width INTEGER NOT NULL DEFAULT 1600,
+        height INTEGER NOT NULL DEFAULT 1120,
+        projectData TEXT NOT NULL,
+        thumbnailDataUrl TEXT,
+        createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (campaignId) REFERENCES Campaign (id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS Npc (
         id TEXT PRIMARY KEY,
         campaignId TEXT NOT NULL,
@@ -461,6 +476,7 @@ db.exec(`
     CREATE INDEX IF NOT EXISTS idx_customskill_campaign ON CustomSkill (campaignId);
     CREATE INDEX IF NOT EXISTS idx_shop_campaign ON Shop (campaignId);
     CREATE INDEX IF NOT EXISTS idx_worldloc_campaign ON WorldLocation (campaignId);
+    CREATE INDEX IF NOT EXISTS idx_campaignmap_campaign ON CampaignMap (campaignId, updatedAt DESC);
     CREATE INDEX IF NOT EXISTS idx_npc_campaign ON Npc (campaignId);
     CREATE INDEX IF NOT EXISTS idx_combat_campaign ON Combat (campaignId);
     CREATE INDEX IF NOT EXISTS idx_homebrew_campaign ON HomebrewRule (campaignId, isActive);
@@ -566,6 +582,7 @@ const migrations = [
     { table: 'Device', column: 'assigned_pc_id', type: 'TEXT' },
     { table: 'PlayerMessage', column: 'senderDeviceId', type: 'TEXT' },
     { table: 'PlayerMessage', column: 'senderRole', type: "TEXT DEFAULT 'master'" },
+    { table: 'CampaignMap', column: 'sessionId', type: 'TEXT' },
 ];
 
 for (const m of migrations) {
@@ -595,6 +612,7 @@ try {
         CREATE INDEX IF NOT EXISTS idx_characterevent_char ON CharacterEvent (characterId, characterType, order_index);
         CREATE INDEX IF NOT EXISTS idx_lore_chronology ON LoreEntry (campaignId, chronology_order);
         CREATE INDEX IF NOT EXISTS idx_playermessage_sender ON PlayerMessage (campaignId, senderDeviceId, createdAt DESC);
+        CREATE INDEX IF NOT EXISTS idx_campaignmap_session ON CampaignMap (sessionId, updatedAt DESC);
     `);
 } catch (e) {
     console.error(`[DB Index Error] Errore nella creazione degli indici post-migrazione:`, e);

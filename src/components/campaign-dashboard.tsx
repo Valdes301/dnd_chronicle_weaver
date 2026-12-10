@@ -348,6 +348,7 @@ export function CampaignDashboard({
 
       {/* Cronologia delle Sessioni / Cronache */}
       <SessionTimeline 
+        campaignId={campaign.id}
         sessions={sessions} 
         onImportSession={onImportSession}
         onUpdateSessionTitle={onUpdateSessionTitle}

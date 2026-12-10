@@ -17,9 +17,21 @@ import {
   SelectedLocationConfig, 
   SelectedPreviousQuestLink,
   NpcQuestRole,
-  ItemQuestRole
+  ItemQuestRole,
+  CampaignMap
 } from '@/lib/types';
-import { generateGranularQuestAction, createSession, saveNpc, saveMagicItem, saveMonster, saveLoreEntry, analyzeManualQuestAction } from '@/lib/platform/client-actions';
+import {
+  generateGranularQuestAction,
+  createSession,
+  saveNpc,
+  saveMagicItem,
+  saveMonster,
+  saveLoreEntry,
+  analyzeManualQuestAction,
+  linkCampaignMapToSessionAction,
+  quickSaveRewardAction,
+} from '@/lib/platform/client-actions';
+import { StoryMapsPanel } from '@/components/story-maps-panel';
 import { PartyXpManager } from '@/components/dnd/party-xp-manager';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -62,7 +74,10 @@ import {
   Skull,
   Search,
   PenTool,
-  Cpu
+  Cpu,
+  Plus,
+  Sword,
+  Trash2
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { MarkdownRenderer } from '@/components/ui/markdown-renderer';
@@ -235,6 +250,17 @@ export function GranularQuestCreator({
   const [editingEntityIdx, setEditingEntityIdx] = useState<number | null>(null);
   const [editEntityNameVal, setEditEntityNameVal] = useState('');
   const [editEntityDescVal, setEditEntityDescVal] = useState('');
+
+  // Linked Story Maps, Rewards & Custom Items saved alongside the Quest
+  const [savedSessionId, setSavedSessionId] = useState<string | null>(null);
+  const [questMaps, setQuestMaps] = useState<CampaignMap[]>([]);
+  const [questRewards, setQuestRewards] = useState<Array<{ id: string; name: string; description: string; savedToDb?: boolean }>>([]);
+  const [newRewardName, setNewRewardName] = useState('');
+  const [newRewardDesc, setNewRewardDesc] = useState('');
+  const [questManualItems, setQuestManualItems] = useState<Array<{ id: string; name: string; type: string; rarity: string; description: string; savedToDb?: boolean }>>([]);
+  const [newItemName, setNewItemName] = useState('');
+  const [newItemRarity, setNewItemRarity] = useState('Comune');
+  const [newItemDesc, setNewItemDesc] = useState('');
 
   // Helper counts
   const pcsCount = selectedPcs.length;
@@ -542,6 +568,7 @@ export function GranularQuestCreator({
       setGenerationLogs(mergedLogs);
 
       if (response.ok && res.success && res.data?.sessionOutline) {
+        setSavedSessionId(null);
         setGeneratedTitle(res.data.titleProposal || questTitleProposal || 'Nuova Quest');
         setGeneratedStory(res.data.sessionOutline || '');
         setGeneratedXp(res.data.xpAward || 300);
@@ -612,6 +639,7 @@ export function GranularQuestCreator({
       const res = await analyzeManualQuestAction(campaign.id, manualQuestText, selectedAiModel);
       
       if (res.success && res.data) {
+        setSavedSessionId(null);
         setGeneratedTitle(questTitleProposal || 'Quest Manuale Analizzata');
         setGeneratedStory(manualQuestText); // Keep the user's text as the story
         setGeneratedXp(res.data.xpAward || 300);
@@ -727,6 +755,7 @@ export function GranularQuestCreator({
         const stats = entity.stats || {};
         const itemData = {
           campaignId: campaign.id,
+          sessionId: savedSessionId || undefined,
           name: entity.name,
           type: stats.itemType || 'Oggetto Meraviglioso',
           rarity: stats.rarity || 'Non Comune',
@@ -802,30 +831,161 @@ export function GranularQuestCreator({
     }
   };
 
-  // Save Session into Campaign
+  const handlePrepareManualDraft = () => {
+    if (!manualQuestText.trim()) {
+      toast({ variant: 'destructive', title: 'Testo mancante', description: 'Scrivi prima il testo della tua storia.' });
+      return;
+    }
+    setSavedSessionId(null);
+    setGeneratedTitle(questTitleProposal.trim() || 'Nuova Storia');
+    setGeneratedStory(manualQuestText);
+    setGeneratedXp(generatedXp || 300);
+    setXpDetails(null);
+    setTimeout(() => {
+      outputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 120);
+  };
+
+  const handleAddQuestReward = async () => {
+    const name = newRewardName.trim();
+    const description = newRewardDesc.trim() || 'Ricompensa speciale della storia.';
+    if (!name) return;
+    if (savedSessionId) {
+      const res = await quickSaveRewardAction(campaign.id, name, description, savedSessionId);
+      if (res.success) {
+        setQuestRewards(prev => [...prev, { id: (res as any).data?.id || `rw-${Date.now()}`, name, description, savedToDb: true }]);
+        setNewRewardName('');
+        setNewRewardDesc('');
+        toast({ title: 'Premio aggiunto alla storia!' });
+      }
+      return;
+    }
+    setQuestRewards(prev => [...prev, { id: `rw-${Date.now()}`, name, description, savedToDb: false }]);
+    setNewRewardName('');
+    setNewRewardDesc('');
+  };
+
+  const handleAddQuestManualItem = async () => {
+    const name = newItemName.trim();
+    const description = newItemDesc.trim() || 'Oggetto rinvenuto durante la quest.';
+    if (!name) return;
+    if (savedSessionId) {
+      const res = await saveMagicItem({
+        campaignId: campaign.id,
+        sessionId: savedSessionId,
+        name,
+        type: 'Oggetto Quest',
+        rarity: newItemRarity,
+        attunement: 'No',
+        description,
+        cost: 'N/D',
+        damage: '',
+        techType: 'none',
+      });
+      if (res.success) {
+        setQuestManualItems(prev => [...prev, { id: `it-${Date.now()}`, name, type: 'Oggetto Quest', rarity: newItemRarity, description, savedToDb: true }]);
+        setNewItemName('');
+        setNewItemDesc('');
+        toast({ title: 'Oggetto aggiunto alla campagna!' });
+      }
+      return;
+    }
+    setQuestManualItems(prev => [...prev, { id: `it-${Date.now()}`, name, type: 'Oggetto Quest', rarity: newItemRarity, description, savedToDb: false }]);
+    setNewItemName('');
+    setNewItemDesc('');
+  };
+
+  // Save Session into Campaign together with linked Maps, Rewards & Items
   const handleSaveAsSession = async () => {
     if (!generatedStory) return;
     setIsSavingSession(true);
     try {
-      const highestNum = (campaign.sessions || []).reduce((max, s) => Math.max(max, s.session_number || 0), 0);
-      const sessionData: Partial<Session> = {
-        campaignId: campaign.id,
-        session_number: highestNum + 1,
-        title: generatedTitle || `Sessione ${highestNum + 1}`,
-        notes: generatedStory,
-        xp_award: generatedXp || 300,
-        source: 'generated',
-        is_read: false,
-        is_archived: false,
-      };
+      let targetSessionId = savedSessionId;
 
-      const res = await createSession(sessionData);
-      if (res.data) {
-        toast({ title: 'Quest salvata ufficialmente nelle Cronache della campagna!' });
-        // if (onQuestSaved) onQuestSaved(res.data as Session); // Rimosso per non navigare via automaticamente
-      } else {
-        throw new Error(res.error || 'Impossibile salvare la sessione');
+      if (!targetSessionId) {
+        const highestNum = (campaign.sessions || []).reduce((max, s) => Math.max(max, s.session_number || 0), 0);
+        const sessionData: Partial<Session> = {
+          campaignId: campaign.id,
+          session_number: highestNum + 1,
+          title: generatedTitle || `Sessione ${highestNum + 1}`,
+          notes: generatedStory,
+          xp_award: generatedXp || 300,
+          source: creatorMode === 'manual' ? 'imported' : 'generated',
+          is_read: false,
+          is_archived: false,
+        };
+
+        const res = await createSession(sessionData);
+        if (!res.data?.id) {
+          throw new Error(res.error || 'Impossibile salvare la sessione');
+        }
+        targetSessionId = res.data.id;
+        setSavedSessionId(targetSessionId);
       }
+
+      // Link all maps created/attached in this quest sheet
+      let linkedMapsCount = 0;
+      for (const m of questMaps) {
+        if (m.sessionId !== targetSessionId) {
+          const linkRes = await linkCampaignMapToSessionAction(m.id, targetSessionId!);
+          if (linkRes.success) linkedMapsCount++;
+        }
+      }
+      if (linkedMapsCount > 0) {
+        setQuestMaps(prev => prev.map(m => ({ ...m, sessionId: targetSessionId! })));
+      }
+
+      // Save pending rewards linked to this sessionId
+      let savedRewardsCount = 0;
+      const updatedRewards = [...questRewards];
+      for (let i = 0; i < updatedRewards.length; i++) {
+        if (!updatedRewards[i].savedToDb) {
+          const rRes = await quickSaveRewardAction(campaign.id, updatedRewards[i].name, updatedRewards[i].description, targetSessionId!);
+          if (rRes.success) {
+            updatedRewards[i] = { ...updatedRewards[i], savedToDb: true };
+            savedRewardsCount++;
+          }
+        }
+      }
+      setQuestRewards(updatedRewards);
+
+      // Save pending manual items into campaign database
+      let savedItemsCount = 0;
+      const updatedManualItems = [...questManualItems];
+      for (let i = 0; i < updatedManualItems.length; i++) {
+        if (!updatedManualItems[i].savedToDb) {
+          const it = updatedManualItems[i];
+          const iRes = await saveMagicItem({
+            campaignId: campaign.id,
+            sessionId: targetSessionId,
+            name: it.name,
+            type: it.type,
+            rarity: it.rarity,
+            attunement: 'No',
+            description: it.description,
+            cost: 'N/D',
+            damage: '',
+            techType: 'none',
+          });
+          if (iRes.success) {
+            updatedManualItems[i] = { ...it, savedToDb: true };
+            savedItemsCount++;
+          }
+        }
+      }
+      setQuestManualItems(updatedManualItems);
+
+      const extras: string[] = [];
+      if (questMaps.length > 0) extras.push(`${questMaps.length} ${questMaps.length === 1 ? 'mappa' : 'mappe'}`);
+      if (updatedRewards.length > 0) extras.push(`${updatedRewards.length} ${updatedRewards.length === 1 ? 'premio' : 'premi'}`);
+      if (updatedManualItems.length > 0) extras.push(`${updatedManualItems.length} ${updatedManualItems.length === 1 ? 'oggetto' : 'oggetti'}`);
+
+      toast({
+        title: 'Storia salvata nelle Cronache!',
+        description: extras.length > 0
+          ? `Collegati alla stessa scheda: ${extras.join(', ')}.`
+          : 'La storia è stata salvata correttamente.',
+      });
     } catch (e: any) {
       toast({ variant: 'destructive', title: "Errore", description: e.message });
     } finally {
@@ -1016,36 +1176,60 @@ export function GranularQuestCreator({
 
         {/* Primary Action Button */}
         <div className="pt-1">
-          <Button
-            onClick={creatorMode === 'assisted' ? handleGenerateQuest : handleAnalyzeManualQuest}
-            disabled={isGenerating || (creatorMode === 'assisted' ? !customPrompt.trim() : !manualQuestText.trim())}
-            className={`w-full font-bold text-xs sm:text-sm h-11 shadow-lg transition-all max-w-full overflow-hidden ${
-              (creatorMode === 'assisted' ? !customPrompt.trim() : !manualQuestText.trim())
-                ? 'bg-muted text-muted-foreground border border-border cursor-not-allowed opacity-60 shadow-none'
-                : 'bg-primary hover:bg-primary/90 text-primary-foreground cursor-pointer font-semibold shadow-md'
-            }`}
-          >
-            {isGenerating ? (
-              <span className="flex items-center justify-center truncate max-w-full">
-                <RefreshCw className="w-4 h-4 mr-2 animate-spin shrink-0" />
-                <span className="truncate">{creatorMode === 'assisted' ? 'Composizione' : 'Analisi'} in corso <span className="hidden sm:inline">({selectedAiModel})</span>...</span>
-              </span>
-            ) : (
-              <span className="flex items-center justify-center truncate max-w-full">
-                {creatorMode === 'assisted' ? (
+          {creatorMode === 'assisted' ? (
+            <Button
+              onClick={handleGenerateQuest}
+              disabled={isGenerating || !customPrompt.trim()}
+              className={`w-full font-bold text-xs sm:text-sm h-11 shadow-lg transition-all max-w-full overflow-hidden ${
+                !customPrompt.trim()
+                  ? 'bg-muted text-muted-foreground border border-border cursor-not-allowed opacity-60 shadow-none'
+                  : 'bg-primary hover:bg-primary/90 text-primary-foreground cursor-pointer font-semibold shadow-md'
+              }`}
+            >
+              {isGenerating ? (
+                <span className="flex items-center justify-center truncate max-w-full">
+                  <RefreshCw className="w-4 h-4 mr-2 animate-spin shrink-0" />
+                  <span className="truncate">Composizione in corso <span className="hidden sm:inline">({selectedAiModel})</span>...</span>
+                </span>
+              ) : (
+                <span className="flex items-center justify-center truncate max-w-full">
+                  <Wand2 className="w-4 h-4 mr-1.5 shrink-0" />
+                  <span className="truncate">Genera Quest Ora <span className="hidden sm:inline">({selectedAiModel})</span></span>
+                </span>
+              )}
+            </Button>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <Button
+                type="button"
+                onClick={handlePrepareManualDraft}
+                disabled={!manualQuestText.trim()}
+                className="w-full h-11 text-xs sm:text-sm font-semibold"
+              >
+                <Scroll className="w-4 h-4 mr-1.5 shrink-0" />
+                <span>Apri Scheda Storia (senza IA)</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleAnalyzeManualQuest}
+                disabled={isGenerating || !manualQuestText.trim()}
+                className="w-full h-11 text-xs sm:text-sm font-semibold"
+              >
+                {isGenerating ? (
                   <>
-                    <Wand2 className="w-4 h-4 mr-1.5 shrink-0" />
-                    <span className="truncate">✨ Genera Quest Ora <span className="hidden sm:inline">({selectedAiModel})</span></span>
+                    <RefreshCw className="w-4 h-4 mr-2 animate-spin shrink-0" />
+                    <span>Analisi in corso...</span>
                   </>
                 ) : (
                   <>
                     <Search className="w-4 h-4 mr-1.5 shrink-0" />
-                    <span className="truncate">🔍 Analizza ed Estrai Entità <span className="hidden sm:inline">({selectedAiModel})</span></span>
+                    <span>Analizza ed Estrai Entità (IA)</span>
                   </>
                 )}
-              </span>
-            )}
-          </Button>
+              </Button>
+            </div>
+          )}
         </div>
 
         {/* Context Status Overview Badges */}
@@ -1401,15 +1585,15 @@ export function GranularQuestCreator({
               </div>
 
               {/* Primary Action Buttons */}
-              <div className="flex flex-wrap gap-2 pt-1">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 pt-1">
                 <Button
                   onClick={() => setIsManualEditing(!isManualEditing)}
                   variant="outline"
                   size="sm"
-                  className="flex-1 min-w-[120px] bg-background border-border text-foreground hover:bg-muted text-xs h-9"
+                  className="bg-background border-border text-foreground hover:bg-muted text-xs h-9"
                 >
                   <Edit3 className="w-3.5 h-3.5 mr-1.5 text-primary" />
-                  {isManualEditing ? 'Visualizza' : 'Modifica'}
+                  {isManualEditing ? 'Visualizza' : 'Modifica Testo'}
                 </Button>
 
                 {generationLogs.length > 0 && (
@@ -1417,10 +1601,10 @@ export function GranularQuestCreator({
                     onClick={() => setShowLogsConsole(!showLogsConsole)}
                     variant="outline"
                     size="sm"
-                    className="flex-1 min-w-[120px] bg-background border-border text-foreground hover:bg-muted text-xs h-9"
+                    className="bg-background border-border text-foreground hover:bg-muted text-xs h-9"
                   >
                     <Bot className="w-3.5 h-3.5 mr-1.5 text-primary" />
-                    {showLogsConsole ? 'Nascondi Log' : '📋 Log'}
+                    {showLogsConsole ? 'Nascondi Log' : 'Log'}
                   </Button>
                 )}
 
@@ -1428,14 +1612,14 @@ export function GranularQuestCreator({
                   onClick={handleSaveAsSession}
                   disabled={isSavingSession}
                   size="sm"
-                  className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs h-9 shadow-md shadow-emerald-900/30"
+                  className="col-span-2 sm:flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs h-9 shadow-md shadow-emerald-900/30"
                 >
                   {isSavingSession ? (
-                    '...'
+                    'Salvataggio...'
                   ) : (
                     <>
                       <Save className="w-3.5 h-3.5 mr-1.5" />
-                      Salva Quest
+                      {savedSessionId ? 'Aggiorna Collegamenti Storia' : 'Salva Storia, Mappe e Premi'}
                     </>
                   )}
                 </Button>
@@ -1814,6 +1998,150 @@ export function GranularQuestCreator({
                 </div>
               </div>
             )}
+
+            {/* Mappe collegate o create direttamente per questa Storia */}
+            <div className="p-4 sm:p-5 rounded-xl bg-background/70 border border-border/80">
+              <StoryMapsPanel
+                campaignId={campaign.id}
+                sessionId={savedSessionId}
+                defaultAiPrompt={`Mappa per "${generatedTitle || questTitleProposal}". ${generatedStory.slice(0, 320)}`}
+                maps={questMaps}
+                onMapsChange={setQuestMaps}
+              />
+            </div>
+
+            {/* Oggetti e Premi/Ricompense della Storia */}
+            <div className="p-4 sm:p-5 rounded-xl bg-background/70 border border-border/80 space-y-4">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {/* Premi e Ricompense */}
+                <div className="space-y-2.5">
+                  <h4 className="text-sm font-semibold text-foreground flex items-center gap-2">
+                    <Trophy className="w-4 h-4 text-primary shrink-0" />
+                    <span>Premi & Ricompense ({questRewards.length})</span>
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
+                    <Input
+                      placeholder="Nome premio o oro..."
+                      value={newRewardName}
+                      onChange={(e) => setNewRewardName(e.target.value)}
+                      className="h-9 text-xs bg-background"
+                    />
+                    <Input
+                      placeholder="Descrizione o dettaglio..."
+                      value={newRewardDesc}
+                      onChange={(e) => setNewRewardDesc(e.target.value)}
+                      className="h-9 text-xs bg-background"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={!newRewardName.trim()}
+                      onClick={() => void handleAddQuestReward()}
+                      className="h-9 text-xs gap-1 whitespace-nowrap"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Aggiungi
+                    </Button>
+                  </div>
+                  {questRewards.length > 0 && (
+                    <div className="space-y-1.5">
+                      {questRewards.map((rw) => (
+                        <div
+                          key={rw.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-card/70 px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold truncate">{rw.name}</p>
+                            <p className="text-[11px] text-muted-foreground truncate">{rw.description}</p>
+                          </div>
+                          {!rw.savedToDb && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-destructive shrink-0"
+                              onClick={() => setQuestRewards((prev) => prev.filter((x) => x.id !== rw.id))}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Oggetti manuali della Quest */}
+                <div className="space-y-2.5">
+                  <h4 className="text-sm font-semibold text-foreground flex items-center gap-2">
+                    <Sword className="w-4 h-4 text-primary shrink-0" />
+                    <span>Oggetti & Bottino ({questManualItems.length})</span>
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_110px_auto] gap-2">
+                    <Input
+                      placeholder="Nome oggetto..."
+                      value={newItemName}
+                      onChange={(e) => setNewItemName(e.target.value)}
+                      className="h-9 text-xs bg-background"
+                    />
+                    <select
+                      aria-label="Rarità oggetto"
+                      value={newItemRarity}
+                      onChange={(e) => setNewItemRarity(e.target.value)}
+                      className="h-9 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                    >
+                      <option value="Comune">Comune</option>
+                      <option value="Non Comune">Non Comune</option>
+                      <option value="Raro">Raro</option>
+                      <option value="Molto Raro">Molto Raro</option>
+                      <option value="Leggendario">Leggendario</option>
+                    </select>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={!newItemName.trim()}
+                      onClick={() => void handleAddQuestManualItem()}
+                      className="h-9 text-xs gap-1 whitespace-nowrap"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Aggiungi
+                    </Button>
+                  </div>
+                  <Input
+                    placeholder="Descrizione ed effetti dell'oggetto (opzionale)..."
+                    value={newItemDesc}
+                    onChange={(e) => setNewItemDesc(e.target.value)}
+                    className="h-9 text-xs bg-background"
+                  />
+                  {questManualItems.length > 0 && (
+                    <div className="space-y-1.5">
+                      {questManualItems.map((it) => (
+                        <div
+                          key={it.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-card/70 px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold truncate">
+                              {it.name} <span className="font-normal text-muted-foreground">· {it.rarity}</span>
+                            </p>
+                            <p className="text-[11px] text-muted-foreground truncate">{it.description}</p>
+                          </div>
+                          {!it.savedToDb && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-destructive shrink-0"
+                              onClick={() => setQuestManualItems((prev) => prev.filter((x) => x.id !== it.id))}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
 
             {/* Post-Creation AI Refinement Bar */}
             <div className="p-3.5 rounded-xl bg-background border border-border space-y-2.5">

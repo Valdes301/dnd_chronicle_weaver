@@ -3,7 +3,7 @@
 
 import { useState, useEffect, type ChangeEvent, type FC, useMemo, useRef, useId, memo, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import type { Session, MagicItem, Monster, Reward, CharacterEvent, PlayerCharacter } from '@/lib/types';
+import type { Session, MagicItem, Monster, Reward, CharacterEvent, PlayerCharacter, CampaignMap } from '@/lib/types';
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -39,7 +39,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ScrollText, Upload, Pencil, Trash2, Trophy, Expand, GripVertical, Search, Cog, Package, Sparkles, Loader2, Link2, RotateCcw, Shield, Sword, X, Check, Users, MessageSquare, Printer, Archive, Hash, PanelLeft } from 'lucide-react';
+import { ScrollText, Upload, Pencil, Trash2, Trophy, Expand, GripVertical, Search, Cog, Package, Sparkles, Loader2, Link2, RotateCcw, Shield, Sword, X, Check, Users, MessageSquare, Printer, Archive, Hash, PanelLeft, Map as MapIcon, Plus } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from './ui/skeleton';
 import { cn } from '@/lib/utils';
@@ -59,6 +59,8 @@ import { ScrollArea } from './ui/scroll-area';
 import { SidebarTrigger } from './ui/sidebar';
 import { PartyXpManager } from './dnd/party-xp-manager';
 import { SendToBackpackDialog } from './send-to-backpack-dialog';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
+import { StoryMapsPanel } from './story-maps-panel';
 
 const EditableXpInput: FC<{ 
   sessionId: string;
@@ -114,12 +116,13 @@ const SortableSessionItem: FC<{
   setDeleteCandidateId: (id: string) => void,
   onUpdateSessionXp: (sessionId: string, xp: number) => Promise<void>,
   onToggleSessionRead: (sessionId: string) => void,
-  onOpenLoot: (session: Session) => void,
+  onOpenLoot: (session: Session, initialTab?: 'storia' | 'mappe' | 'loot' | 'png') => void,
   onScanLoot: (session: Session) => void,
   onClearLoot: (sessionId: string) => void,
   onArchiveSession: (sessionId: string) => Promise<void>,
   onFocusSession: (sessionId: string) => void,
   isScanning: boolean,
+  sessionMapsCount: number,
   entities?: any[],
   onEntityClick?: (entity: any) => void,
   setXpModalData: (data: { sessionId: string; xp: number } | null) => void,
@@ -142,6 +145,7 @@ const SortableSessionItem: FC<{
   onArchiveSession,
   onFocusSession,
   isScanning,
+  sessionMapsCount,
   entities,
   onEntityClick,
   setXpModalData
@@ -211,17 +215,32 @@ const SortableSessionItem: FC<{
                  </div>
 
                 <div className="flex items-center gap-1 shrink-0">
-                    {!!session.loot_scanned && (
-                        <Button 
-                            variant="ghost" 
-                            size="icon" 
-                            className="h-8 w-8 text-accent hover:text-accent hover:bg-accent/10" 
-                            onClick={(e) => { e.stopPropagation(); onOpenLoot(session); }}
-                            title="Gestisci Bottino e Personaggi"
-                        >
-                            <Package className="h-4 w-4" />
-                        </Button>
-                    )}
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        className={cn(
+                            "h-8 px-2 gap-1 text-xs",
+                            sessionMapsCount > 0 ? "text-primary hover:bg-primary/10" : "text-muted-foreground hover:text-foreground"
+                        )}
+                        onClick={(e) => { e.stopPropagation(); onOpenLoot(session, 'mappe'); }}
+                        title="Mappe della Storia"
+                    >
+                        <MapIcon className="h-3.5 w-3.5" />
+                        {sessionMapsCount > 0 && <span className="tabular-nums font-semibold">{sessionMapsCount}</span>}
+                    </Button>
+
+                    <Button 
+                        variant="ghost" 
+                        size="icon" 
+                        className={cn(
+                            "h-8 w-8",
+                            session.loot_scanned ? "text-accent hover:text-accent hover:bg-accent/10" : "text-muted-foreground hover:text-foreground"
+                        )}
+                        onClick={(e) => { e.stopPropagation(); onOpenLoot(session, 'loot'); }}
+                        title="Scheda Storia: Oggetti, Premi e Mappe"
+                    >
+                        <Package className="h-4 w-4" />
+                    </Button>
 
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
@@ -381,6 +400,7 @@ function RewardFormDialog({ reward, trigger, onSave, onDelete }: { reward: Rewar
 
 
 type SessionTimelineProps = {
+  campaignId?: string;
   sessions: Session[];
   onImportSession: (notes: string, title: string) => void;
   onUpdateSessionTitle: (sessionId: string, newTitle: string) => Promise<void>;
@@ -398,6 +418,7 @@ type SessionTimelineProps = {
 };
 
 export function SessionTimeline({ 
+    campaignId,
     sessions, 
     onImportSession, 
     onUpdateSessionTitle, 
@@ -413,6 +434,7 @@ export function SessionTimeline({
     onEntityClick,
     playerCharacters = []
 }: SessionTimelineProps) {
+  const activeCampaignId = campaignId || sessions[0]?.campaignId || '';
   const [importNotes, setImportNotes] = useState('');
   const [importTitle, setImportTitle] = useState('');
   const [isImportDialogOpen, setImportDialogOpen] = useState(false);
@@ -429,8 +451,13 @@ export function SessionTimeline({
   const [isClient, setIsClient] = useState(false);
   const [isResyncing, setIsResyncing] = useState(false);
 
-  // Loot & Character Presence State
+  // Story Maps, Loot & Character Presence State
+  const [campaignMaps, setCampaignMaps] = useState<CampaignMap[]>([]);
   const [isScanningId, setIsScanningId] = useState<string | null>(null);
+  const [storyModalTab, setStoryModalTab] = useState<'storia' | 'mappe' | 'loot' | 'png'>('loot');
+  const [inlineRewardName, setInlineRewardName] = useState('');
+  const [inlineRewardDesc, setInlineRewardDesc] = useState('');
+  const [isSavingInlineReward, setIsSavingInlineReward] = useState(false);
   const [lootModalData, setLootModalData] = useState<{ 
       session: Session, 
       items: MagicItem[], 
@@ -448,6 +475,28 @@ export function SessionTimeline({
 
   const { toast } = useToast();
   const router = useRouter();
+
+  const refreshCampaignMaps = useCallback(async () => {
+    if (!activeCampaignId) return;
+    const res = await actions.getCampaignMapsAction(activeCampaignId);
+    if (res.success && Array.isArray(res.data)) {
+      setCampaignMaps(res.data);
+    }
+  }, [activeCampaignId]);
+
+  useEffect(() => {
+    void refreshCampaignMaps();
+  }, [refreshCampaignMaps]);
+
+  const mapsBySessionId = useMemo(() => {
+    const map: Record<string, CampaignMap[]> = {};
+    for (const m of campaignMaps) {
+      if (!m.sessionId) continue;
+      if (!map[m.sessionId]) map[m.sessionId] = [];
+      map[m.sessionId].push(m);
+    }
+    return map;
+  }, [campaignMaps]);
 
   // Sync the ordered IDs when the sessions prop changes
   useEffect(() => {
@@ -612,22 +661,50 @@ export function SessionTimeline({
     }
   }, [router, toast]);
 
-  const handleOpenLoot = useCallback(async (session: Session) => {
+  const handleOpenLoot = useCallback(async (session: Session, initialTab: 'storia' | 'mappe' | 'loot' | 'png' = 'loot') => {
+    setStoryModalTab(initialTab);
     try {
         const result = await actions.getSessionLoot(session.id);
         if (result.success && result.data) {
             setLootModalData({ session, ...result.data });
-        } else throw new Error(result.error || "Errore sconosciuto.");
+        } else {
+            setLootModalData({ session, items: [], monsters: [], rewards: [], characterEvents: [] });
+        }
     } catch (e: any) {
         toast({ variant: "destructive", title: "Errore caricamento", description: e.message });
     }
   }, [toast]);
 
+  const handleSaveInlineReward = async () => {
+    if (!lootModalData || !inlineRewardName.trim()) return;
+    setIsSavingInlineReward(true);
+    try {
+      const res = await actions.quickSaveRewardAction(
+        activeCampaignId || lootModalData.session.campaignId,
+        inlineRewardName.trim(),
+        inlineRewardDesc.trim() || 'Ricompensa speciale della storia.',
+        lootModalData.session.id
+      );
+      if (res.success) {
+        setInlineRewardName('');
+        setInlineRewardDesc('');
+        toast({ title: 'Premio aggiunto alla storia!' });
+        await handleOpenLoot(lootModalData.session, 'loot');
+      } else {
+        throw new Error(res.error || 'Errore salvataggio premio.');
+      }
+    } catch (e: any) {
+      toast({ variant: 'destructive', title: 'Errore', description: e.message });
+    } finally {
+      setIsSavingInlineReward(false);
+    }
+  };
+
   const handleSaveItemFromLoot = async (itemData: Partial<MagicItem> & { campaignId: string }) => {
     const result = await actions.saveMagicItem(itemData);
     if (result.success) {
         toast({ title: "Oggetto Aggiornato!" });
-        if (lootModalData) handleOpenLoot(lootModalData.session);
+        if (lootModalData) handleOpenLoot(lootModalData.session, 'loot');
     }
   };
 
@@ -635,7 +712,7 @@ export function SessionTimeline({
     const result = await actions.saveMonster(monsterData);
     if (result.success) {
         toast({ title: "Mostro Aggiornato!" });
-        if (lootModalData) handleOpenLoot(lootModalData.session);
+        if (lootModalData) handleOpenLoot(lootModalData.session, 'png');
     }
   };
 
@@ -643,7 +720,7 @@ export function SessionTimeline({
     const result = await actions.updateReward(rewardData);
     if (result.success) {
         toast({ title: "Ricompensa Aggiornata!" });
-        if (lootModalData) handleOpenLoot(lootModalData.session);
+        if (lootModalData) handleOpenLoot(lootModalData.session, 'loot');
     }
   };
 
@@ -651,7 +728,7 @@ export function SessionTimeline({
     const result = await actions.deleteReward(id);
     if (result.success) {
         toast({ title: "Ricompensa Rimossa" });
-        if (lootModalData) handleOpenLoot(lootModalData.session);
+        if (lootModalData) handleOpenLoot(lootModalData.session, 'loot');
     }
   };
 
@@ -715,6 +792,7 @@ export function SessionTimeline({
                     onArchiveSession={handleArchiveSingleSession}
                     onFocusSession={onFocusSession}
                     isScanning={isScanningId === session.id}
+                    sessionMapsCount={(mapsBySessionId[session.id] || []).length}
                     entities={entities}
                     onEntityClick={onEntityClick}
                     setXpModalData={setXpModalData}
@@ -812,166 +890,287 @@ export function SessionTimeline({
           </DialogContent>
         </Dialog>
 
-      {/* MODALE GESTIONE BOTTINO E CONTINUITÀ PERSONAGGI */}
+      {/* SCHEDA COMPLETA STORIA: TESTI, MAPPE, OGGETTI & PREMI, PNG */}
       <Dialog open={!!lootModalData} onOpenChange={(open) => !open && setLootModalData(null)}>
           <DialogContent className="max-w-[95vw] w-full max-h-[95vh] overflow-hidden flex flex-col p-0">
-              <DialogHeader className="p-6 pb-2">
-                  <div className="flex justify-between items-center pr-8">
+              <DialogHeader className="p-4 sm:p-6 pb-3 border-b border-border/60 shrink-0">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pr-8">
                       <div>
-                          <DialogTitle className="font-headline text-2xl flex items-center gap-2">
-                              <Package className="h-6 w-6 text-accent" /> Riepilogo Sessione: {lootModalData?.session.title}
+                          <DialogTitle className="font-headline text-xl sm:text-2xl flex items-center gap-2">
+                              <ScrollText className="h-5 w-5 text-primary shrink-0" />
+                              <span className="truncate">{lootModalData?.session.title}</span>
                           </DialogTitle>
-                          <DialogDescription>Bottino, creature e apparizioni dei personaggi.</DialogDescription>
+                          <DialogDescription className="text-xs">
+                              Sessione {lootModalData?.session.session_number} · {lootModalData?.session.xp_award || 0} PX · Storia, mappe, oggetti e premi in un&apos;unica scheda.
+                          </DialogDescription>
                       </div>
                   </div>
               </DialogHeader>
               
-              <div className="flex-1 overflow-y-auto p-6 pt-2">
-                  {lootModalData && (
-                      <div className="space-y-10">
-                          {/* SEZIONE PERSONAGGI E CONTINUITÀ */}
-                          <div className="space-y-4">
-                              <h4 className="text-xs font-bold uppercase tracking-widest text-primary flex items-center gap-2">
-                                  <Users className="h-4 w-4" /> Personaggi e Azioni Rilevate
-                              </h4>
-                              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                                  {lootModalData.characterEvents.map((ev, i) => (
-                                      <div key={i} className="p-4 rounded-xl border bg-primary/5 flex flex-col gap-2">
-                                          <div className="flex items-center justify-between gap-2">
-                                              <span className="font-bold text-sm text-primary truncate">{ev.characterName}</span>
-                                              <Badge variant="outline" className="text-[9px] h-auto py-0.5 uppercase px-2 leading-tight text-center shrink-0">{ev.characterType}</Badge>
-                                          </div>
-                                          <p className="text-xs italic leading-relaxed text-muted-foreground">"{ev.eventDescription}"</p>
-                                      </div>
-                                  ))}
-                                  {lootModalData.characterEvents.length === 0 && (
-                                      <p className="text-xs text-muted-foreground italic p-4 border border-dashed rounded-lg col-span-full">L'IA non ha identificato azioni specifiche dei personaggi noti.</p>
-                                  )}
-                              </div>
-                          </div>
+              {lootModalData && (
+                <Tabs
+                  value={storyModalTab}
+                  onValueChange={(v) => setStoryModalTab(v as 'storia' | 'mappe' | 'loot' | 'png')}
+                  className="flex-1 flex flex-col min-h-0"
+                >
+                  <div className="px-4 sm:px-6 pt-3 shrink-0">
+                    <TabsList className="grid grid-cols-4 w-full">
+                      <TabsTrigger value="storia" className="text-xs">Storia</TabsTrigger>
+                      <TabsTrigger value="mappe" className="text-xs">
+                        Mappe ({(mapsBySessionId[lootModalData.session.id] || []).length})
+                      </TabsTrigger>
+                      <TabsTrigger value="loot" className="text-xs">
+                        Oggetti ({lootModalData.items.length + lootModalData.rewards.length})
+                      </TabsTrigger>
+                      <TabsTrigger value="png" className="text-xs">
+                        PNG ({lootModalData.characterEvents.length + lootModalData.monsters.length})
+                      </TabsTrigger>
+                    </TabsList>
+                  </div>
 
-                          <Separator />
-
-                          {/* SEZIONE ELEMENTI ESTRATTI CON EDITING */}
-                          <div className="grid gap-6 md:grid-cols-2">
-                              {/* LISTA OGGETTI */}
-                              <div className="space-y-3">
-                                  <h4 className="text-xs font-bold uppercase tracking-widest text-primary flex items-center gap-2">
-                                      <Sword className="h-4 w-4" /> Oggetti Rilevati ({lootModalData.items.length})
-                                  </h4>
-                                  <div className="space-y-2">
-                                      {lootModalData.items.map(item => (
-                                          <div key={item.id} className="flex items-center justify-between gap-2 p-3 rounded-lg border bg-muted/20 group hover:bg-muted/30 transition-colors">
-                                              <div className="flex flex-col min-w-0">
-                                                  <span className="font-bold text-sm truncate">{item.name}</span>
-                                                  <span className="text-[10px] text-muted-foreground uppercase">{item.type} • {item.rarity}</span>
-                                              </div>
-                                              <div className="flex items-center gap-1 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
-                                                  <SendToBackpackDialog
-                                                      item={item}
-                                                      campaignId={lootModalData.session.campaignId}
-                                                      playerCharacters={playerCharacters}
-                                                  />
-                                                  <MagicItemFormDialog 
-                                                      item={item} 
-                                                      campaignId={lootModalData.session.campaignId} 
-                                                      onSave={handleSaveItemFromLoot}
-                                                      trigger={<Button variant="ghost" size="icon" className="h-8 w-8"><Pencil className="h-4 w-4"/></Button>}
-                                                  />
-                                              </div>
-                                          </div>
-                                      ))}
-                                      {lootModalData.items.length === 0 && <p className="text-xs text-muted-foreground italic">Nessun oggetto fisico rilevato.</p>}
-                                  </div>
-                              </div>
-
-                              {/* LISTA MOSTRI */}
-                              <div className="space-y-3">
-                                  <h4 className="text-xs font-bold uppercase tracking-widest text-rose-500 flex items-center gap-2">
-                                      <Shield className="h-4 w-4" /> Creature Rilevate ({lootModalData.monsters.length})
-                                  </h4>
-                                  <div className="space-y-2">
-                                      {lootModalData.monsters.map(monster => (
-                                          <div key={monster.id} className="flex items-center justify-between p-3 rounded-lg border bg-muted/20 group hover:bg-muted/30 transition-colors">
-                                              <div className="flex flex-col min-w-0">
-                                                  <span className="font-bold text-sm truncate">{monster.name}</span>
-                                                  <span className="text-[10px] text-muted-foreground uppercase">CA {monster.armorClass} • PF {monster.hitPoints}</span>
-                                              </div>
-                                              <MonsterFormDialog 
-                                                  monster={monster} 
-                                                  campaignId={lootModalData.session.campaignId} 
-                                                  onSave={handleSaveMonsterFromLoot}
-                                                  trigger={<Button variant="ghost" size="icon" className="h-8 w-8 opacity-0 group-hover:opacity-100"><Pencil className="h-4 w-4"/></Button>}
-                                              />
-                                          </div>
-                                      ))}
-                                      {lootModalData.monsters.length === 0 && <p className="text-xs text-muted-foreground italic">Nessuna creatura rilevata.</p>}
-                                  </div>
-                              </div>
-                          </div>
-
-                          <Separator />
-
-                          {/* SEZIONE RICOMPENSE ASTRATTE */}
-                          {lootModalData.rewards.length > 0 && (
-                                <div className="space-y-3">
-                                    <h4 className="text-xs font-bold uppercase tracking-widest text-muted-foreground flex items-center gap-2">
-                                        <Trophy className="h-4 w-4" /> Ricompense Speciali
-                                    </h4>
-                                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                                        {lootModalData.rewards.map((r, i) => (
-                                            <div key={r.id || i} className="p-5 rounded-xl border bg-muted/30 relative group overflow-hidden transition-colors hover:bg-muted/40 flex flex-col min-h-[160px]">
-                                                <div className="absolute top-0 right-0 p-2 flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity z-10">
-                                                    <SendToBackpackDialog
-                                                        item={{
-                                                            name: r.name,
-                                                            type: 'Ricompensa',
-                                                            rarity: 'Speciale',
-                                                            description: r.description,
-                                                            category: 'gear',
-                                                        }}
-                                                        campaignId={lootModalData.session.campaignId}
-                                                        playerCharacters={playerCharacters}
-                                                        className="h-7 w-7"
-                                                    />
-                                                    <RewardFormDialog 
-                                                        reward={r}
-                                                        onSave={handleSaveRewardFromLoot}
-                                                        onDelete={handleDeleteRewardFromLoot}
-                                                        trigger={<Button variant="ghost" size="icon" className="h-7 w-7"><Pencil className="h-3 w-3" /></Button>}
-                                                    />
-                                                </div>
-                                                <div className="absolute -bottom-2 -left-2 opacity-5">
-                                                    <Sparkles className="h-16 w-16" />
-                                                </div>
-                                                <div className="font-headline font-bold text-xl text-primary mb-2 pr-14">{r.name}</div>
-                                                <p className="text-sm text-muted-foreground leading-relaxed italic flex-grow">"{r.description}"</p>
-                                            </div>
-                                        ))}
-                                    </div>
-                                    <Separator className="my-8" />
-                                </div>
-                          )}
-
-                          {/* GENERATORE CARTE COMPLETE */}
-                          <div className="space-y-4">
-                              <h4 className="text-xs font-bold uppercase tracking-widest text-muted-foreground flex items-center gap-2">
-                                  <Printer className="h-4 w-4" /> Generatore Handout (Carte Fronte-Retro)
-                              </h4>
-                              <div className="rounded-xl border bg-background overflow-hidden p-4 sm:p-8">
-                                  <ExperimentalCardGenerator 
-                                      allItems={allLootItemsForGenerator} 
-                                      dbSpells={[]} 
-                                      initialSelection={[
-                                          ...lootModalData.items.map(i => ({ name: i.name, type: 'item' as const })),
-                                          ...rewardCards.map(r => ({ name: r.name, type: 'item' as const }))
-                                      ]}
-                                  />
-                              </div>
-                          </div>
+                  <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+                    <TabsContent value="storia" className="mt-0 space-y-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-muted-foreground tabular-nums">
+                          PX Assegnati: <strong className="text-foreground">{lootModalData.session.xp_award || 0}</strong>
+                        </span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-8 text-xs gap-1.5"
+                          onClick={() => {
+                            const s = lootModalData.session;
+                            setLootModalData(null);
+                            onFocusSession(s.id);
+                          }}
+                        >
+                          <Expand className="h-3.5 w-3.5" /> Schermo Intero
+                        </Button>
                       </div>
-                  )}
-              </div>
+                      <div className="p-4 sm:p-6 rounded-lg border bg-background/60">
+                        <MarkdownRenderer
+                          content={lootModalData.session.notes || 'Nessuna nota narrativa registrata.'}
+                          entities={entities}
+                          onEntityClick={onEntityClick}
+                          className="prose-sm sm:prose-base font-serif"
+                        />
+                      </div>
+                    </TabsContent>
+
+                    <TabsContent value="mappe" className="mt-0 space-y-4">
+                      <StoryMapsPanel
+                        campaignId={activeCampaignId || lootModalData.session.campaignId}
+                        sessionId={lootModalData.session.id}
+                        defaultAiPrompt={`Mappa per "${lootModalData.session.title}". ${(lootModalData.session.notes || '').slice(0, 320)}`}
+                        maps={mapsBySessionId[lootModalData.session.id] || []}
+                        onMapsChange={(nextSessionMaps) => {
+                          const sid = lootModalData.session.id;
+                          setCampaignMaps((prev) => {
+                            const others = prev.filter((m) => m.sessionId !== sid && !nextSessionMaps.some((nm) => nm.id === m.id));
+                            return [...nextSessionMaps, ...others];
+                          });
+                        }}
+                        onRefreshParent={() => void refreshCampaignMaps()}
+                      />
+                    </TabsContent>
+
+                    <TabsContent value="loot" className="mt-0 space-y-6">
+                      {/* Aggiungi Premio Rapido */}
+                      <div className="rounded-lg border border-border/70 bg-background/50 p-3.5 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
+                            <Trophy className="h-4 w-4" /> Aggiungi Premio / Ricompensa a questa Storia
+                          </h4>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-8 text-xs gap-1"
+                            disabled={isScanningId === lootModalData.session.id}
+                            onClick={() => void handleScanLoot(lootModalData.session)}
+                          >
+                            {isScanningId === lootModalData.session.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Link2 className="h-3.5 w-3.5" />
+                            )}
+                            Riconnetti Entità
+                          </Button>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
+                          <Input
+                            placeholder="Nome premio o tesoro..."
+                            value={inlineRewardName}
+                            onChange={(e) => setInlineRewardName(e.target.value)}
+                            className="h-9 text-xs"
+                          />
+                          <Input
+                            placeholder="Descrizione..."
+                            value={inlineRewardDesc}
+                            onChange={(e) => setInlineRewardDesc(e.target.value)}
+                            className="h-9 text-xs"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={isSavingInlineReward || !inlineRewardName.trim()}
+                            onClick={() => void handleSaveInlineReward()}
+                            className="h-9 text-xs gap-1 whitespace-nowrap"
+                          >
+                            {isSavingInlineReward ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                            Salva Premio
+                          </Button>
+                        </div>
+                      </div>
+
+                      {/* Oggetti Rilevati */}
+                      <div className="space-y-3">
+                        <h4 className="text-xs font-bold uppercase tracking-widest text-primary flex items-center gap-2">
+                          <Sword className="h-4 w-4" /> Oggetti ({lootModalData.items.length})
+                        </h4>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {lootModalData.items.map(item => (
+                            <div key={item.id} className="flex items-center justify-between gap-2 p-3 rounded-lg border bg-muted/20 group hover:bg-muted/30 transition-colors">
+                              <div className="flex flex-col min-w-0">
+                                <span className="font-bold text-sm truncate">{item.name}</span>
+                                <span className="text-[10px] text-muted-foreground uppercase">{item.type} · {item.rarity}</span>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <SendToBackpackDialog
+                                  item={item}
+                                  campaignId={lootModalData.session.campaignId}
+                                  playerCharacters={playerCharacters}
+                                />
+                                <MagicItemFormDialog 
+                                  item={item} 
+                                  campaignId={lootModalData.session.campaignId} 
+                                  onSave={handleSaveItemFromLoot}
+                                  trigger={<Button variant="ghost" size="icon" className="h-8 w-8"><Pencil className="h-4 w-4"/></Button>}
+                                />
+                              </div>
+                            </div>
+                          ))}
+                          {lootModalData.items.length === 0 && (
+                            <p className="text-xs text-muted-foreground italic col-span-full">Nessun oggetto collegato a questa storia.</p>
+                          )}
+                        </div>
+                      </div>
+
+                      <Separator />
+
+                      {/* Ricompense Speciali */}
+                      <div className="space-y-3">
+                        <h4 className="text-xs font-bold uppercase tracking-widest text-muted-foreground flex items-center gap-2">
+                          <Trophy className="h-4 w-4" /> Ricompense Speciali ({lootModalData.rewards.length})
+                        </h4>
+                        {lootModalData.rewards.length === 0 ? (
+                          <p className="text-xs text-muted-foreground italic">Nessuna ricompensa aggiunta finora.</p>
+                        ) : (
+                          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                            {lootModalData.rewards.map((r, i) => (
+                              <div key={r.id || i} className="p-4 rounded-xl border bg-muted/30 relative group overflow-hidden flex flex-col min-h-[130px]">
+                                <div className="absolute top-2 right-2 flex items-center gap-1 z-10">
+                                  <SendToBackpackDialog
+                                    item={{
+                                      name: r.name,
+                                      type: 'Ricompensa',
+                                      rarity: 'Speciale',
+                                      description: r.description,
+                                      category: 'gear',
+                                    }}
+                                    campaignId={lootModalData.session.campaignId}
+                                    playerCharacters={playerCharacters}
+                                    className="h-7 w-7"
+                                  />
+                                  <RewardFormDialog 
+                                    reward={r}
+                                    onSave={handleSaveRewardFromLoot}
+                                    onDelete={handleDeleteRewardFromLoot}
+                                    trigger={<Button variant="ghost" size="icon" className="h-7 w-7"><Pencil className="h-3 w-3" /></Button>}
+                                  />
+                                </div>
+                                <div className="font-headline font-bold text-lg text-primary mb-1.5 pr-16">{r.name}</div>
+                                <p className="text-xs text-muted-foreground leading-relaxed italic flex-grow">&quot;{r.description}&quot;</p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <Separator />
+
+                      {/* Generatore Carte Complete */}
+                      <div className="space-y-3">
+                        <h4 className="text-xs font-bold uppercase tracking-widest text-muted-foreground flex items-center gap-2">
+                          <Printer className="h-4 w-4" /> Generatore Handout (Carte Fronte-Retro)
+                        </h4>
+                        <div className="rounded-xl border bg-background overflow-hidden p-4 sm:p-6">
+                          <ExperimentalCardGenerator 
+                            allItems={allLootItemsForGenerator} 
+                            dbSpells={[]} 
+                            initialSelection={[
+                              ...lootModalData.items.map(i => ({ name: i.name, type: 'item' as const })),
+                              ...rewardCards.map(r => ({ name: r.name, type: 'item' as const }))
+                            ]}
+                          />
+                        </div>
+                      </div>
+                    </TabsContent>
+
+                    <TabsContent value="png" className="mt-0 space-y-6">
+                      <div className="space-y-3">
+                        <h4 className="text-xs font-bold uppercase tracking-widest text-primary flex items-center gap-2">
+                          <Users className="h-4 w-4" /> Personaggi e Azioni Rilevate ({lootModalData.characterEvents.length})
+                        </h4>
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                          {lootModalData.characterEvents.map((ev, i) => (
+                            <div key={i} className="p-4 rounded-xl border bg-primary/5 flex flex-col gap-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-sm text-primary truncate">{ev.characterName}</span>
+                                <span className="text-[10px] uppercase text-muted-foreground shrink-0">{ev.characterType}</span>
+                              </div>
+                              <p className="text-xs italic leading-relaxed text-muted-foreground">&quot;{ev.eventDescription}&quot;</p>
+                            </div>
+                          ))}
+                          {lootModalData.characterEvents.length === 0 && (
+                            <p className="text-xs text-muted-foreground italic p-4 border border-dashed rounded-lg col-span-full">
+                              Nessuna azione specifica dei personaggi collegata a questa sessione.
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <Separator />
+
+                      <div className="space-y-3">
+                        <h4 className="text-xs font-bold uppercase tracking-widest text-rose-500 flex items-center gap-2">
+                          <Shield className="h-4 w-4" /> Creature Rilevate ({lootModalData.monsters.length})
+                        </h4>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {lootModalData.monsters.map(monster => (
+                            <div key={monster.id} className="flex items-center justify-between p-3 rounded-lg border bg-muted/20 group hover:bg-muted/30 transition-colors">
+                              <div className="flex flex-col min-w-0">
+                                <span className="font-bold text-sm truncate">{monster.name}</span>
+                                <span className="text-[10px] text-muted-foreground uppercase tabular-nums">CA {monster.armorClass} · PF {monster.hitPoints}</span>
+                              </div>
+                              <MonsterFormDialog 
+                                monster={monster} 
+                                campaignId={lootModalData.session.campaignId} 
+                                onSave={handleSaveMonsterFromLoot}
+                                trigger={<Button variant="ghost" size="icon" className="h-8 w-8"><Pencil className="h-4 w-4"/></Button>}
+                              />
+                            </div>
+                          ))}
+                          {lootModalData.monsters.length === 0 && (
+                            <p className="text-xs text-muted-foreground italic col-span-full">Nessuna creatura rilevata.</p>
+                          )}
+                        </div>
+                      </div>
+                    </TabsContent>
+                  </div>
+                </Tabs>
+              )}
           </DialogContent>
       </Dialog>
 

@@ -164,6 +164,84 @@ export async function generateMapAction(input: GenerateMapInput) {
     } catch (e: any) { return actionResponse(null, e.message); }
 }
 
+export async function getCampaignMapsAction(campaignId?: string, sessionId?: string) {
+    try {
+        if (sessionId) {
+            const maps = campaignId
+                ? db.prepare("SELECT * FROM CampaignMap WHERE sessionId = ? AND (campaignId = ? OR campaignId = 'system') ORDER BY updatedAt DESC").all(sessionId, campaignId)
+                : db.prepare("SELECT * FROM CampaignMap WHERE sessionId = ? ORDER BY updatedAt DESC").all(sessionId);
+            return actionResponse(maps);
+        }
+        const maps = campaignId
+            ? db.prepare("SELECT * FROM CampaignMap WHERE campaignId = ? OR campaignId = 'system' ORDER BY updatedAt DESC").all(campaignId)
+            : db.prepare("SELECT * FROM CampaignMap ORDER BY updatedAt DESC").all();
+        return actionResponse(maps);
+    } catch (e: any) { return actionResponse(null, e?.message || 'Errore lettura mappe'); }
+}
+
+export async function saveCampaignMapAction(data: {
+    id?: string;
+    campaignId?: string;
+    sessionId?: string | null;
+    title?: string;
+    category?: string;
+    width?: number;
+    height?: number;
+    projectData: string;
+    thumbnailDataUrl?: string | null;
+    createdAt?: string;
+}) {
+    try {
+        const id = data.id || randomUUID();
+        const now = new Date().toISOString();
+        const campaignId = ensureValidCampaignId(data.campaignId);
+        const existing = data.id
+            ? (db.prepare("SELECT sessionId FROM CampaignMap WHERE id = ?").get(data.id) as { sessionId?: string | null } | undefined)
+            : undefined;
+        const sessionId = data.sessionId !== undefined ? (data.sessionId || null) : (existing?.sessionId ?? null);
+        const title = (data.title || 'Mappa Senza Titolo').trim();
+        const category = (data.category || 'Dungeon').trim();
+        const width = Number.isFinite(Number(data.width)) ? Math.max(400, Number(data.width)) : 1600;
+        const height = Number.isFinite(Number(data.height)) ? Math.max(300, Number(data.height)) : 1120;
+        const projectData = typeof data.projectData === 'string' ? data.projectData : JSON.stringify(data.projectData || {});
+        const thumbnailDataUrl = data.thumbnailDataUrl || null;
+        const createdAt = data.createdAt || now;
+
+        db.prepare(`
+            INSERT INTO CampaignMap (id, campaignId, sessionId, title, category, width, height, projectData, thumbnailDataUrl, createdAt, updatedAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                sessionId = excluded.sessionId,
+                title = excluded.title,
+                category = excluded.category,
+                width = excluded.width,
+                height = excluded.height,
+                projectData = excluded.projectData,
+                thumbnailDataUrl = excluded.thumbnailDataUrl,
+                updatedAt = excluded.updatedAt
+        `).run(id, campaignId, sessionId, title, category, width, height, projectData, thumbnailDataUrl, createdAt, now);
+
+        const saved = db.prepare("SELECT * FROM CampaignMap WHERE id = ?").get(id);
+        return actionResponse(saved);
+    } catch (e: any) { return actionResponse(null, e?.message || 'Errore salvataggio mappa'); }
+}
+
+export async function linkCampaignMapToSessionAction(mapId: string, sessionId: string | null) {
+    try {
+        const now = new Date().toISOString();
+        db.prepare("UPDATE CampaignMap SET sessionId = ?, updatedAt = ? WHERE id = ?").run(sessionId || null, now, mapId);
+        const updated = db.prepare("SELECT * FROM CampaignMap WHERE id = ?").get(mapId);
+        return actionResponse(updated || { success: true });
+    } catch (e: any) { return actionResponse(null, e?.message || 'Errore collegamento mappa a storia'); }
+}
+
+export async function deleteCampaignMapAction(id: string) {
+    try {
+        db.prepare("DELETE FROM CampaignMap WHERE id = ?").run(id);
+        return actionResponse({ success: true });
+    } catch (e: any) { return actionResponse(null, e?.message || 'Errore eliminazione mappa'); }
+}
+
 export async function generateNpcAction(input: GenerateNpcInput) {
     try {
         const override = await getSystemOverride('npc-gen');

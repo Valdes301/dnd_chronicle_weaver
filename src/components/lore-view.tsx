@@ -313,15 +313,15 @@ export function LoreView({ campaign }: LoreViewProps) {
                         <BookMarked className="h-8 w-8 text-primary" /> Archivio Lore & Ambientazione
                     </h2>
                     <p className="text-muted-foreground text-sm mt-1">
-                        Dossier di lore fedeli al canone ufficiale di D&D 5e e Forgotten Realms. Incolla video YouTube o testi, ed espandili con comandi IA precisi e privi di invenzioni.
+                        Gestisci la cronaca della campagna. <strong className="text-foreground">Nota:</strong> non è obbligatorio usare l'IA; puoi importare direttamente i tuoi file di testo/Markdown o scrivere e modificare ogni storia e dossier a mano in autonomia.
                     </p>
                 </div>
                 
                 <Button 
-                    onClick={() => { resetForm(); setImportMode('ai'); setIsCreateOpen(true); }}
+                    onClick={() => { resetForm(); setImportMode('manual'); setIsCreateOpen(true); }}
                     className="gap-2 bg-primary hover:bg-primary/90 text-primary-foreground shadow-lg shadow-primary/20 shrink-0"
                 >
-                    <Plus className="h-4 w-4" /> Nuovo Dossier / Estrai con IA
+                    <Plus className="h-4 w-4" /> Nuovo Dossier / Scrivi Manualmente
                 </Button>
             </div>
 

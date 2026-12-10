@@ -698,3 +698,17 @@ export interface CharacterBackpackItem {
   createdAt: string;
 }
 
+export interface CampaignMap {
+  id: string;
+  campaignId: string;
+  sessionId?: string | null;
+  title: string;
+  category: 'Dungeon' | 'Città' | 'Regionale' | 'Combattimento' | 'Interno' | string;
+  width: number;
+  height: number;
+  projectData: string;
+  thumbnailDataUrl?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+

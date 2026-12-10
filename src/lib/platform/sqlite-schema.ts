@@ -228,6 +228,21 @@ export const CORE_SQLITE_SCHEMA = `
         FOREIGN KEY (campaignId) REFERENCES Campaign (id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS CampaignMap (
+        id TEXT PRIMARY KEY,
+        campaignId TEXT NOT NULL,
+        sessionId TEXT,
+        title TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'Dungeon',
+        width INTEGER NOT NULL DEFAULT 1600,
+        height INTEGER NOT NULL DEFAULT 1120,
+        projectData TEXT NOT NULL,
+        thumbnailDataUrl TEXT,
+        createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (campaignId) REFERENCES Campaign (id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS Npc (
         id TEXT PRIMARY KEY,
         campaignId TEXT NOT NULL,
@@ -398,6 +413,8 @@ export const CORE_SQLITE_SCHEMA = `
     CREATE INDEX IF NOT EXISTS idx_customskill_campaign ON CustomSkill (campaignId);
     CREATE INDEX IF NOT EXISTS idx_shop_campaign ON Shop (campaignId);
     CREATE INDEX IF NOT EXISTS idx_worldloc_campaign ON WorldLocation (campaignId);
+    CREATE INDEX IF NOT EXISTS idx_campaignmap_campaign ON CampaignMap (campaignId, updatedAt DESC);
+    CREATE INDEX IF NOT EXISTS idx_campaignmap_session ON CampaignMap (sessionId, updatedAt DESC);
     CREATE INDEX IF NOT EXISTS idx_npc_campaign ON Npc (campaignId);
     CREATE INDEX IF NOT EXISTS idx_combat_campaign ON Combat (campaignId);
     CREATE INDEX IF NOT EXISTS idx_homebrew_campaign ON HomebrewRule (campaignId, isActive);

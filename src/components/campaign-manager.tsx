@@ -232,7 +232,7 @@ const VIEW_METADATA: Record<string, { title: string, desc: string, icon: any }> 
     'oggetti': { title: 'Oggetti', desc: 'Reliquie, pozioni, oggetti meravigliosi e attrezzatura varia.', icon: Package },
     'bestiario': { title: 'Bestiario', desc: 'Statistiche e illustrazioni delle creature.', icon: Skull },
     'magie': { title: 'Incantesimi', desc: 'Il grimorio arcano della campagna.', icon: Wand },
-    'mappe': { title: 'Mappe', desc: 'Cartografia vettoriale generata dall\'IA.', icon: Map },
+    'mappe': { title: 'Studio Cartografico', desc: 'Crea mappe tattiche con pennelli materici, livelli, tavoletta grafica, timbri e griglia.', icon: Map },
     'lettere': { title: 'Ordini e Lettere', desc: 'Crea pergamene e decreti realistici.', icon: Mail },
     'botteghe': { title: 'Botteghe ed Empori', desc: 'Mercanti unici e inventari speciali.', icon: Store },
     'architetto': { title: 'Architetto di Mondi', desc: 'Plasmare luoghi, atmosfere e segreti.', icon: MapPin },
@@ -511,7 +511,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
         case 'equipaggiamento': return <EquipmentDb key="equipaggiamento" mode="armory" campaignId={activeCampaign.id} armor={compendia.allArmor} weapons={compendia.allWeapons} magicArmor={compendia.magicArmor} magicWeapons={compendia.magicWeapons} allItems={compendia.allItems} onSaveItem={saveMagicItem} onDeleteItem={deleteMagicItem} possessedItems={possessedItems} onTogglePossession={(itemName: string) => toggleItemPossession(activeCampaign.id, itemName)} />;
         case 'bestiario': return <MonstersDb monsters={compendia.dbMonsters} campaignId={activeCampaign.id} onSave={wrapReload(saveMonster)} onDelete={(idOrName: string, name?: string) => wrapReload(deleteMonster)(idOrName, name, activeCampaign.id)} possessedItems={possessedItems} onTogglePossession={(itemName: string) => toggleItemPossession(activeCampaign.id, itemName)} />;
         case 'magie': return <SpellsDb spells={compendia.dbSpells} campaignId={activeCampaign.id} onSave={saveSpell} onDelete={deleteSpell} possessedItems={possessedItems} onTogglePossession={(itemName: string) => toggleItemPossession(activeCampaign.id, itemName)} />;
-        case 'mappe': return <MapGenerator />;
+        case 'mappe': return <MapGenerator campaignId={activeCampaign.id} />;
         case 'lettere': return <LetterGenerator presets={letterPresets} />;
         case 'botteghe': return <ShopManager campaign={activeCampaign} dbItems={compendia.allItems} savedShops={shops} />;
         case 'architetto': return <WorldArchitect campaign={activeCampaign} savedLocations={worldLocations} />;

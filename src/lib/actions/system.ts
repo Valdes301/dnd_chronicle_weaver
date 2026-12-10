@@ -1510,7 +1510,7 @@ export async function consolidateAllDataToDbAction() {
 export async function getBackupData() {
     'use server';
     try {
-        const tables = ['Campaign', 'StoryArc', 'Session', 'MagicItem', 'Monster', 'SessionLoot', 'Reward', 'CharacterEvent', 'PlayerCharacter', 'CustomSpell', 'CustomSkill', 'PossessedItems', 'LetterPreset', 'Shop', 'WorldLocation', 'Npc', 'Combat', 'HomebrewRule', 'LoreEntry', 'LoreVersion', 'SystemPrompt', 'ApiUsage', 'Device', 'PlayerMessage', 'AppSetting', 'SystemSetting'];
+        const tables = ['Campaign', 'StoryArc', 'Session', 'MagicItem', 'Monster', 'SessionLoot', 'Reward', 'CharacterEvent', 'PlayerCharacter', 'CustomSpell', 'CustomSkill', 'PossessedItems', 'LetterPreset', 'Shop', 'WorldLocation', 'CampaignMap', 'Npc', 'Combat', 'HomebrewRule', 'LoreEntry', 'LoreVersion', 'SystemPrompt', 'ApiUsage', 'Device', 'PlayerMessage', 'AppSetting', 'SystemSetting'];
         const backup: Record<string, any[]> = {};
         for (const table of tables) {
             try { backup[table] = db.prepare(`SELECT * FROM ${table}`).all(); } catch (err) { backup[table] = []; }
@@ -1557,6 +1557,7 @@ export async function restoreBackupData(jsonString: string) {
             'letter_presets': 'LetterPreset', 'letterpreset': 'LetterPreset', 
             'shops': 'Shop', 'shop': 'Shop', 
             'world_locations': 'WorldLocation', 'worldlocation': 'WorldLocation', 
+            'campaign_maps': 'CampaignMap', 'campaignmap': 'CampaignMap', 'maps': 'CampaignMap',
             'npcs': 'Npc', 'npc': 'Npc', 
             'combats': 'Combat', 'combat': 'Combat', 
             'homebrew_rules': 'HomebrewRule', 'homebrewrule': 'HomebrewRule', 'rules': 'HomebrewRule', 

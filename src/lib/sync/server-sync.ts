@@ -26,6 +26,7 @@ const SYNC_TABLE_ORDER = [
   'LetterPreset',
   'Shop',
   'WorldLocation',
+  'CampaignMap',
   'Npc',
   'Combat',
   'HomebrewRule',

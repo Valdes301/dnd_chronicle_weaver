@@ -86,6 +86,7 @@ export type MobileTableName =
   | 'AppSetting'
   | 'Shop'
   | 'WorldLocation'
+  | 'CampaignMap'
   | 'Npc'
   | 'Combat'
   | 'MasterChatMessage'
@@ -116,6 +117,7 @@ export const ALL_TABLES: MobileTableName[] = [
   'AppSetting',
   'Shop',
   'WorldLocation',
+  'CampaignMap',
   'Npc',
   'Combat',
   'MasterChatMessage',
@@ -977,6 +979,7 @@ export async function mobileDeleteCampaign(campaignId: string) {
   db.PossessedItems = db.PossessedItems.filter((p) => p.campaignId !== campaignId);
   db.Shop = db.Shop.filter((s) => s.campaignId !== campaignId);
   db.WorldLocation = db.WorldLocation.filter((l) => l.campaignId !== campaignId);
+  db.CampaignMap = (db.CampaignMap || []).filter((m: any) => m.campaignId !== campaignId);
   db.Npc = db.Npc.filter((n) => n.campaignId !== campaignId);
   db.Combat = db.Combat.filter((c) => c.campaignId !== campaignId);
   db.HomebrewRule = db.HomebrewRule.filter((h) => h.campaignId !== campaignId);
@@ -1689,6 +1692,13 @@ export async function mobileSaveMagicItem(item: any) {
   else db.MagicItem.push(row);
 
   await persist('MagicItem');
+  if (item.sessionId) {
+    if (!Array.isArray(db.SessionLoot)) db.SessionLoot = [];
+    if (!db.SessionLoot.some((l) => l.sessionId === item.sessionId && l.entityId === id)) {
+      db.SessionLoot.push({ sessionId: item.sessionId, entityId: id, entityType: 'item' });
+      await persist('SessionLoot');
+    }
+  }
   return actionResponse({ id });
 }
 
@@ -3245,6 +3255,9 @@ export async function mobileRestoreBackupData(jsonInput: any) {
       shop: 'Shop',
       world_locations: 'WorldLocation',
       worldlocation: 'WorldLocation',
+      campaign_maps: 'CampaignMap',
+      campaignmaps: 'CampaignMap',
+      campaignmap: 'CampaignMap',
       npcs: 'Npc',
       npc: 'Npc',
       combats: 'Combat',
@@ -3866,13 +3879,13 @@ export async function mobileBulkImport(campaignId: string, data: any) {
   });
 }
 
-export async function mobileQuickSaveRewardAction(campaignId: string, name: string, description: string) {
+export async function mobileQuickSaveRewardAction(campaignId: string, name: string, description: string, sessionId?: string) {
   const db = await getMobileDb();
   const now = new Date().toISOString();
   const row = {
     id: makeUuid(),
     campaignId,
-    sessionId: null,
+    sessionId: sessionId || null,
     name,
     description,
     createdAt: now,
@@ -3880,7 +3893,7 @@ export async function mobileQuickSaveRewardAction(campaignId: string, name: stri
   };
   db.Reward.push(row);
   await persist('Reward');
-  return actionResponse(row);
+  return actionResponse({ success: true, ...row });
 }
 
 export const mobileLinkExistingQuestsToEntitiesAction = mobileLinkExistingQuestsToEntities;
@@ -3906,6 +3919,67 @@ export async function mobileGetAllWorldLocationsAction(campaignId?: string) {
 }
 
 export const mobileGetWorldLocationsAction = mobileGetAllWorldLocationsAction;
+
+export async function mobileGetCampaignMapsAction(campaignId?: string, sessionId?: string) {
+  const db = await getMobileDb();
+  const list = Array.isArray(db.CampaignMap) ? db.CampaignMap : [];
+  let maps = campaignId
+    ? list.filter((m: any) => m.campaignId === campaignId || m.campaignId === 'system')
+    : list;
+  if (sessionId) {
+    maps = maps.filter((m: any) => m.sessionId === sessionId);
+  }
+  const sorted = [...maps].sort((a: any, b: any) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  return actionResponse(sorted);
+}
+
+export async function mobileSaveCampaignMapAction(data: any) {
+  const db = await getMobileDb();
+  if (!Array.isArray(db.CampaignMap)) db.CampaignMap = [];
+  const id = data?.id || makeUuid();
+  const now = new Date().toISOString();
+  const idx = db.CampaignMap.findIndex((m: any) => m.id === id);
+  const existing = idx > -1 ? db.CampaignMap[idx] : null;
+  const resolvedSessionId =
+    data?.sessionId !== undefined ? (data.sessionId || null) : (existing?.sessionId ?? null);
+  const row = {
+    id,
+    campaignId: data?.campaignId || existing?.campaignId || 'system',
+    sessionId: resolvedSessionId,
+    title: String(data?.title || existing?.title || 'Mappa Senza Titolo').trim(),
+    category: String(data?.category || existing?.category || 'Dungeon').trim(),
+    width: Number.isFinite(Number(data?.width)) ? Math.max(400, Number(data.width)) : existing?.width || 1600,
+    height: Number.isFinite(Number(data?.height)) ? Math.max(300, Number(data.height)) : existing?.height || 1120,
+    projectData:
+      typeof data?.projectData === 'string' ? data.projectData : JSON.stringify(data?.projectData || {}),
+    thumbnailDataUrl: data?.thumbnailDataUrl ?? existing?.thumbnailDataUrl ?? null,
+    createdAt: existing?.createdAt || data?.createdAt || now,
+    updatedAt: now,
+  };
+  if (idx > -1) db.CampaignMap[idx] = row;
+  else db.CampaignMap.unshift(row);
+  await persist('CampaignMap');
+  return actionResponse(row);
+}
+
+export async function mobileLinkCampaignMapToSessionAction(mapId: string, sessionId: string | null) {
+  const db = await getMobileDb();
+  if (!Array.isArray(db.CampaignMap)) db.CampaignMap = [];
+  const row = db.CampaignMap.find((m: any) => m.id === mapId);
+  if (row) {
+    row.sessionId = sessionId || null;
+    row.updatedAt = new Date().toISOString();
+    await persist('CampaignMap');
+  }
+  return actionResponse(row || { success: true });
+}
+
+export async function mobileDeleteCampaignMapAction(id: string) {
+  const db = await getMobileDb();
+  db.CampaignMap = (db.CampaignMap || []).filter((m: any) => m.id !== id);
+  await persist('CampaignMap');
+  return actionResponse({ success: true });
+}
 
 export async function mobileGetCampaignNpcsAction(campaignId: string) {
   const db = await getMobileDb();
@@ -4256,6 +4330,7 @@ const MOBILE_SYNC_TABLES: MobileTableName[] = [
   'LetterPreset',
   'Shop',
   'WorldLocation',
+  'CampaignMap',
   'Npc',
   'Combat',
   'HomebrewRule',

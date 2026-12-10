@@ -81,6 +81,9 @@ const MUTATING_ACTIONS_THAT_REFRESH_BOOTSTRAP = new Set<string>([
   'bulkSaveImportedContentAction',
   'saveWorldLocation',
   'deleteWorldLocation',
+  'saveCampaignMapAction',
+  'linkCampaignMapToSessionAction',
+  'deleteCampaignMapAction',
   'saveNpc',
   'deleteNpc',
   'saveShop',
@@ -216,7 +219,7 @@ async function callServerRpc<T = any>(action: string, ...args: any[]): Promise<T
         case 'scanSessionForLoot': res = await mobileAi.mobileScanSessionForLoot(args[0]); break;
         case 'getSessionLoot': res = await mobileSql.mobileGetSessionLoot(args[0]); break;
         case 'clearSessionLoot': res = await mobileSql.mobileClearSessionLoot(args[0]); break;
-        case 'quickSaveRewardAction': res = await mobileSql.mobileQuickSaveRewardAction(args[0], args[1], args[2]); break;
+        case 'quickSaveRewardAction': res = await mobileSql.mobileQuickSaveRewardAction(args[0], args[1], args[2], args[3]); break;
         case 'updateReward': res = await mobileSql.mobileUpdateReward(args[0], args[1], args[2]); break;
         case 'deleteReward': res = await mobileSql.mobileDeleteReward(args[0]); break;
         case 'linkExistingQuestsToEntitiesAction': res = await mobileSql.mobileLinkExistingQuestsToEntitiesAction(args[0], args[1]); break;
@@ -274,6 +277,10 @@ async function callServerRpc<T = any>(action: string, ...args: any[]): Promise<T
         case 'getWorldLocationsAction': res = await mobileSql.mobileGetWorldLocationsAction(args[0]); break;
         case 'generateLocationAction': res = await mobileAi.mobileGenerateLocation(args[0]); break;
         case 'generateMapAction': res = await mobileAi.mobileGenerateMap(args[0]); break;
+        case 'getCampaignMapsAction': res = await mobileSql.mobileGetCampaignMapsAction(args[0], args[1]); break;
+        case 'saveCampaignMapAction': res = await mobileSql.mobileSaveCampaignMapAction(args[0]); break;
+        case 'linkCampaignMapToSessionAction': res = await mobileSql.mobileLinkCampaignMapToSessionAction(args[0], args[1]); break;
+        case 'deleteCampaignMapAction': res = await mobileSql.mobileDeleteCampaignMapAction(args[0]); break;
         case 'generateNpcAction': res = await mobileAi.mobileGenerateNpc(args[0]); break;
         case 'getNpcSummary': res = await mobileSql.mobileGetNpcSummary(args[0]); break;
         case 'updateNpcIdentityAction': res = await mobileAi.mobileUpdateNpcIdentity(args[0], args[1]); break;
@@ -669,6 +676,14 @@ export const generateLocationAction = (...args: any[]) =>
   callServerRpc('generateLocationAction', ...args);
 export const generateMapAction = (...args: any[]) =>
   callServerRpc('generateMapAction', ...args);
+export const getCampaignMapsAction = (campaignId?: string, sessionId?: string) =>
+  callServerRpc('getCampaignMapsAction', campaignId, sessionId);
+export const saveCampaignMapAction = (data: any) =>
+  callServerRpc('saveCampaignMapAction', data);
+export const linkCampaignMapToSessionAction = (mapId: string, sessionId: string | null) =>
+  callServerRpc('linkCampaignMapToSessionAction', mapId, sessionId);
+export const deleteCampaignMapAction = (id: string) =>
+  callServerRpc('deleteCampaignMapAction', id);
 export const generateNpcAction = (...args: any[]) =>
   callServerRpc('generateNpcAction', ...args);
 export const getNpcSummary = (campaignId: string) =>

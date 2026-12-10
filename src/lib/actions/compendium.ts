@@ -103,6 +103,9 @@ export async function saveMagicItem(item: any) {
             .join(', ');
         db.prepare(`INSERT INTO MagicItem (${insertCols.join(',')}) VALUES (${insertCols.map(() => '?').join(',')}) ON CONFLICT(id) DO UPDATE SET ${updateSet}`)
             .run(...insertCols.map(c => d[c]));
+        if (item.sessionId) {
+            db.prepare(`INSERT OR IGNORE INTO SessionLoot (sessionId, entityId, entityType) VALUES (?, ?, 'item')`).run(item.sessionId, id);
+        }
         return actionResponse({ id });
     } catch (e: any) { return actionResponse(null, e?.message || "Errore salvataggio oggetto magico"); }
 }

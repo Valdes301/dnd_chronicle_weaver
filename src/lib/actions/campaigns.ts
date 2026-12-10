@@ -849,8 +849,8 @@ export async function scanSessionForLoot(sessionId: string) {
 
 export async function getSessionLoot(sessionId: string) {
     try {
-        const items = db.prepare(`SELECT m.* FROM MagicItem m JOIN SessionLoot l ON m.id = l.entityId WHERE l.sessionId = ? AND l.entityType = 'item'`).all(sessionId) as MagicItem[];
-        const monsters = db.prepare(`SELECT m.* FROM Monster m JOIN SessionLoot l ON m.id = l.entityId WHERE l.sessionId = ? AND l.entityType = 'monster'`).all(sessionId) as Monster[];
+        const items = db.prepare(`SELECT m.* FROM MagicItem m JOIN SessionLoot l ON m.id = l.entityId WHERE l.sessionId = ? AND l.entityType IN ('item', 'MagicItem')`).all(sessionId) as MagicItem[];
+        const monsters = db.prepare(`SELECT m.* FROM Monster m JOIN SessionLoot l ON m.id = l.entityId WHERE l.sessionId = ? AND l.entityType IN ('monster', 'Monster')`).all(sessionId) as Monster[];
         const rewards = db.prepare("SELECT * FROM Reward WHERE sessionId = ?").all(sessionId) as Reward[];
         const characterEvents = db.prepare(`SELECT e.*, CASE WHEN e.characterType = 'pc' THEN p.name ELSE n.name END as characterName, e.characterType FROM CharacterEvent e LEFT JOIN PlayerCharacter p ON e.characterId = p.id AND e.characterType = 'pc' LEFT JOIN Npc n ON e.characterId = n.id AND e.characterType = 'npc' WHERE e.sessionId = ? ORDER BY e.order_index ASC`).all(sessionId) as any[];
         return actionResponse({ items, monsters, rewards, characterEvents });
@@ -869,14 +869,14 @@ export async function clearSessionLoot(sessionId: string) {
     } catch (e: any) { return actionResponse(null, e.message); }
 }
 
-export async function quickSaveRewardAction(campaignId: string, name: string, description: string) {
+export async function quickSaveRewardAction(campaignId: string, name: string, description: string, sessionId?: string) {
     try {
         const now = new Date().toISOString();
         const rewardCols = getTableCols('Reward');
-        const d: Record<string, any> = { id: randomUUID(), campaignId, sessionId: 'manual', name, description, createdAt: now, updatedAt: now };
+        const d: Record<string, any> = { id: randomUUID(), campaignId, sessionId: sessionId || 'manual', name, description, createdAt: now, updatedAt: now };
         const insertCols = Object.keys(d).filter(c => rewardCols.includes(c.toLowerCase()));
         db.prepare(`INSERT INTO Reward (${insertCols.join(',')}) VALUES (${insertCols.map(() => '?').join(',')})`).run(...insertCols.map(c => d[c]));
-        return actionResponse({ success: true });
+        return actionResponse({ success: true, ...d });
     } catch (e: any) { return actionResponse(null, e.message); }
 }
 
