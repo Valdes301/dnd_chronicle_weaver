@@ -161,10 +161,13 @@ export function MapGenerator({
   const [isArchiveOpen, setIsArchiveOpen] = useState<boolean>(false);
   const [isLoadingArchive, setIsLoadingArchive] = useState<boolean>(false);
 
-  // Expandable Right Sidebar (collapsed by default for immediate focus & clean mobile)
-  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(false);
+  // Expandable Right Sidebar: visible & floating by default on desktop (lg+), slide-over Sheet on mobile
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
   const [studioTab, setStudioTab] = useState<StudioSidebarTab>('disegna');
+  const [touchPageScrollMode, setTouchPageScrollMode] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false
+  );
 
   // Tools, Brushes & Graphic Tablet
   const [tool, setTool] = useState<MapTool>('brush');
@@ -810,10 +813,42 @@ export function MapGenerator({
   );
 
   return (
-    <div className="flex flex-col gap-3 w-full">
-      {/* BARRA SUPERIORE DELLO STUDIO (COMPATTA & RESPONSIVE) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-card/85 px-3 py-2">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
+    <div
+      className={cn(
+        'relative flex flex-col gap-3 w-full transition-[padding] duration-200',
+        !embedded && desktopSidebarOpen && 'lg:pr-[356px]'
+      )}
+    >
+      {/* PULSANTE ICONA FLOTTANTE SEMPRE VISIBILE SU TUTTA LA PAGINA PER APRIRE/CHIUDERE LA SIDEBAR */}
+      {!embedded && (
+        <Button
+          type="button"
+          size="icon"
+          variant={desktopSidebarOpen || mobileSidebarOpen ? 'default' : 'outline'}
+          onClick={() => toggleStudioSidebar()}
+          title="Apri / Chiudi Strumenti Studio"
+          aria-label="Apri o chiudi pannello strumenti studio"
+          className={cn(
+            'fixed top-1/2 -translate-y-1/2 z-40 h-11 w-11 rounded-full shadow-2xl border transition-all duration-200',
+            'right-2.5',
+            desktopSidebarOpen
+              ? 'lg:right-[358px]'
+              : 'lg:right-3',
+            !(desktopSidebarOpen || mobileSidebarOpen) &&
+              'bg-card/95 backdrop-blur-md border-primary/50 text-primary hover:bg-primary hover:text-primary-foreground'
+          )}
+        >
+          {desktopSidebarOpen || mobileSidebarOpen ? (
+            <PanelRightClose className="h-5 w-5" />
+          ) : (
+            <PanelRightOpen className="h-5 w-5" />
+          )}
+        </Button>
+      )}
+
+      {/* BARRA SUPERIORE DELLO STUDIO (ORDINATA E SIMMETRICA SU PC E SMARTPHONE) */}
+      <div className="flex flex-col gap-2.5 rounded-lg border border-border/70 bg-card/85 p-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2">
           <Input
             value={mapTitle}
             onChange={(e) => {
@@ -821,7 +856,7 @@ export function MapGenerator({
               setIsDirty(true);
             }}
             placeholder="Titolo mappa..."
-            className="h-8 w-40 sm:w-52 text-sm font-medium bg-background/60"
+            className="h-9 min-w-0 w-full text-sm font-medium bg-background/60"
           />
           <Select
             value={mapCategory}
@@ -830,7 +865,7 @@ export function MapGenerator({
               setIsDirty(true);
             }}
           >
-            <SelectTrigger className="h-8 w-32 text-xs bg-background/60">
+            <SelectTrigger className="h-9 w-[112px] sm:w-36 text-xs bg-background/60">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -842,7 +877,7 @@ export function MapGenerator({
             </SelectContent>
           </Select>
 
-          <div className="flex items-center gap-1.5 rounded-md border border-border/60 bg-background/50 px-2 h-8">
+          <div className="flex items-center gap-1.5 rounded-md border border-border/60 bg-background/50 px-2 h-9 shrink-0">
             <Label htmlFor="player-preview-switch" className="text-xs cursor-pointer whitespace-nowrap">
               {playerPreviewMode ? 'Giocatori' : 'Master'}
             </Label>
@@ -855,41 +890,42 @@ export function MapGenerator({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
           <Button
             type="button"
             variant={aiPanelExpanded ? 'secondary' : 'outline'}
             size="sm"
-            className="h-8 gap-1.5 text-xs whitespace-nowrap shrink-0"
+            className="h-9 gap-1.5 text-xs whitespace-nowrap justify-center"
             onClick={() => setAiPanelExpanded((v) => !v)}
           >
-            <Wand2 className="h-3.5 w-3.5 text-primary" />
-            Crea con IA
-            {aiPanelExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            <Wand2 className="h-3.5 w-3.5 text-primary shrink-0" />
+            <span>Crea con IA</span>
+            {aiPanelExpanded ? <ChevronUp className="h-3 w-3 shrink-0" /> : <ChevronDown className="h-3 w-3 shrink-0" />}
           </Button>
 
           <Button
             type="button"
             variant="outline"
             size="sm"
-            className="h-8 gap-1.5 text-xs whitespace-nowrap shrink-0"
+            className="h-9 gap-1.5 text-xs whitespace-nowrap justify-center"
             onClick={() => setNewMapDialogOpen(true)}
           >
-            <FilePlus className="h-3.5 w-3.5" /> Nuova
+            <FilePlus className="h-3.5 w-3.5 shrink-0" />
+            <span>Nuova</span>
           </Button>
 
           <Button
             type="button"
             variant="outline"
             size="sm"
-            className="h-8 gap-1.5 text-xs whitespace-nowrap shrink-0"
+            className="h-9 gap-1.5 text-xs whitespace-nowrap justify-center"
             onClick={() => {
               void refreshSavedMaps();
               setIsArchiveOpen(true);
             }}
           >
-            <FolderOpen className="h-3.5 w-3.5" />
-            Archivio
+            <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+            <span>Archivio</span>
             <Badge variant="secondary" className="h-4 px-1 text-[10px] tabular-nums">
               {savedMaps.length}
             </Badge>
@@ -906,21 +942,11 @@ export function MapGenerator({
             type="button"
             variant="outline"
             size="sm"
-            className="h-8 gap-1.5 text-xs whitespace-nowrap shrink-0"
+            className="h-9 gap-1.5 text-xs whitespace-nowrap justify-center"
             onClick={() => imageInputRef.current?.click()}
           >
-            <Upload className="h-3.5 w-3.5" /> Importa
-          </Button>
-
-          <Button
-            type="button"
-            size="sm"
-            disabled={isSaving}
-            onClick={() => void handleSaveMap(false)}
-            className="h-8 gap-1.5 text-xs whitespace-nowrap shrink-0"
-          >
-            {isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-            {isDirty ? 'Salva*' : 'Salva'}
+            <Upload className="h-3.5 w-3.5 shrink-0" />
+            <span>Importa</span>
           </Button>
 
           <DropdownMenu>
@@ -929,9 +955,10 @@ export function MapGenerator({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-8 gap-1.5 text-xs whitespace-nowrap shrink-0"
+                className="h-9 gap-1.5 text-xs whitespace-nowrap justify-center w-full"
               >
-                <Download className="h-3.5 w-3.5" /> Esporta
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                <span>Esporta</span>
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
@@ -954,17 +981,13 @@ export function MapGenerator({
 
           <Button
             type="button"
-            variant={desktopSidebarOpen || mobileSidebarOpen ? 'default' : 'outline'}
             size="sm"
-            className="h-8 gap-1.5 text-xs whitespace-nowrap shrink-0"
-            onClick={() => toggleStudioSidebar()}
+            disabled={isSaving}
+            onClick={() => void handleSaveMap(false)}
+            className="h-9 gap-1.5 text-xs whitespace-nowrap justify-center"
           >
-            {desktopSidebarOpen || mobileSidebarOpen ? (
-              <PanelRightClose className="h-3.5 w-3.5" />
-            ) : (
-              <PanelRightOpen className="h-3.5 w-3.5" />
-            )}
-            Strumenti Studio
+            {isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" /> : <Save className="h-3.5 w-3.5 shrink-0" />}
+            <span>{isDirty ? 'Salva*' : 'Salva'}</span>
           </Button>
         </div>
       </div>
@@ -980,7 +1003,7 @@ export function MapGenerator({
             <div className="flex flex-wrap items-center gap-1.5">
               {worldLocations.length > 0 && (
                 <Select onValueChange={applyLocationToAi}>
-                  <SelectTrigger className="h-7 w-auto text-xs px-2 bg-background/60">
+                  <SelectTrigger className="h-8 w-auto text-xs px-2.5 bg-background/60">
                     <SelectValue placeholder="Da Mondo..." />
                   </SelectTrigger>
                   <SelectContent>
@@ -1009,10 +1032,10 @@ export function MapGenerator({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-7 text-xs gap-1"
+                className="h-8 text-xs gap-1.5 whitespace-nowrap"
                 onClick={() => sketchInputRef.current?.click()}
               >
-                <Upload className="h-3 w-3" />
+                <Upload className="h-3.5 w-3.5" />
                 {aiSketchDataUri ? 'Cambia Schizzo' : 'Carica Schizzo'}
               </Button>
               {aiSketchDataUri && (
@@ -1020,7 +1043,7 @@ export function MapGenerator({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-7 text-xs text-destructive px-2"
+                  className="h-8 text-xs text-destructive px-2"
                   onClick={() => setAiSketchDataUri(null)}
                 >
                   Rimuovi
@@ -1029,24 +1052,24 @@ export function MapGenerator({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto] gap-2.5 items-end">
-            <Textarea
-              value={aiPrompt}
-              onChange={(e) => setAiPrompt(e.target.value)}
-              rows={2}
-              placeholder="Descrivi la mappa da creare (es. Un tempio sommerso con navata centrale, colonne spezzate e altare ad est)..."
-              disabled={isGeneratingAi}
-              className="text-sm bg-background/60 resize-none min-h-[60px]"
-            />
+          <Textarea
+            value={aiPrompt}
+            onChange={(e) => setAiPrompt(e.target.value)}
+            rows={2}
+            placeholder="Descrivi la mappa da creare (es. Un tempio sommerso con navata centrale, colonne spezzate e altare ad est)..."
+            disabled={isGeneratingAi}
+            className="w-full text-sm bg-background/60 resize-y min-h-[64px]"
+          />
 
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+            <div className="grid grid-cols-2 sm:flex items-center gap-2">
               <div className="space-y-1">
                 <Label className="text-[11px] text-muted-foreground block">Tipo</Label>
                 <Select
                   value={aiMapType}
                   onValueChange={(v: 'Dungeon' | 'Città' | 'Regionale') => setAiMapType(v)}
                 >
-                  <SelectTrigger className="h-8 w-28 text-xs bg-background/60">
+                  <SelectTrigger className="h-9 w-full sm:w-36 text-xs bg-background/60">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1063,7 +1086,7 @@ export function MapGenerator({
                   value={aiComplexity}
                   onValueChange={(v: 'Semplice' | 'Dettagliata') => setAiComplexity(v)}
                 >
-                  <SelectTrigger className="h-8 w-28 text-xs bg-background/60">
+                  <SelectTrigger className="h-9 w-full sm:w-36 text-xs bg-background/60">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1072,40 +1095,30 @@ export function MapGenerator({
                   </SelectContent>
                 </Select>
               </div>
-
-              <Button
-                type="button"
-                onClick={() => void handleGenerateAiBase()}
-                disabled={isGeneratingAi}
-                className="h-8 gap-1.5 text-xs whitespace-nowrap shrink-0 mt-4 md:mt-0"
-              >
-                {isGeneratingAi ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Wand2 className="h-3.5 w-3.5" />
-                )}
-                {isGeneratingAi ? 'Generazione...' : 'Genera Mappa con IA'}
-              </Button>
-
-              <Button
-                type="button"
-                variant="outline"
-                className="h-8 gap-1.5 text-xs whitespace-nowrap shrink-0 mt-4 md:mt-0"
-                onClick={() => toggleStudioSidebar('disegna')}
-              >
-                <Paintbrush className="h-3.5 w-3.5" />
-                Disegna a Mano
-              </Button>
             </div>
+
+            <Button
+              type="button"
+              onClick={() => void handleGenerateAiBase()}
+              disabled={isGeneratingAi}
+              className="w-full sm:w-auto h-9 px-5 gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0"
+            >
+              {isGeneratingAi ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Wand2 className="h-3.5 w-3.5" />
+              )}
+              {isGeneratingAi ? 'Generazione...' : 'Genera Mappa con IA'}
+            </Button>
           </div>
         </div>
       )}
 
-      {/* AREA DI LAVORO PRINCIPALE: CANVAS + SIDEBAR DESTRA ESPANDIBILE (DESKTOP) */}
+      {/* AREA DI LAVORO PRINCIPALE: CANVAS + SIDEBAR DESTRA FLOTTANTE */}
       <div
         className={cn(
           'grid grid-cols-1 gap-3 items-stretch',
-          desktopSidebarOpen && 'lg:grid-cols-[minmax(0,1fr)_340px]'
+          embedded && desktopSidebarOpen && 'lg:grid-cols-[minmax(0,1fr)_340px]'
         )}
       >
 
@@ -1113,7 +1126,7 @@ export function MapGenerator({
         <section className="flex flex-col rounded-lg border border-border/70 bg-card/80 overflow-hidden">
           {/* Barra comandi rapidi canvas */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background/60 px-2.5 py-1.5">
-            <div className="flex items-center gap-1 overflow-x-auto">
+            <div className="flex flex-wrap items-center gap-1">
               {QUICK_CANVAS_TOOLS.map((qt) => {
                 const Icon = qt.icon;
                 const active = tool === qt.id;
@@ -1123,9 +1136,12 @@ export function MapGenerator({
                     type="button"
                     variant={active ? 'default' : 'ghost'}
                     size="sm"
-                    className="h-7 px-2 gap-1 text-xs shrink-0"
+                    className="h-8 px-2 gap-1 text-xs shrink-0"
                     onClick={() => {
                       setTool(qt.id);
+                      if (['brush', 'eraser', 'stamp', 'pin', 'ruler', 'pan'].includes(qt.id)) {
+                        setTouchPageScrollMode(false);
+                      }
                       if (qt.id === 'stamp') toggleStudioSidebar('timbri');
                     }}
                     title={qt.label}
@@ -1135,6 +1151,34 @@ export function MapGenerator({
                   </Button>
                 );
               })}
+
+              {/* Switch rapido mobile: Scorri pagina vs Disegna sulla tela */}
+              <div className="flex lg:hidden items-center rounded-md border border-border/70 bg-muted/60 p-0.5 ml-1">
+                <button
+                  type="button"
+                  onClick={() => setTouchPageScrollMode(true)}
+                  className={cn(
+                    'px-2 py-1 text-[11px] font-semibold rounded transition-colors',
+                    touchPageScrollMode
+                      ? 'bg-primary text-primary-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  Scorri
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTouchPageScrollMode(false)}
+                  className={cn(
+                    'px-2 py-1 text-[11px] font-semibold rounded transition-colors',
+                    !touchPageScrollMode
+                      ? 'bg-primary text-primary-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  Disegna
+                </button>
+              </div>
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
@@ -1142,7 +1186,7 @@ export function MapGenerator({
                 type="button"
                 variant="outline"
                 size="icon"
-                className="h-7 w-7"
+                className="h-8 w-8"
                 disabled={!historyState.canUndo}
                 onClick={() => workspaceRef.current?.undo()}
                 title="Annulla (Ctrl+Z)"
@@ -1153,7 +1197,7 @@ export function MapGenerator({
                 type="button"
                 variant="outline"
                 size="icon"
-                className="h-7 w-7"
+                className="h-8 w-8"
                 disabled={!historyState.canRedo}
                 onClick={() => workspaceRef.current?.redo()}
                 title="Ripeti (Ctrl+Y)"
@@ -1165,8 +1209,8 @@ export function MapGenerator({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7"
-                onClick={() => setZoom((z) => Math.max(0.25, Number((z - 0.15).toFixed(2))))}
+                className="h-8 w-8"
+                onClick={() => setZoom((z) => Math.max(0.2, Number((z - 0.15).toFixed(2))))}
                 title="Riduci Zoom"
               >
                 <ZoomOut className="h-3.5 w-3.5" />
@@ -1178,7 +1222,7 @@ export function MapGenerator({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7"
+                className="h-8 w-8"
                 onClick={() => setZoom((z) => Math.min(4, Number((z + 0.15).toFixed(2))))}
                 title="Aumenta Zoom"
               >
@@ -1188,22 +1232,40 @@ export function MapGenerator({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7"
+                className="h-8 w-8"
                 onClick={() => {
                   workspaceRef.current?.resetView();
-                  setZoom(embedded ? 0.52 : 0.62);
+                  if (!isMobileViewport()) {
+                    setZoom(embedded ? 0.52 : 0.62);
+                  }
                 }}
                 title="Centra Vista"
               >
                 <Maximize className="h-3.5 w-3.5" />
               </Button>
+              {embedded && (
+                <Button
+                  type="button"
+                  variant={desktopSidebarOpen || mobileSidebarOpen ? 'default' : 'outline'}
+                  size="icon"
+                  className="h-8 w-8 ml-1"
+                  onClick={() => toggleStudioSidebar()}
+                  title="Apri / Chiudi Strumenti Studio"
+                >
+                  {desktopSidebarOpen || mobileSidebarOpen ? (
+                    <PanelRightClose className="h-3.5 w-3.5" />
+                  ) : (
+                    <PanelRightOpen className="h-3.5 w-3.5" />
+                  )}
+                </Button>
+              )}
             </div>
           </div>
 
           <div
             className={cn(
               'relative flex-1',
-              embedded ? 'min-h-[420px] h-[56vh]' : 'min-h-[460px] lg:h-[700px]'
+              embedded ? 'min-h-[340px] h-[48vh]' : 'min-h-[360px] h-[54vh] lg:h-[700px]'
             )}
           >
             <MapCanvasWorkspace
@@ -1263,6 +1325,7 @@ export function MapGenerator({
                   setLayers(restoredLayers);
                 }
               }}
+              touchScrollMode={touchPageScrollMode}
             />
           </div>
 
@@ -1282,14 +1345,24 @@ export function MapGenerator({
             <div className="flex items-center gap-2 tabular-nums">
               <span>{STUDIO_TOOL_ITEMS.find((t) => t.id === tool)?.label}</span>
               <span className="text-border">|</span>
-              <span>Spazio + Trascina: Sposta</span>
+              <span className="lg:hidden">
+                {touchPageScrollMode ? 'Scorri pagina' : 'Tocca: Disegna • 2 dita: Zoom'}
+              </span>
+              <span className="hidden lg:inline">Spazio + Trascina: Sposta</span>
             </div>
           </div>
         </section>
 
-        {/* SIDEBAR DESTRA ESPANDIBILE SU DESKTOP (lg+) */}
+        {/* SIDEBAR DESTRA FLOTTANTE SEMPRE VISIBILE SU DESKTOP (lg+) */}
         {desktopSidebarOpen && (
-          <aside className="hidden lg:flex flex-col rounded-lg border border-border/70 bg-card/85 p-3 max-h-[756px] overflow-hidden">
+          <aside
+            className={cn(
+              'hidden lg:flex flex-col rounded-xl border border-border/80 bg-card/95 backdrop-blur-md p-3 overflow-hidden shadow-2xl',
+              embedded
+                ? 'max-h-[756px]'
+                : 'fixed top-16 bottom-4 right-3 w-[340px] z-30'
+            )}
+          >
             {renderStudioSidebar()}
           </aside>
         )}
@@ -1536,6 +1609,7 @@ export function MapGenerator({
                         <img
                           src={m.thumbnailDataUrl}
                           alt={m.title}
+                          referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
                         />
                       ) : (

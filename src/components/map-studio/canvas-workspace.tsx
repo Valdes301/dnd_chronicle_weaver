@@ -1265,7 +1265,7 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
       }
 
       const pt = clientToCanvas(e.clientX, e.clientY);
-      setCursorPos({ x: pt.x, y: pt.y, visible: true });
+      setCursorPos({ x: pt.x, y: pt.y, visible: e.pointerType !== 'touch' });
 
       const sess = drawSessionRef.current;
       if (!sess.active || sess.pointerId !== e.pointerId) return;
@@ -1665,7 +1665,7 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
         }}
       >
         <div
-          className="relative origin-center shadow-2xl border border-slate-700/80"
+          className="relative shrink-0 origin-center shadow-2xl ring-1 ring-slate-700/80"
           style={{
             width: `${width}px`,
             height: `${height}px`,
