@@ -1,12 +1,12 @@
 # ==========================================
 # Fase 1: Dipendenze runtime native per TARGETPLATFORM (es. linux/arm64 Raspberry Pi)
 # ==========================================
-FROM --platform=$TARGETPLATFORM node:22-bookworm-slim AS deps
+FROM node:22-bookworm-slim AS deps
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
-# Installa solo le dipendenze di produzione per l'architettura target (better-sqlite3, sharp/@img ARM64)
-COPY package.json package-lock.json ./
+# Installa solo le dipendenze di produzione per l'architettura target (better-sqlite3, sharp/@img)
+COPY package.json ./
 RUN npm install --omit=dev --no-audit --no-fund --legacy-peer-deps
 
 # ==========================================
@@ -15,7 +15,7 @@ RUN npm install --omit=dev --no-audit --no-fund --legacy-peer-deps
 FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY package.json package-lock.json ./
+COPY package.json ./
 RUN npm install --no-audit --no-fund --legacy-peer-deps
 COPY . .
 
@@ -29,7 +29,7 @@ RUN npm run build
 # ==========================================
 # Fase 3: Runner di produzione per TARGETPLATFORM (Raspberry Pi / ARM64 o x86)
 # ==========================================
-FROM --platform=$TARGETPLATFORM node:22-bookworm-slim AS runner
+FROM node:22-bookworm-slim AS runner
 WORKDIR /app
 
 # dumb-init per gestione sicura dei segnali PID 1 e curl per healthcheck
