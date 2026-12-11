@@ -22,6 +22,7 @@ interface StoryMapsPanelProps {
   defaultAiPrompt?: string;
   maps: CampaignMap[];
   onMapsChange: (maps: CampaignMap[]) => void;
+  onRefreshParent?: () => void;
 }
 
 export function StoryMapsPanel({
@@ -30,6 +31,7 @@ export function StoryMapsPanel({
   defaultAiPrompt,
   maps,
   onMapsChange,
+  onRefreshParent,
 }: StoryMapsPanelProps) {
   const { toast } = useToast();
   const [studioOpen, setStudioOpen] = useState(false);
@@ -73,6 +75,7 @@ export function StoryMapsPanel({
       : [savedMap, ...maps];
     onMapsChange(updated);
     setEditingMap(savedMap);
+    onRefreshParent?.();
   };
 
   const handleLinkExisting = async (map: CampaignMap) => {
@@ -91,6 +94,7 @@ export function StoryMapsPanel({
       onMapsChange([{ ...map, sessionId: sessionId || null }, ...maps]);
     }
     setPickerOpen(false);
+    onRefreshParent?.();
     toast({ title: 'Mappa collegata alla storia' });
   };
 
@@ -107,6 +111,7 @@ export function StoryMapsPanel({
       }
     }
     onMapsChange(maps.filter((m) => m.id !== mapId));
+    onRefreshParent?.();
     toast({ title: 'Mappa scollegata dalla storia' });
   };
 
