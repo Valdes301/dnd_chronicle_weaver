@@ -2,12 +2,13 @@
 
 import { Type } from '@google/genai';
 import { getActiveFlashModel, getGenAI, safeGenerateContent } from '@/ai/genai-client';
-import type { StoryMapSuggestion } from '@/components/map-studio/types';
+import type { AiMapKnownEntity, StoryMapSuggestion } from '@/components/map-studio/types';
 
 export interface SuggestStoryMapsInput {
   storyTitle?: string;
   storyText: string;
   campaignSetting?: string;
+  knownEntities?: AiMapKnownEntity[];
 }
 
 function normalizeMapType(raw?: string): 'Dungeon' | 'Città' | 'Regionale' {
@@ -36,11 +37,20 @@ export async function suggestStoryMaps(
   const ai = getGenAI('SUMMARY');
   const model = getActiveFlashModel('SUMMARY');
 
+  const entitiesHint =
+    Array.isArray(input.knownEntities) && input.knownEntities.length > 0
+      ? `\nEntità note della campagna (cita nei prompt i nomi esatti dei PNG o oggetti se compaiono in quella scena):\n${input.knownEntities
+          .slice(0, 28)
+          .map((e) => `- ${e.name} (${e.type})`)
+          .join('\n')}`
+      : '';
+
   const prompt = `Sei un Architetto Cartografo esperto per D&D 5e.
 Analizza la seguente storia/sessione e proponi da 2 a 4 mappe pratiche e distinte che servono davvero al Master per giocare questa avventura (es. una mappa Regionale di viaggio se ci sono spostamenti, una mappa Città/Taverna per le scene urbane, e 1-2 Dungeon/Interni per le scene chiave o combattimenti).
 
 Titolo Storia: ${input.storyTitle || 'Sessione senza titolo'}
 Ambientazione: ${input.campaignSetting || 'Fantasy D&D 5e'}
+${entitiesHint}
 
 Testo della Storia:
 ${cleanText.slice(0, 9000)}
@@ -50,7 +60,7 @@ Per ogni mappa proposta indica:
 - mapType: esattamente uno tra "Dungeon", "Città", "Regionale"
 - complexity: "Semplice" oppure "Dettagliata"
 - reason: spiegazione breve (1-2 frasi) del perché questa mappa serve in questa storia
-- prompt: istruzione dettagliata e visiva in italiano pronta per generare la mappa SVG (stanze, corridoi, elementi chiave, passaggi segreti, punti d'interesse della storia).`;
+- prompt: istruzione dettagliata e visiva in italiano pronta per generare la mappa (stanze, corridoi, elementi chiave, passaggi segreti, PNG/tesori presenti nella scena).`;
 
   const response = await safeGenerateContent(
     ai,

@@ -347,27 +347,51 @@ async function callServerRpc<T = any>(action: string, ...args: any[]): Promise<T
   }
 
   try {
-    const res = await fetch('/api/action', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      credentials: 'same-origin',
-      cache: 'no-store',
-      body: JSON.stringify({ action, args }),
-    });
+    const postAction = () =>
+      fetch('/api/action', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        body: JSON.stringify({ action, args }),
+      });
 
-    const rawText = await res.text();
+    let res = await postAction();
+    let rawText = await res.text();
     let parsed: any = null;
-    try {
-      parsed = rawText && rawText.trim() ? JSON.parse(rawText) : null;
-    } catch {
-      const snippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 140);
+
+    const tryParseJson = (txt: string) => {
+      if (!txt || !txt.trim()) return null;
+      try {
+        return JSON.parse(txt);
+      } catch {
+        return null;
+      }
+    };
+
+    parsed = tryParseJson(rawText);
+
+    // Se il dev server o il proxy Cloud Run era in riavvio e ha restituito una pagina HTML, riprova 1 volta dopo 1.2s
+    if (!parsed && rawText.trim().startsWith('<')) {
+      await new Promise((r) => setTimeout(r, 1200));
+      res = await postAction();
+      rawText = await res.text();
+      parsed = tryParseJson(rawText);
+    }
+
+    if (!parsed) {
+      const trimmed = rawText.trim();
+      const isHtml = trimmed.startsWith('<');
+      const snippet = isHtml ? '' : rawText.replace(/\s+/g, ' ').trim().slice(0, 140);
       return {
         success: false,
         data: null,
-        error: `Risposta non valida dal server (HTTP ${res.status})${snippet ? `: ${snippet}` : ''}`,
+        error: isHtml
+          ? `Il server ha restituito una pagina HTML invece di JSON (HTTP ${res.status}): possibile timeout della richiesta o riavvio del server in corso. Riprova tra qualche secondo.`
+          : `Risposta non valida dal server (HTTP ${res.status})${snippet ? `: ${snippet}` : ''}`,
       } as unknown as T;
     }
 

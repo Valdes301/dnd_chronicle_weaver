@@ -382,15 +382,278 @@ export async function mobileGenerateLocation(input: any) {
 
 export async function mobileGenerateMap(input: any) {
   try {
-    const prompt = `Genera una mappa SVG minimale ed elegante per D&D 5e basata su: ${JSON.stringify(input)}. Restituisci SOLO un blocco XML <svg>...</svg> valido.`;
-    const svgString = await runMobileAi('WORLD', prompt, 'Sei un cartografo fantasy esperto. Restituisci esclusivamente codice SVG puro.');
-    return actionResponse({ svgString: svgString.includes('<svg') ? svgString : '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="100%" height="100%" fill="#111"/><text x="50%" y="50%" fill="#fff" text-anchor="middle">Mappa Non Disponibile</text></svg>' });
+    const mapType = input?.mapType || 'Dungeon';
+    const complexity = input?.complexity || 'Semplice';
+    const mode = input?.mode || 'blueprint';
+
+    if (mode === 'svg') {
+      const svgPrompt = `Genera una mappa SVG per D&D 5e (${mapType}, ${complexity}). Restituisci SOLO <svg viewBox="0 0 1000 700">...</svg> con sfondo TRASPARENTE (nessun rect fill="white") e data-master-only="true" su trappole/segreti. Richiesta: ${input?.prompt || ''}`;
+      const contents: any = input?.photoDataUri
+        ? [{ inlineData: { mimeType: 'image/jpeg', data: String(input.photoDataUri).replace(/^data:[^;]+;base64,/, '') } }, { text: svgPrompt }]
+        : svgPrompt;
+      const svgText = await runMobileAi('WORLD', contents, 'Sei un cartografo fantasy esperto. Restituisci esclusivamente codice SVG puro.');
+      const match = String(svgText || '').match(/<svg[\s\S]*?>[\s\S]*?<\/svg>/i);
+      return actionResponse({
+        svgString: match ? match[0] : '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 700"><text x="500" y="350" fill="#26211c" text-anchor="middle">Mappa Non Disponibile</text></svg>',
+      });
+    }
+
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING' },
+        visualStyle: { type: 'STRING' },
+        baseTerrain: { type: 'STRING' },
+        rooms: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              id: { type: 'STRING' },
+              name: { type: 'STRING' },
+              x: { type: 'NUMBER' },
+              y: { type: 'NUMBER' },
+              w: { type: 'NUMBER' },
+              h: { type: 'NUMBER' },
+              shape: { type: 'STRING' },
+              floor: { type: 'STRING' },
+              walled: { type: 'BOOLEAN' },
+              masterOnly: { type: 'BOOLEAN' },
+            },
+            required: ['name', 'x', 'y', 'w', 'h'],
+          },
+        },
+        paths: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              kind: { type: 'STRING' },
+              width: { type: 'NUMBER' },
+              masterOnly: { type: 'BOOLEAN' },
+              points: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  properties: { x: { type: 'NUMBER' }, y: { type: 'NUMBER' } },
+                  required: ['x', 'y'],
+                },
+              },
+            },
+            required: ['kind', 'points'],
+          },
+        },
+        zones: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              kind: { type: 'STRING' },
+              x: { type: 'NUMBER' },
+              y: { type: 'NUMBER' },
+              r: { type: 'NUMBER' },
+            },
+            required: ['kind', 'x', 'y', 'r'],
+          },
+        },
+        stamps: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              kind: { type: 'STRING' },
+              x: { type: 'NUMBER' },
+              y: { type: 'NUMBER' },
+              scale: { type: 'NUMBER' },
+              rotation: { type: 'NUMBER' },
+              masterOnly: { type: 'BOOLEAN' },
+              label: { type: 'STRING' },
+            },
+            required: ['kind', 'x', 'y'],
+          },
+        },
+        pins: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              title: { type: 'STRING' },
+              content: { type: 'STRING' },
+              category: { type: 'STRING' },
+              x: { type: 'NUMBER' },
+              y: { type: 'NUMBER' },
+              masterOnly: { type: 'BOOLEAN' },
+              matchedEntityName: { type: 'STRING' },
+            },
+            required: ['title', 'content', 'category', 'x', 'y'],
+          },
+        },
+      },
+      required: ['rooms', 'paths', 'stamps', 'pins'],
+    };
+
+    const isSingleRoomPrompt = /\b(singol[ao] stanza|una stanza|stanza singola|single room|una sola camera|singola camera)\b/i.test(
+      input?.prompt || ''
+    );
+    const minRooms = isSingleRoomPrompt ? 1 : complexity === 'Dettagliata' ? 5 : 3;
+    const entitiesBlock =
+      Array.isArray(input?.knownEntities) && input.knownEntities.length > 0
+        ? `\nEntità reali della campagna (usa matchedEntityName esatto nei pin quando rilevante):\n${input.knownEntities
+            .map((e: any) => `- ${e.name} [${e.type}]`)
+            .join('\n')}`
+        : '';
+
+    const layoutBlock =
+      input?.proceduralLayout?.rooms?.length
+        ? `\nPlanimetria procedurale 0..100 (non sovrapporre le stanze):\nStanze: ${JSON.stringify(
+            input.proceduralLayout.rooms
+          )}\nCorridoi: ${JSON.stringify(input.proceduralLayout.corridors)}`
+        : '';
+
+    const promptText = `Progetta una mappa JSON strutturata (coordinate 0..100 dove x=0,y=0 è NORD-OVEST e x=100,y=100 è SUD-EST) per D&D 5e.
+Tipo: ${mapType} | Dettaglio: ${complexity}
+Descrizione: ${input?.prompt || 'Scenario fantasy'}${layoutBlock}${entitiesBlock}
+REGOLE:
+- Geografia: Nord y 6..32, Centro y 34..64, Sud y 66..92; Ovest x 6..32, Est x 66..92. Se ci sono 2 piani, affianca Piano Terra (Ovest) e Piano Superiore (Est) con scale.
+- visualStyle: usa "night" su cripte, caverne o sotterranei gelidi/bui; "parchment" su manieri, città diurne e mappe regionali.
+- rooms (OBBLIGATORIO almeno ${minRooms} stanze/caverne con x,y,w,h validi): shape "irregular" per caverne/tunnel organici, "ellipse" per pozzi/cisterne, "rect" per sale squadrate.
+- paths: collega sempre tutte le stanze fino al loro interno con corridoi/strade (mai staccati a metà).
+- zones: forest, water, swamp, sand, snow, rubble, lava, grass, dirt, mushrooms, slime, arcane, emerald, chasm.
+- Timbri validi: tree-oak, tree-pine, tree-palm, boulder, stalagmite, bush, mountain, waterfall, door-wood, door-double, door-secret, stairs-straight, stairs-spiral, pillar, bridge, chest, altar, table-round, table-rect, bed, barrel, campfire, trap-spikes, compass, tower, castle-ruin, camp-tent, anchor.
+- Usa masterOnly:true SOLO per porte segrete, trappole e tesori nascosti (mai su aree pubbliche).`;
+
+    const contents: any = input?.photoDataUri
+      ? [{ inlineData: { mimeType: 'image/jpeg', data: String(input.photoDataUri).replace(/^data:[^;]+;base64,/, '') } }, { text: promptText }]
+      : promptText;
+
+    let blueprint: any = null;
+    try {
+      blueprint = await runMobileAi(
+        'WORLD',
+        contents,
+        'Sei un Architetto Cartografo per D&D 5e. Restituisci esclusivamente JSON strutturato.',
+        schema
+      );
+      if (Array.isArray(blueprint)) blueprint = blueprint[0] || null;
+      if (blueprint?.blueprint) blueprint = blueprint.blueprint;
+    } catch (err: any) {
+      const msg = String(err?.message || '').toLowerCase();
+      if (
+        msg.includes('chiave') ||
+        msg.includes('quota') ||
+        msg.includes('429') ||
+        msg.includes('timeout') ||
+        msg.includes('503') ||
+        msg.includes('resource_exhausted')
+      ) {
+        throw err;
+      }
+      blueprint = null;
+    }
+
+    const hasRooms = Array.isArray(blueprint?.rooms) && blueprint.rooms.length > 0;
+    const hasZones = Array.isArray(blueprint?.zones) && blueprint.zones.length > 0;
+
+    if (!hasRooms && (!hasZones || mapType === 'Dungeon')) {
+      const retryPrompt = `${promptText}\nRESTITUISCI SOLO JSON PURO (nessun markdown) con almeno ${minRooms} stanze in "rooms" più "paths", "zones", "stamps" e "pins".`;
+      const retryContents: any = input?.photoDataUri
+        ? [{ inlineData: { mimeType: 'image/jpeg', data: String(input.photoDataUri).replace(/^data:[^;]+;base64,/, '') } }, { text: retryPrompt }]
+        : retryPrompt;
+      const retryRaw = await runMobileAi(
+        'WORLD',
+        retryContents,
+        'Sei un Architetto Cartografo per D&D 5e. Rispondi esclusivamente con un oggetto JSON valido.'
+      );
+      try {
+        const cleaned = String(retryRaw || '')
+          .replace(/```json/gi, '')
+          .replace(/```/g, '')
+          .trim()
+          .replace(/,(\s*[}\]])/g, '$1');
+        const sIdx = cleaned.indexOf('{');
+        const eIdx = cleaned.lastIndexOf('}');
+        let parsedRetry = JSON.parse(
+          (sIdx !== -1 && eIdx > sIdx ? cleaned.slice(sIdx, eIdx + 1) : cleaned).replace(/,(\s*[}\]])/g, '$1')
+        );
+        if (Array.isArray(parsedRetry)) parsedRetry = parsedRetry[0] || {};
+        if (parsedRetry?.blueprint) parsedRetry = parsedRetry.blueprint;
+        if ((parsedRetry?.rooms?.length || 0) >= (blueprint?.rooms?.length || 0)) {
+          blueprint = parsedRetry;
+        }
+      } catch {
+        // mantieni eventuale risposta precedente o fallback procedurale
+      }
+    }
+
+    if (!blueprint || typeof blueprint !== 'object') {
+      blueprint = { rooms: [], paths: [], zones: [], stamps: [], pins: [] };
+    }
+
+    if (
+      (!Array.isArray(blueprint.rooms) || blueprint.rooms.length === 0) &&
+      Array.isArray(input?.proceduralLayout?.rooms) &&
+      input.proceduralLayout.rooms.length > 0
+    ) {
+      blueprint.rooms = input.proceduralLayout.rooms.map((pr: any, idx: number) => ({
+        id: pr.id || `R${idx + 1}`,
+        name: idx === 0 ? 'Ingresso' : `Stanza ${idx + 1}`,
+        x: pr.x,
+        y: pr.y,
+        w: pr.w,
+        h: pr.h,
+        shape: 'rect',
+        floor: 'stone',
+        walled: true,
+        masterOnly: false,
+      }));
+      if (!Array.isArray(blueprint.stamps) || blueprint.stamps.length === 0) {
+        blueprint.stamps = (input.proceduralLayout.corridors || []).map((c: any) => ({
+          kind: 'door-wood',
+          x: c.doorX,
+          y: c.doorY,
+          scale: 0.85,
+          rotation: 0,
+        }));
+      }
+    }
+
+    if (
+      (!Array.isArray(blueprint.paths) || blueprint.paths.length === 0) &&
+      Array.isArray(input?.proceduralLayout?.corridors) &&
+      Array.isArray(blueprint.rooms) &&
+      blueprint.rooms.length > 0
+    ) {
+      blueprint.paths = input.proceduralLayout.corridors.map((c: any) => ({
+        kind: 'corridor',
+        width: 3.4,
+        masterOnly: false,
+        points: [
+          { x: c.fromX, y: c.fromY },
+          { x: c.midX, y: c.midY },
+          { x: c.toX, y: c.toY },
+        ],
+      }));
+    }
+
+    if (
+      (!Array.isArray(blueprint.rooms) || blueprint.rooms.length === 0) &&
+      (!Array.isArray(blueprint.zones) || blueprint.zones.length === 0)
+    ) {
+      throw new Error("L'IA ha restituito una planimetria vuota. Riprova tra qualche secondo.");
+    }
+
+    return actionResponse({ blueprint });
   } catch (e: any) {
     return actionResponse(null, e.message);
   }
 }
 
-export async function mobileSuggestStoryMaps(input: { storyTitle?: string; storyText: string; campaignSetting?: string }) {
+export async function mobileSuggestStoryMaps(input: {
+  storyTitle?: string;
+  storyText: string;
+  campaignSetting?: string;
+  knownEntities?: Array<{ name: string; type: string; role?: string }>;
+}) {
   try {
     const cleanText = (input?.storyText || '').trim();
     if (!cleanText) {
@@ -416,9 +679,16 @@ export async function mobileSuggestStoryMaps(input: { storyTitle?: string; story
       },
       required: ['suggestions'],
     };
+    const entitiesHint =
+      Array.isArray(input.knownEntities) && input.knownEntities.length > 0
+        ? `\nEntità campagna (cita nei prompt se pertinenti): ${input.knownEntities
+            .slice(0, 24)
+            .map((e) => e.name)
+            .join(', ')}`
+        : '';
     const prompt = `Analizza questa storia di D&D 5e e proponi 2-4 mappe utili (Dungeon, Città o Regionale).
 Titolo: ${input.storyTitle || 'Sessione'}
-Ambientazione: ${input.campaignSetting || 'Fantasy'}
+Ambientazione: ${input.campaignSetting || 'Fantasy'}${entitiesHint}
 Testo:\n${cleanText.slice(0, 8000)}`;
     const parsed = await runMobileAi(
       'SUMMARY',

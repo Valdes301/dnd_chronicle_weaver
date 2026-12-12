@@ -26,8 +26,16 @@ import {
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import * as actions from '@/lib/platform/client-actions';
-import type { CampaignMap } from '@/lib/types';
+import { fetchBootstrapData } from '@/lib/platform/actions-adapter';
+import type { Armor, CampaignMap, MagicItem, Npc, Weapon } from '@/lib/types';
 import { MapGenerator } from '@/components/map-generator';
+import {
+  buildCompactKnownEntities,
+  buildSavedProjectFromBlueprint,
+  generateProceduralDungeonLayout,
+  shouldUseProceduralDungeonLayout,
+  splitMasterOnlySvg,
+} from '@/components/map-studio/ai-blueprint-renderer';
 import type { SavedMapProjectData, StoryMapSuggestion } from '@/components/map-studio/types';
 
 interface StoryMapsPanelProps {
@@ -37,6 +45,12 @@ interface StoryMapsPanelProps {
   storyText?: string;
   campaignSetting?: string;
   defaultAiPrompt?: string;
+  npcs?: Npc[];
+  items?: MagicItem[];
+  weapons?: Weapon[];
+  armor?: Armor[];
+  magicWeapons?: MagicItem[];
+  magicArmor?: MagicItem[];
   maps: CampaignMap[];
   onMapsChange: (maps: CampaignMap[]) => void;
   onRefreshParent?: () => void;
@@ -49,15 +63,10 @@ interface StudioDraftConfig {
   prompt?: string;
 }
 
-async function rasterizeSvgSuggestion(svgString: string): Promise<{
-  structureLayerDataUrl: string;
-  thumbnailDataUrl: string;
-}> {
-  const width = 1600;
-  const height = 1120;
+async function rasterizeSingleSvg(svgString: string, width = 1600, height = 1120): Promise<string> {
+  if (!svgString.trim()) return '';
   const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
   const url = URL.createObjectURL(blob);
-
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
@@ -65,32 +74,54 @@ async function rasterizeSvgSuggestion(svgString: string): Promise<{
       el.onerror = () => reject(new Error('Impossibile rasterizzare la mappa SVG generata.'));
       el.src = url;
     });
-
-    const structureCanvas = document.createElement('canvas');
-    structureCanvas.width = width;
-    structureCanvas.height = height;
-    const sctx = structureCanvas.getContext('2d');
-    if (sctx) {
-      sctx.drawImage(img, 0, 0, width, height);
-    }
-
-    const thumbCanvas = document.createElement('canvas');
-    thumbCanvas.width = 480;
-    thumbCanvas.height = 336;
-    const tctx = thumbCanvas.getContext('2d');
-    if (tctx) {
-      tctx.fillStyle = '#efe2c3';
-      tctx.fillRect(0, 0, thumbCanvas.width, thumbCanvas.height);
-      tctx.drawImage(img, 0, 0, thumbCanvas.width, thumbCanvas.height);
-    }
-
-    return {
-      structureLayerDataUrl: structureCanvas.toDataURL('image/png'),
-      thumbnailDataUrl: thumbCanvas.toDataURL('image/webp', 0.72),
-    };
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    ctx?.drawImage(img, 0, 0, width, height);
+    return canvas.toDataURL('image/png');
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+async function rasterizeSvgSuggestion(svgString: string): Promise<{
+  structureLayerDataUrl: string;
+  secretsLayerDataUrl: string;
+  thumbnailDataUrl: string;
+}> {
+  const { publicSvg, secretsSvg } = splitMasterOnlySvg(svgString);
+  const structureLayerDataUrl = await rasterizeSingleSvg(publicSvg, 1600, 1120);
+  const secretsLayerDataUrl = secretsSvg ? await rasterizeSingleSvg(secretsSvg, 1600, 1120) : '';
+
+  const thumbCanvas = document.createElement('canvas');
+  thumbCanvas.width = 480;
+  thumbCanvas.height = 336;
+  const tctx = thumbCanvas.getContext('2d');
+  if (tctx) {
+    tctx.fillStyle = '#efe2c3';
+    tctx.fillRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+    const drawUrl = async (dataUrl: string) => {
+      if (!dataUrl) return;
+      await new Promise<void>((resolve) => {
+        const im = new Image();
+        im.onload = () => {
+          tctx.drawImage(im, 0, 0, thumbCanvas.width, thumbCanvas.height);
+          resolve();
+        };
+        im.onerror = () => resolve();
+        im.src = dataUrl;
+      });
+    };
+    await drawUrl(structureLayerDataUrl);
+    await drawUrl(secretsLayerDataUrl);
+  }
+
+  return {
+    structureLayerDataUrl,
+    secretsLayerDataUrl,
+    thumbnailDataUrl: thumbCanvas.toDataURL('image/webp', 0.72),
+  };
 }
 
 export function StoryMapsPanel({
@@ -100,6 +131,12 @@ export function StoryMapsPanel({
   storyText,
   campaignSetting,
   defaultAiPrompt,
+  npcs: propNpcs,
+  items: propItems,
+  weapons: propWeapons,
+  armor: propArmor,
+  magicWeapons: propMagicWeapons,
+  magicArmor: propMagicArmor,
   maps,
   onMapsChange,
   onRefreshParent,
@@ -112,11 +149,45 @@ export function StoryMapsPanel({
   const [archiveMaps, setArchiveMaps] = useState<CampaignMap[]>([]);
   const [isLoadingArchive, setIsLoadingArchive] = useState(false);
 
+  // Entità campagna (prop o caricamento pigro via bootstrap per collegare PNG/Oggetti ai pin)
+  const [fetchedNpcs, setFetchedNpcs] = useState<Npc[]>([]);
+  const [fetchedItems, setFetchedItems] = useState<MagicItem[]>([]);
+  const [fetchedWeapons, setFetchedWeapons] = useState<Weapon[]>([]);
+  const [fetchedArmor, setFetchedArmor] = useState<Armor[]>([]);
+  const [fetchedMagicWeapons, setFetchedMagicWeapons] = useState<MagicItem[]>([]);
+  const [fetchedMagicArmor, setFetchedMagicArmor] = useState<MagicItem[]>([]);
+
   // Story-to-Map AI analyzer state
   const [isAnalyzingStory, setIsAnalyzingStory] = useState(false);
   const [suggestions, setSuggestions] = useState<StoryMapSuggestion[]>([]);
   const [generatingSuggestionIdx, setGeneratingSuggestionIdx] = useState<number | null>(null);
   const [generatedIndices, setGeneratedIndices] = useState<Set<number>>(new Set());
+
+  useEffect(() => {
+    if (propNpcs && propItems && propWeapons && propArmor) return;
+    let active = true;
+    void fetchBootstrapData(campaignId)
+      .then((res) => {
+        if (!active || !res?.success || !res?.data) return;
+        if (Array.isArray(res.data.npcs)) setFetchedNpcs(res.data.npcs);
+        if (Array.isArray(res.data.allItems)) setFetchedItems(res.data.allItems);
+        if (Array.isArray(res.data.allWeapons)) setFetchedWeapons(res.data.allWeapons);
+        if (Array.isArray(res.data.allArmor)) setFetchedArmor(res.data.allArmor);
+        if (Array.isArray(res.data.magicWeapons)) setFetchedMagicWeapons(res.data.magicWeapons);
+        if (Array.isArray(res.data.magicArmor)) setFetchedMagicArmor(res.data.magicArmor);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [campaignId, propNpcs, propItems, propWeapons, propArmor]);
+
+  const effectiveNpcs = propNpcs ?? fetchedNpcs;
+  const effectiveItems = propItems ?? fetchedItems;
+  const effectiveWeapons = propWeapons ?? fetchedWeapons;
+  const effectiveArmor = propArmor ?? fetchedArmor;
+  const effectiveMagicWeapons = propMagicWeapons ?? fetchedMagicWeapons;
+  const effectiveMagicArmor = propMagicArmor ?? fetchedMagicArmor;
 
   const loadArchive = useCallback(async () => {
     setIsLoadingArchive(true);
@@ -176,10 +247,21 @@ export function StoryMapsPanel({
     setIsAnalyzingStory(true);
     setGeneratedIndices(new Set());
     try {
+      const knownEntities = buildCompactKnownEntities({
+        npcs: effectiveNpcs,
+        items: effectiveItems,
+        weapons: effectiveWeapons,
+        armor: effectiveArmor,
+        magicWeapons: effectiveMagicWeapons,
+        magicArmor: effectiveMagicArmor,
+        hintText: sourceText,
+      });
+
       const res = await actions.suggestStoryMapsAction({
         storyTitle: storyTitle || undefined,
         storyText: sourceText,
         campaignSetting: campaignSetting || undefined,
+        knownEntities,
       });
       if (res.success && Array.isArray(res.data?.suggestions)) {
         setSuggestions(res.data.suggestions);
@@ -207,86 +289,123 @@ export function StoryMapsPanel({
   ) => {
     setGeneratingSuggestionIdx(idx);
     try {
+      const knownEntities = buildCompactKnownEntities({
+        npcs: effectiveNpcs,
+        items: effectiveItems,
+        weapons: effectiveWeapons,
+        armor: effectiveArmor,
+        magicWeapons: effectiveMagicWeapons,
+        magicArmor: effectiveMagicArmor,
+        hintText: `${storyText || ''} ${suggestion.prompt}`,
+      });
+
+      const proceduralLayout = shouldUseProceduralDungeonLayout(
+        suggestion.prompt,
+        suggestion.mapType,
+        false
+      )
+        ? generateProceduralDungeonLayout(suggestion.complexity, suggestion.prompt)
+        : undefined;
+
       const genRes = await actions.generateMapAction({
         prompt: suggestion.prompt,
         mapType: suggestion.mapType,
         complexity: suggestion.complexity,
+        mode: 'blueprint',
+        proceduralLayout,
+        knownEntities,
       });
-      if (!genRes?.success || !genRes?.data?.svgString) {
+      if (!genRes?.success || (!genRes?.data?.blueprint && !genRes?.data?.svgString)) {
         throw new Error(genRes?.error || 'Generazione mappa IA non riuscita.');
       }
 
-      const { structureLayerDataUrl, thumbnailDataUrl } = await rasterizeSvgSuggestion(
-        genRes.data.svgString
-      );
+      let project: SavedMapProjectData;
+      let thumbnailDataUrl: string;
 
-      const project: SavedMapProjectData = {
-        version: 2,
-        width: 1600,
-        height: 1120,
-        backgroundColor: '#efe2c3',
-        visualStyle: 'parchment',
-        layers: [
-          {
-            id: 'layer-terrain',
-            name: 'Terreno & Sfondo',
-            kind: 'terrain',
-            visible: true,
-            locked: false,
-            opacity: 1,
-            imageDataUrl: '',
+      if (genRes.data.blueprint) {
+        const built = buildSavedProjectFromBlueprint(genRes.data.blueprint, {
+          prompt: suggestion.prompt,
+          mapType: suggestion.mapType,
+          npcs: effectiveNpcs,
+          items: effectiveItems,
+          weapons: effectiveWeapons,
+          armor: effectiveArmor,
+          magicWeapons: effectiveMagicWeapons,
+          magicArmor: effectiveMagicArmor,
+        });
+        project = built.project;
+        thumbnailDataUrl = built.thumbnailDataUrl;
+      } else {
+        const svgRaster = await rasterizeSvgSuggestion(genRes.data.svgString);
+        thumbnailDataUrl = svgRaster.thumbnailDataUrl;
+        project = {
+          version: 2,
+          width: 1600,
+          height: 1120,
+          backgroundColor: '#efe2c3',
+          visualStyle: 'parchment',
+          layers: [
+            {
+              id: 'layer-terrain',
+              name: 'Terreno & Sfondo',
+              kind: 'terrain',
+              visible: true,
+              locked: false,
+              opacity: 1,
+              imageDataUrl: '',
+            },
+            {
+              id: 'layer-water',
+              name: 'Acqua & Fiumi',
+              kind: 'water',
+              visible: true,
+              locked: false,
+              opacity: 1,
+              imageDataUrl: '',
+            },
+            {
+              id: 'layer-structure',
+              name: 'Mura & Strutture',
+              kind: 'structure',
+              visible: true,
+              locked: false,
+              opacity: 1,
+              imageDataUrl: svgRaster.structureLayerDataUrl,
+            },
+            {
+              id: 'layer-foliage',
+              name: 'Vegetazione & Dettagli',
+              kind: 'foliage',
+              visible: true,
+              locked: false,
+              opacity: 1,
+              imageDataUrl: '',
+            },
+            {
+              id: 'layer-secrets',
+              name: 'Segreti Master',
+              kind: 'secrets',
+              visible: true,
+              locked: false,
+              opacity: 1,
+              imageDataUrl: svgRaster.secretsLayerDataUrl,
+            },
+          ],
+          stamps: [],
+          pins: [],
+          grid: {
+            type: 'square',
+            size: 48,
+            color: '#1e293b',
+            opacity: 0.25,
+            metersPerCell: 1.5,
           },
-          {
-            id: 'layer-water',
-            name: 'Acqua & Fiumi',
-            kind: 'water',
-            visible: true,
-            locked: false,
-            opacity: 1,
-            imageDataUrl: '',
-          },
-          {
-            id: 'layer-structure',
-            name: 'Mura & Strutture',
-            kind: 'structure',
-            visible: true,
-            locked: false,
-            opacity: 1,
-            imageDataUrl: structureLayerDataUrl,
-          },
-          {
-            id: 'layer-foliage',
-            name: 'Vegetazione & Dettagli',
-            kind: 'foliage',
-            visible: true,
-            locked: false,
-            opacity: 1,
-            imageDataUrl: '',
-          },
-          {
-            id: 'layer-secrets',
-            name: 'Segreti Master',
-            kind: 'secrets',
-            visible: true,
-            locked: false,
-            opacity: 1,
-            imageDataUrl: '',
-          },
-        ],
-        stamps: [],
-        pins: [],
-        grid: {
-          type: 'square',
-          size: 48,
-          color: '#1e293b',
-          opacity: 0.25,
-          metersPerCell: 1.5,
-        },
-        fogEnabled: false,
-        fogDataUrl: null,
-        prompt: suggestion.prompt,
-        mapType: suggestion.mapType,
-      };
+          fogEnabled: false,
+          fogDataUrl: null,
+          prompt: suggestion.prompt,
+          mapType: suggestion.mapType,
+        };
+      }
 
       const saveRes = await actions.saveCampaignMapAction({
         campaignId,
@@ -613,6 +732,12 @@ export function StoryMapsPanel({
             initialTitle={!editingMap ? studioDraft?.title : undefined}
             initialMapType={!editingMap ? studioDraft?.mapType : undefined}
             initialComplexity={!editingMap ? studioDraft?.complexity : undefined}
+            npcs={effectiveNpcs}
+            items={effectiveItems}
+            weapons={effectiveWeapons}
+            armor={effectiveArmor}
+            magicWeapons={effectiveMagicWeapons}
+            magicArmor={effectiveMagicArmor}
             embedded
             onMapSaved={handleMapSavedInStudio}
           />

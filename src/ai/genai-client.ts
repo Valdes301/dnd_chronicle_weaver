@@ -267,7 +267,7 @@ export function getActiveFlashModel(serviceName?: string): string {
   if (serviceName) {
     try {
       const sectionSaved = getAppSetting(`model_service_${serviceName}`);
-      if (sectionSaved && sectionSaved.trim()) {
+      if (sectionSaved && sectionSaved.trim() && sectionSaved.trim().toLowerCase() !== 'default') {
         return sanitizeModelName(sectionSaved.trim());
       }
     } catch {}
@@ -338,13 +338,15 @@ export async function safeGenerateContent(
 
   let lastError: any = null;
   let totalAttempts = 0;
-  const MAX_TOTAL_ATTEMPTS = 8;
+  const MAX_TOTAL_ATTEMPTS = 6;
+  const startedAt = Date.now();
+  const MAX_ELAPSED_MS = 48000;
 
   for (const model of modelsToTry) {
     if (isAiOperationAborted()) {
       throw new Error("Operazione IA interrotta dall'utente.");
     }
-    if (totalAttempts >= MAX_TOTAL_ATTEMPTS) {
+    if (totalAttempts >= MAX_TOTAL_ATTEMPTS || Date.now() - startedAt > MAX_ELAPSED_MS) {
       break;
     }
 
@@ -352,7 +354,7 @@ export async function safeGenerateContent(
       if (isAiOperationAborted()) {
         throw new Error("Operazione IA interrotta dall'utente.");
       }
-      if (totalAttempts >= MAX_TOTAL_ATTEMPTS) {
+      if (totalAttempts >= MAX_TOTAL_ATTEMPTS || Date.now() - startedAt > MAX_ELAPSED_MS) {
         break;
       }
 

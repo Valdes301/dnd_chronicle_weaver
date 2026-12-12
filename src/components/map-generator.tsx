@@ -73,6 +73,13 @@ import { cn, safeJsonParse } from '@/lib/utils';
 import { BRUSH_PRESETS } from './map-studio/brushes';
 import { STAMP_PRESETS } from './map-studio/stamps';
 import {
+  buildCompactKnownEntities,
+  generateProceduralDungeonLayout,
+  renderAiBlueprintToStudioAssets,
+  shouldUseProceduralDungeonLayout,
+  splitMasterOnlySvg,
+} from './map-studio/ai-blueprint-renderer';
+import {
   MapCanvasWorkspace,
   type MapWorkspaceHandle,
 } from './map-studio/canvas-workspace';
@@ -310,6 +317,7 @@ export function MapGenerator({
   const [aiComplexity, setAiComplexity] = useState<'Semplice' | 'Dettagliata'>(
     initialComplexity || 'Dettagliata'
   );
+  const [aiOutputMode, setAiOutputMode] = useState<'blueprint' | 'svg'>('blueprint');
   const [aiSketchDataUri, setAiSketchDataUri] = useState<string | null>(null);
   const [aiTargetLayerId] = useState<string>('layer-structure');
   const [isGeneratingAi, setIsGeneratingAi] = useState<boolean>(false);
@@ -924,7 +932,7 @@ export function MapGenerator({
     });
   };
 
-  // Immediate AI Map Generator
+  // Immediate AI Map Generator (Blueprint multi-layer + Procedural Dungeon + Real DB Pins + SVG fallback)
   const handleGenerateAiBase = async () => {
     if (!aiPrompt.trim() && !aiSketchDataUri) {
       toast({
@@ -936,35 +944,102 @@ export function MapGenerator({
     }
     setIsGeneratingAi(true);
     try {
+      const knownEntities = buildCompactKnownEntities({
+        npcs: effectiveNpcs,
+        items: effectiveItems,
+        weapons: effectiveWeapons,
+        armor: effectiveArmor,
+        magicWeapons: effectiveMagicWeapons,
+        magicArmor: effectiveMagicArmor,
+        hintText: aiPrompt,
+      });
+
+      const proceduralLayout =
+        aiOutputMode === 'blueprint' &&
+        shouldUseProceduralDungeonLayout(aiPrompt, aiMapType, Boolean(aiSketchDataUri))
+          ? generateProceduralDungeonLayout(aiComplexity, aiPrompt)
+          : undefined;
+
       const res = await actions.generateMapAction({
         prompt: aiPrompt,
         photoDataUri: aiSketchDataUri || undefined,
         mapType: aiMapType,
         complexity: aiComplexity,
+        mode: aiOutputMode,
+        proceduralLayout,
+        knownEntities,
       });
-      if (res.success && res.data?.svgString) {
-        setLastAiSvg(res.data.svgString);
-        setMapCategory(aiMapType);
-        if (mapTitle === 'Mappa Senza Titolo' || mapTitle === 'Nuova Mappa') {
-          const shortTitle = aiPrompt
+
+      if (!res?.success || (!res?.data?.blueprint && !res?.data?.svgString)) {
+        throw new Error(res?.error || 'Generazione non riuscita.');
+      }
+
+      setMapCategory(aiMapType);
+      if (mapTitle === 'Mappa Senza Titolo' || mapTitle === 'Nuova Mappa') {
+        const bpTitle = res.data?.blueprint?.title?.trim();
+        const shortTitle =
+          bpTitle ||
+          aiPrompt
             .trim()
             .replace(/^mappa di\s+/i, '')
             .split(/[.,;\n]/)[0]
             .trim()
             .slice(0, 42);
-          if (shortTitle) setMapTitle(shortTitle);
+        if (shortTitle) setMapTitle(shortTitle);
+      }
+
+      if (res.data?.blueprint) {
+        const manualPins = pins.filter((p) => !p.id.startsWith('ai-'));
+        const nextPinNum = manualPins.length > 0 ? Math.max(...manualPins.map((p) => p.number)) + 1 : 1;
+        const rendered = renderAiBlueprintToStudioAssets(res.data.blueprint, {
+          width: canvasSize.width,
+          height: canvasSize.height,
+          startingPinNumber: nextPinNum,
+          npcs: effectiveNpcs,
+          items: effectiveItems,
+          weapons: effectiveWeapons,
+          armor: effectiveArmor,
+          magicWeapons: effectiveMagicWeapons,
+          magicArmor: effectiveMagicArmor,
+        });
+
+        setVisualStyle(rendered.visualStyle);
+        setBackgroundColor(rendered.backgroundColor);
+        await workspaceRef.current?.applyLayerDataUrls(rendered.layerDataUrls, true);
+
+        const manualStamps = stamps.filter((s) => !s.id.startsWith('ai-'));
+        setStamps([...manualStamps, ...rendered.stamps]);
+        setPins([...manualPins, ...rendered.pins]);
+        setLastAiSvg(null);
+        setIsDirty(true);
+
+        if (isMobileViewport()) {
+          setAiPanelExpanded(false);
         }
-        await workspaceRef.current?.drawSvgToLayer(aiTargetLayerId, res.data.svgString);
+        const linkedCount = rendered.pins.filter((p) => p.entityId || p.entityType).length;
+        toast({
+          title: 'Mappa Studio IA generata',
+          description: `Creati ${rendered.stamps.length} timbri/etichette e ${rendered.pins.length} segnalini${
+            linkedCount > 0 ? ` (${linkedCount} dal Database)` : ''
+          }. Tutto modificabile nei rispettivi livelli!`,
+        });
+      } else if (res.data?.svgString) {
+        setLastAiSvg(res.data.svgString);
+        const { publicSvg, secretsSvg } = splitMasterOnlySvg(res.data.svgString);
+        await workspaceRef.current?.drawSvgToLayer(aiTargetLayerId, publicSvg);
+        if (secretsSvg) {
+          await workspaceRef.current?.drawSvgToLayer('layer-secrets', secretsSvg);
+        }
         setIsDirty(true);
         if (isMobileViewport()) {
           setAiPanelExpanded(false);
         }
         toast({
-          title: 'Mappa IA generata',
-          description: 'Puoi salvarla o esportarla subito, oppure aprire Strumenti Studio per rifinirla.',
+          title: 'Mappa SVG IA generata',
+          description: secretsSvg
+            ? 'Applicata su sfondo trasparente con segreti isolati su "Segreti Master".'
+            : 'Puoi salvarla o rifinirla con Strumenti Studio.',
         });
-      } else {
-        throw new Error(res.error || 'Generazione non riuscita.');
       }
     } catch (err: any) {
       toast({ variant: 'destructive', title: 'Errore IA', description: err.message });
@@ -1315,14 +1390,14 @@ export function MapGenerator({
           />
 
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-            <div className="grid grid-cols-2 sm:flex items-center gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
               <div className="space-y-1">
                 <Label className="text-[11px] text-muted-foreground block">Tipo</Label>
                 <Select
                   value={aiMapType}
                   onValueChange={(v: 'Dungeon' | 'Città' | 'Regionale') => setAiMapType(v)}
                 >
-                  <SelectTrigger className="h-9 w-full sm:w-36 text-xs bg-background/60">
+                  <SelectTrigger className="h-9 w-full sm:w-32 text-xs bg-background/60">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1339,12 +1414,28 @@ export function MapGenerator({
                   value={aiComplexity}
                   onValueChange={(v: 'Semplice' | 'Dettagliata') => setAiComplexity(v)}
                 >
-                  <SelectTrigger className="h-9 w-full sm:w-36 text-xs bg-background/60">
+                  <SelectTrigger className="h-9 w-full sm:w-32 text-xs bg-background/60">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="Semplice">Semplice</SelectItem>
                     <SelectItem value="Dettagliata">Dettagliata</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1 col-span-2 sm:col-span-1">
+                <Label className="text-[11px] text-muted-foreground block">Motore IA</Label>
+                <Select
+                  value={aiOutputMode}
+                  onValueChange={(v: 'blueprint' | 'svg') => setAiOutputMode(v)}
+                >
+                  <SelectTrigger className="h-9 w-full sm:w-44 text-xs bg-background/60">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="blueprint">Studio Multi-Livello (Consigliato)</SelectItem>
+                    <SelectItem value="svg">Solo Tratto SVG (Trasparente)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

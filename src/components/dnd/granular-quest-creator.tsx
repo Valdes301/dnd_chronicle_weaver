@@ -2022,6 +2022,8 @@ export function GranularQuestCreator({
                 storyText={generatedStory}
                 campaignSetting={campaign.setting}
                 defaultAiPrompt={`Mappa per "${generatedTitle || questTitleProposal}". ${generatedStory.slice(0, 320)}`}
+                npcs={campaign.npcs}
+                items={campaign.magicItems}
                 maps={questMaps}
                 onMapsChange={setQuestMaps}
               />

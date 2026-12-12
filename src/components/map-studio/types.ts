@@ -210,3 +210,117 @@ export interface SavedMapProjectData {
   prompt?: string;
   mapType?: string;
 }
+
+export interface AiMapKnownEntity {
+  name: string;
+  type: PinEntityType;
+  role?: string;
+}
+
+export interface AiMapProceduralRoom {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  suggestedLabel?: string;
+}
+
+export interface AiMapProceduralCorridor {
+  fromX: number;
+  fromY: number;
+  midX: number;
+  midY: number;
+  toX: number;
+  toY: number;
+  doorX: number;
+  doorY: number;
+}
+
+export interface AiMapProceduralLayout {
+  rooms: AiMapProceduralRoom[];
+  corridors: AiMapProceduralCorridor[];
+}
+
+export type AiMapAreaMaterial =
+  | 'stone'
+  | 'wood'
+  | 'dirt'
+  | 'grass'
+  | 'sand'
+  | 'snow'
+  | 'swamp'
+  | 'lava';
+
+export interface AiMapBlueprintRoom {
+  id?: string;
+  name: string;
+  x: number; // 0..100
+  y: number; // 0..100
+  w: number; // 0..100
+  h: number; // 0..100
+  shape?: 'rect' | 'ellipse' | 'irregular';
+  floor?: AiMapAreaMaterial;
+  walled?: boolean;
+  masterOnly?: boolean;
+}
+
+export interface AiMapBlueprintPath {
+  points: Array<{ x: number; y: number }>; // 0..100
+  kind: 'corridor' | 'road' | 'river' | 'coast' | 'wall' | 'cliff' | 'lava';
+  width?: number; // 1..12 normalized
+  masterOnly?: boolean;
+}
+
+export interface AiMapBlueprintZone {
+  kind:
+    | 'forest'
+    | 'water'
+    | 'swamp'
+    | 'sand'
+    | 'snow'
+    | 'rubble'
+    | 'lava'
+    | 'grass'
+    | 'dirt'
+    | 'mushrooms'
+    | 'slime'
+    | 'arcane'
+    | 'emerald'
+    | 'chasm';
+  x: number; // center 0..100
+  y: number; // center 0..100
+  r: number; // radius 1..45
+}
+
+export interface AiMapBlueprintStamp {
+  kind: StampKind;
+  x: number; // 0..100
+  y: number; // 0..100
+  scale?: number;
+  rotation?: number;
+  masterOnly?: boolean;
+  label?: string;
+}
+
+export interface AiMapBlueprintPin {
+  title: string;
+  content: string;
+  category: PinCategory;
+  x: number; // 0..100
+  y: number; // 0..100
+  masterOnly?: boolean;
+  matchedEntityName?: string;
+}
+
+export interface AiMapBlueprint {
+  title?: string;
+  visualStyle?: VisualStyle;
+  baseTerrain?: 'stone' | 'grass' | 'dirt' | 'sand' | 'snow' | 'swamp' | 'water' | 'parchment';
+  rooms: AiMapBlueprintRoom[];
+  paths: AiMapBlueprintPath[];
+  zones?: AiMapBlueprintZone[];
+  stamps: AiMapBlueprintStamp[];
+  pins: AiMapBlueprintPin[];
+}
+

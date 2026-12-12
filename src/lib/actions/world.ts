@@ -160,8 +160,8 @@ export async function generateLocationAction(input: GenerateLocationInput) {
 
 export async function generateMapAction(input: GenerateMapInput) {
     try {
-        const svgString = await runAiWithRetry(() => generateMapFlow(input), 'SUMMARY');
-        return actionResponse({ svgString });
+        const result = await generateMapFlow(input);
+        return actionResponse(result);
     } catch (e: any) { return actionResponse(null, e.message); }
 }
 

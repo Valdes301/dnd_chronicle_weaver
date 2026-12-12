@@ -44,6 +44,7 @@ export interface MapWorkspaceHandle {
   addLayerBuffer: (layerId: string) => void;
   drawImageToLayer: (layerId: string, dataUrl: string, fitContain?: boolean) => Promise<void>;
   drawSvgToLayer: (layerId: string, svgString: string) => Promise<void>;
+  applyLayerDataUrls: (layerDataUrls: Record<string, string>, replaceBaseLayers?: boolean) => Promise<void>;
   coverAllFog: () => void;
   clearAllFog: () => void;
   exportPngDataUrl: (options?: { playerOnly?: boolean; scale?: number }) => string | null;
@@ -1879,6 +1880,39 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
           } finally {
             URL.revokeObjectURL(url);
           }
+          renderComposite();
+          pushHistorySnapshot();
+          onDirtyChange?.();
+        },
+        applyLayerDataUrls: async (layerDataUrls: Record<string, string>, replaceBaseLayers = true) => {
+          if (replaceBaseLayers) {
+            const baseIds = ['layer-terrain', 'layer-water', 'layer-structure', 'layer-foliage', 'layer-secrets'];
+            for (const id of baseIds) {
+              const buf = getOrCreateBuffer(id);
+              buf.getContext('2d')?.clearRect(0, 0, width, height);
+            }
+          }
+          const entries = Object.entries(layerDataUrls || {}).filter(([, url]) => Boolean(url));
+          await Promise.all(
+            entries.map(
+              ([layerId, url]) =>
+                new Promise<void>((resolve) => {
+                  const buf = getOrCreateBuffer(layerId);
+                  const bctx = buf.getContext('2d');
+                  if (!bctx) {
+                    resolve();
+                    return;
+                  }
+                  const img = new Image();
+                  img.onload = () => {
+                    bctx.drawImage(img, 0, 0, width, height);
+                    resolve();
+                  };
+                  img.onerror = () => resolve();
+                  img.src = url;
+                })
+            )
+          );
           renderComposite();
           pushHistorySnapshot();
           onDirtyChange?.();
