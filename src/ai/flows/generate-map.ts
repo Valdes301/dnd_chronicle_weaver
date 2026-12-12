@@ -269,7 +269,7 @@ function sanitizeBlueprint(raw: any, input: GenerateMapInput): AiMapBlueprint {
   }));
 
   if (hasProceduralFallback && sanitizedPins.length === 0 && sanitizedRooms.length > 0) {
-    sanitizedRooms.slice(0, 5).forEach((rm, idx) => {
+    sanitizedRooms.slice(0, 5).forEach((rm: any, idx: number) => {
       sanitizedPins.push({
         title: rm.name,
         content: idx === 0 ? 'Punto di accesso principale all’area.' : 'Camera esplorabile del complesso.',
