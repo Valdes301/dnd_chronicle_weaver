@@ -148,7 +148,19 @@ export interface MapStamp {
   masterOnly?: boolean;
 }
 
-export type PinCategory = 'room' | 'trap' | 'treasure' | 'npc' | 'secret' | 'clue';
+export type PinCategory =
+  | 'room'
+  | 'trap'
+  | 'treasure'
+  | 'npc'
+  | 'item'
+  | 'weapon'
+  | 'armor'
+  | 'note'
+  | 'secret'
+  | 'clue';
+
+export type PinEntityType = 'npc' | 'item' | 'weapon' | 'armor';
 
 export interface MapPin {
   id: string;
@@ -159,6 +171,18 @@ export interface MapPin {
   y: number;
   category: PinCategory;
   masterOnly: boolean;
+  imageUrl?: string | null;
+  entityType?: PinEntityType;
+  entityId?: string | null;
+  entityMeta?: string | null;
+}
+
+export interface StoryMapSuggestion {
+  title: string;
+  mapType: 'Dungeon' | 'Città' | 'Regionale';
+  complexity: 'Semplice' | 'Dettagliata';
+  reason: string;
+  prompt: string;
 }
 
 export interface GridSettings {

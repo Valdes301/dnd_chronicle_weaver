@@ -511,7 +511,18 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
         case 'equipaggiamento': return <EquipmentDb key="equipaggiamento" mode="armory" campaignId={activeCampaign.id} armor={compendia.allArmor} weapons={compendia.allWeapons} magicArmor={compendia.magicArmor} magicWeapons={compendia.magicWeapons} allItems={compendia.allItems} onSaveItem={saveMagicItem} onDeleteItem={deleteMagicItem} possessedItems={possessedItems} onTogglePossession={(itemName: string) => toggleItemPossession(activeCampaign.id, itemName)} />;
         case 'bestiario': return <MonstersDb monsters={compendia.dbMonsters} campaignId={activeCampaign.id} onSave={wrapReload(saveMonster)} onDelete={(idOrName: string, name?: string) => wrapReload(deleteMonster)(idOrName, name, activeCampaign.id)} possessedItems={possessedItems} onTogglePossession={(itemName: string) => toggleItemPossession(activeCampaign.id, itemName)} />;
         case 'magie': return <SpellsDb spells={compendia.dbSpells} campaignId={activeCampaign.id} onSave={saveSpell} onDelete={deleteSpell} possessedItems={possessedItems} onTogglePossession={(itemName: string) => toggleItemPossession(activeCampaign.id, itemName)} />;
-        case 'mappe': return <MapGenerator campaignId={activeCampaign.id} />;
+        case 'mappe':
+          return (
+            <MapGenerator
+              campaignId={activeCampaign.id}
+              npcs={npcs}
+              items={compendia.allItems}
+              weapons={compendia.allWeapons}
+              armor={compendia.allArmor}
+              magicWeapons={compendia.magicWeapons}
+              magicArmor={compendia.magicArmor}
+            />
+          );
         case 'lettere': return <LetterGenerator presets={letterPresets} />;
         case 'botteghe': return <ShopManager campaign={activeCampaign} dbItems={compendia.allItems} savedShops={shops} />;
         case 'architetto': return <WorldArchitect campaign={activeCampaign} savedLocations={worldLocations} />;

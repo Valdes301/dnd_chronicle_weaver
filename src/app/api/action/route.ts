@@ -195,6 +195,7 @@ const ACTION_REGISTRY: Record<string, (...args: any[]) => Promise<any>> = {
   getWorldLocationsAction: worldActions.getWorldLocationsAction,
   generateLocationAction: worldActions.generateLocationAction,
   generateMapAction: worldActions.generateMapAction,
+  suggestStoryMapsAction: worldActions.suggestStoryMapsAction,
   getCampaignMapsAction: worldActions.getCampaignMapsAction,
   saveCampaignMapAction: worldActions.saveCampaignMapAction,
   linkCampaignMapToSessionAction: worldActions.linkCampaignMapToSessionAction,

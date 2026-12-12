@@ -9,6 +9,7 @@ import { generateNextSession as generateNextSessionFlow } from '@/ai/flows/gener
 import { summarizeCampaign as summarizeCampaignFlow } from '@/ai/flows/summarize-campaign';
 import { summarizeArc as summarizeArcFlow } from '@/ai/flows/summarize-arc-flow';
 import { generateMap as generateMapFlow, type GenerateMapInput } from '@/ai/flows/generate-map';
+import { suggestStoryMaps as suggestStoryMapsFlow, type SuggestStoryMapsInput } from '@/ai/flows/suggest-story-maps';
 import { routeAndCatalogContent } from '@/ai/flows/extractors/catalog-router';
 import { generateShop as generateShopFlow } from '@/ai/flows/generate-shop';
 import { generateLocation as generateLocationFlow } from '@/ai/flows/generate-location';
@@ -162,6 +163,13 @@ export async function generateMapAction(input: GenerateMapInput) {
         const svgString = await runAiWithRetry(() => generateMapFlow(input), 'SUMMARY');
         return actionResponse({ svgString });
     } catch (e: any) { return actionResponse(null, e.message); }
+}
+
+export async function suggestStoryMapsAction(input: SuggestStoryMapsInput) {
+    try {
+        const res = await suggestStoryMapsFlow(input);
+        return actionResponse(res);
+    } catch (e: any) { return actionResponse(null, e?.message || 'Errore analisi storia per mappe'); }
 }
 
 export async function getCampaignMapsAction(campaignId?: string, sessionId?: string) {

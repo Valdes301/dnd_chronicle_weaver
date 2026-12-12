@@ -5,9 +5,11 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from 'react';
+import { Pencil, X } from 'lucide-react';
 import { applyPressureCurve, floodFillCanvas, renderBrushDab } from './brushes';
 import { drawMapStamp } from './stamps';
 import type {
@@ -87,6 +89,7 @@ interface MapCanvasWorkspaceProps {
   onPointerTelemetry?: (info: { pointerType: string; pressure: number; x: number; y: number }) => void;
   onDirtyChange?: () => void;
   onRestoreHistoryData?: (stamps: MapStamp[], pins: MapPin[], layers: MapLayerMeta[]) => void;
+  onEditPin?: (id: string) => void;
   touchScrollMode?: boolean;
 }
 
@@ -111,9 +114,213 @@ const PIN_COLORS: Record<MapPin['category'], string> = {
   trap: '#dc2626',
   treasure: '#d97706',
   npc: '#059669',
+  item: '#0d9488',
+  weapon: '#e11d48',
+  armor: '#4f46e5',
+  note: '#ca8a04',
   secret: '#9333ea',
   clue: '#0284c7',
 };
+
+const PIN_CATEGORY_LABELS: Record<MapPin['category'], string> = {
+  room: 'Stanza / Area',
+  trap: 'Trappola',
+  treasure: 'Tesoro (Scrigno)',
+  npc: 'PNG',
+  item: 'Oggetto',
+  weapon: 'Arma',
+  armor: 'Armatura',
+  note: 'Nota',
+  secret: 'Segreto',
+  clue: 'Indizio',
+};
+
+function drawPinCategoryGlyph(
+  ctx: CanvasRenderingContext2D,
+  category: MapPin['category'],
+  pinNumber: number
+) {
+  ctx.save();
+  ctx.strokeStyle = '#ffffff';
+  ctx.fillStyle = '#ffffff';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  switch (category) {
+    case 'treasure': {
+      // Scrigno dorato per i tesori
+      ctx.fillStyle = '#92400e';
+      ctx.strokeStyle = '#fef3c7';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(-8, -2, 16, 9, 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Coperchio arcuato dello scrigno
+      ctx.fillStyle = '#b45309';
+      ctx.beginPath();
+      ctx.moveTo(-8, -2);
+      ctx.quadraticCurveTo(0, -10, 8, -2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Bande dorate e serratura
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(-5, -5.5, 2, 12.5);
+      ctx.fillRect(3, -5.5, 2, 12.5);
+      ctx.beginPath();
+      ctx.arc(0, 0, 2, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'npc': {
+      // Testa + busto PNG
+      ctx.beginPath();
+      ctx.arc(0, -4.5, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(-7, 7);
+      ctx.quadraticCurveTo(-7, 1, 0, 1);
+      ctx.quadraticCurveTo(7, 1, 7, 7);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+    case 'item': {
+      // Gemma / ampolla sfaccettata
+      ctx.beginPath();
+      ctx.moveTo(0, -8);
+      ctx.lineTo(7, -1);
+      ctx.lineTo(0, 8);
+      ctx.lineTo(-7, -1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(15,23,42,0.45)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(-7, -1);
+      ctx.lineTo(7, -1);
+      ctx.moveTo(0, -8);
+      ctx.lineTo(0, 8);
+      ctx.stroke();
+      break;
+    }
+    case 'weapon': {
+      // Spada diagonale
+      ctx.rotate(-Math.PI / 4);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(0, -10);
+      ctx.lineTo(2.4, -6);
+      ctx.lineTo(2, 4);
+      ctx.lineTo(-2, 4);
+      ctx.lineTo(-2.4, -6);
+      ctx.closePath();
+      ctx.fill();
+      // Guardia
+      ctx.fillRect(-5.5, 3.5, 11, 2.2);
+      // Elsa e pomolo
+      ctx.fillRect(-1.3, 5.5, 2.6, 4);
+      ctx.beginPath();
+      ctx.arc(0, 10, 2, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'armor': {
+      // Scudo araldico
+      ctx.beginPath();
+      ctx.moveTo(-6.5, -7);
+      ctx.lineTo(6.5, -7);
+      ctx.lineTo(6.5, 0);
+      ctx.quadraticCurveTo(6.5, 7, 0, 9.5);
+      ctx.quadraticCurveTo(-6.5, 7, -6.5, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(15,23,42,0.5)';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(0, -5);
+      ctx.lineTo(0, 7);
+      ctx.moveTo(-4, -1.5);
+      ctx.lineTo(4, -1.5);
+      ctx.stroke();
+      break;
+    }
+    case 'note': {
+      // Foglietto nota con angolo piegato e righe
+      ctx.beginPath();
+      ctx.moveTo(-6, -8);
+      ctx.lineTo(3, -8);
+      ctx.lineTo(6.5, -4.5);
+      ctx.lineTo(6.5, 8);
+      ctx.lineTo(-6, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-3.5, -2.5);
+      ctx.lineTo(3.5, -2.5);
+      ctx.moveTo(-3.5, 1);
+      ctx.lineTo(3.5, 1);
+      ctx.moveTo(-3.5, 4.5);
+      ctx.lineTo(1.5, 4.5);
+      ctx.stroke();
+      break;
+    }
+    case 'trap': {
+      // Triangolo pericolo
+      ctx.beginPath();
+      ctx.moveTo(0, -8);
+      ctx.lineTo(8, 7);
+      ctx.lineTo(-8, 7);
+      ctx.closePath();
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.font = '900 10px ui-sans-serif, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('!', 0, 2);
+      break;
+    }
+    case 'secret': {
+      // Occhio segreto
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-8, 0);
+      ctx.quadraticCurveTo(0, -6.5, 8, 0);
+      ctx.quadraticCurveTo(0, 6.5, -8, 0);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.7, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'clue': {
+      // Lente di ingrandimento
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(-1.5, -1.5, 5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(2.5, 2.5);
+      ctx.lineTo(7, 7);
+      ctx.stroke();
+      break;
+    }
+    case 'room':
+    default: {
+      ctx.font = '700 12px ui-sans-serif, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(pinNumber), 0, 0.5);
+      break;
+    }
+  }
+  ctx.restore();
+}
 
 export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorkspaceProps>(
   function MapCanvasWorkspace(props, ref) {
@@ -153,6 +360,7 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
       onPointerTelemetry,
       onDirtyChange,
       onRestoreHistoryData,
+      onEditPin,
       touchScrollMode = false,
     } = props;
 
@@ -162,6 +370,8 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
     const fogBufferRef = useRef<HTMLCanvasElement | null>(null);
     const previewBufferRef = useRef<HTMLCanvasElement | null>(null);
     const preStrokeBufferRef = useRef<{ layerId: string; isFog: boolean; data: ImageData } | null>(null);
+    const pinImageCacheRef = useRef<Map<string, HTMLImageElement | 'loading' | 'error'>>(new Map());
+    const renderCompositeRef = useRef<() => void>(() => {});
     const didAutoFitRef = useRef<boolean>(false);
 
     const historyRef = useRef<WorkspaceHistorySnapshot[]>([]);
@@ -181,6 +391,15 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
       x2: number;
       y2: number;
     } | null>(null);
+    const [activeNotePinId, setActiveNotePinId] = useState<string | null>(null);
+
+    useEffect(() => {
+      if (!activeNotePinId) return;
+      const found = pins.find((p) => p.id === activeNotePinId);
+      if (!found || (playerPreviewMode && found.masterOnly)) {
+        setActiveNotePinId(null);
+      }
+    }, [pins, playerPreviewMode, activeNotePinId]);
 
     const lastPenActiveMsRef = useRef<number>(0);
     const activePointerTypeRef = useRef<string>('mouse');
@@ -220,6 +439,7 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
       panOriginY: number;
       distCarry: number;
       targetId?: string;
+      hitPinId?: string;
       seed: number;
     }>({
       active: false,
@@ -236,6 +456,7 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
       panOriginX: 0,
       panOriginY: 0,
       distCarry: 0,
+      hitPinId: undefined,
       seed: 1337,
     });
 
@@ -314,8 +535,11 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
       const vh = vp.clientHeight;
       if (vw > 0 && vh > 0) {
         didAutoFitRef.current = true;
-        if (vw < width * zoom) {
-          const fit = Math.max(0.2, Math.min(0.95, Number(((vw - 24) / width).toFixed(2))));
+        if (vw < width * zoom || vh < height * zoom) {
+          const fit = Math.max(
+            0.18,
+            Math.min(0.95, Number(Math.min((vw - 20) / width, (vh - 20) / height).toFixed(2)))
+          );
           onZoomChange(fit);
         }
       }
@@ -371,28 +595,94 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
       (ctx: CanvasRenderingContext2D, hideMaster: boolean) => {
         for (const pin of pins) {
           if (hideMaster && pin.masterOnly) continue;
-          const isSelected = !hideMaster && pin.id === selectedPinId;
+          const isSelected = !hideMaster && (pin.id === selectedPinId || pin.id === activeNotePinId);
           const fill = PIN_COLORS[pin.category] || '#2563eb';
+          const imgUrl = pin.imageUrl?.trim() || '';
+          const r = imgUrl ? 19 : 16;
+
           ctx.save();
           ctx.translate(pin.x, pin.y);
           // Drop shadow
           ctx.beginPath();
-          ctx.arc(2, 4, 15, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(0,0,0,0.38)';
+          ctx.arc(2, 4, r, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(0,0,0,0.42)';
           ctx.fill();
+
+          // Base circle
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.fillStyle = fill;
+          ctx.fill();
+
+          let drewImage = false;
+          if (imgUrl) {
+            const cached = pinImageCacheRef.current.get(imgUrl);
+            if (cached instanceof HTMLImageElement && cached.complete && cached.naturalWidth > 0) {
+              ctx.save();
+              ctx.beginPath();
+              ctx.arc(0, 0, r - 1.5, 0, Math.PI * 2);
+              ctx.clip();
+              const targetSize = (r - 1.5) * 2;
+              const scale = Math.max(
+                targetSize / cached.naturalWidth,
+                targetSize / cached.naturalHeight
+              );
+              const dw = cached.naturalWidth * scale;
+              const dh = cached.naturalHeight * scale;
+              ctx.drawImage(cached, -dw / 2, -dh / 2, dw, dh);
+              ctx.restore();
+              drewImage = true;
+            } else if (!cached) {
+              pinImageCacheRef.current.set(imgUrl, 'loading');
+              const img = new Image();
+              if (imgUrl.startsWith('http://') || imgUrl.startsWith('https://')) {
+                try {
+                  if (typeof window !== 'undefined' && new URL(imgUrl).origin !== window.location.origin) {
+                    img.crossOrigin = 'anonymous';
+                  }
+                } catch {}
+              }
+              img.onload = () => {
+                pinImageCacheRef.current.set(imgUrl, img);
+                renderCompositeRef.current();
+              };
+              img.onerror = () => {
+                pinImageCacheRef.current.set(imgUrl, 'error');
+              };
+              img.src = imgUrl;
+            }
+          }
 
           // Outer ring
           ctx.beginPath();
-          ctx.arc(0, 0, 15, 0, Math.PI * 2);
-          ctx.fillStyle = fill;
-          ctx.fill();
-          ctx.lineWidth = isSelected ? 3.5 : 2;
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.lineWidth = isSelected ? 3.5 : 2.2;
           ctx.strokeStyle = isSelected ? '#38bdf8' : '#ffffff';
           ctx.stroke();
 
+          if (!drewImage) {
+            drawPinCategoryGlyph(ctx, pin.category, pin.number);
+          }
+
+          // Numero compatto in basso a destra per categorie non-'room' o con immagine
+          if (pin.category !== 'room' || drewImage) {
+            ctx.beginPath();
+            ctx.arc(r * 0.72, r * 0.72, 7, 0, Math.PI * 2);
+            ctx.fillStyle = '#0f172a';
+            ctx.fill();
+            ctx.lineWidth = 1.2;
+            ctx.strokeStyle = '#ffffff';
+            ctx.stroke();
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '700 8.5px ui-sans-serif, system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(String(pin.number), r * 0.72, r * 0.72 + 0.4);
+          }
+
           if (pin.masterOnly && !hideMaster) {
             ctx.beginPath();
-            ctx.arc(11, -11, 5, 0, Math.PI * 2);
+            ctx.arc(r * 0.72, -r * 0.72, 5, 0, Math.PI * 2);
             ctx.fillStyle = '#f59e0b';
             ctx.fill();
             ctx.strokeStyle = '#0f172a';
@@ -400,15 +690,10 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
             ctx.stroke();
           }
 
-          ctx.fillStyle = '#ffffff';
-          ctx.font = '700 12px ui-sans-serif, system-ui, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(String(pin.number), 0, 0.5);
           ctx.restore();
         }
       },
-      [pins, selectedPinId]
+      [pins, selectedPinId, activeNotePinId]
     );
 
     const renderComposite = useCallback(
@@ -573,6 +858,7 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
     );
 
     useEffect(() => {
+      renderCompositeRef.current = () => renderComposite();
       renderComposite();
     }, [renderComposite]);
 
@@ -851,10 +1137,11 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
     );
 
     const hitTestPin = (x: number, y: number): MapPin | undefined => {
+      const hitRadius = Math.min(72, Math.max(22, 26 / Math.max(0.2, zoom)));
       for (let i = pins.length - 1; i >= 0; i--) {
         const p = pins[i];
         if (playerPreviewMode && p.masterOnly) continue;
-        if (Math.hypot(p.x - x, p.y - y) <= 20) return p;
+        if (Math.hypot(p.x - x, p.y - y) <= hitRadius) return p;
       }
       return undefined;
     };
@@ -966,12 +1253,18 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
 
       if (
         e.pointerType === 'touch' &&
-        (tablet.palmRejection || performance.now() - lastPenActiveMsRef.current < 900)
+        (tablet.palmRejection ||
+          (lastPenActiveMsRef.current > 0 &&
+            performance.now() - lastPenActiveMsRef.current < 900))
       ) {
         return;
       }
 
-      e.currentTarget.setPointerCapture(e.pointerId);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore on mobile browsers/WebViews where pointer capture is unsupported
+      }
       const { x, y } = clientToCanvas(e.clientX, e.clientY);
       const pressure = e.pointerType === 'pen' ? (e.pressure > 0 ? e.pressure : 0.35) : 0.65;
       onPointerTelemetry?.({
@@ -981,8 +1274,31 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
         y: Math.round(y),
       });
 
-      // Pan (Middle mouse, Space+drag, or Pan tool)
+      // Pan (Middle mouse, Space+drag, or Pan tool — dragging a pin in Pan mode moves the pin, tapping toggles its note)
       if (e.button === 1 || spacePressed || tool === 'pan') {
+        const hitPin = e.button !== 1 && !spacePressed ? hitTestPin(x, y) : undefined;
+        if (hitPin) {
+          onSelectPin(hitPin.id);
+          drawSessionRef.current = {
+            active: true,
+            pointerId: e.pointerId,
+            mode: 'drag-pin',
+            targetId: hitPin.id,
+            lastX: x,
+            lastY: y,
+            smoothX: x,
+            smoothY: y,
+            startX: x,
+            startY: y,
+            panStartClientX: e.clientX,
+            panStartClientY: e.clientY,
+            panOriginX: pan.x,
+            panOriginY: pan.y,
+            distCarry: 0,
+            seed: 1,
+          };
+          return;
+        }
         drawSessionRef.current = {
           active: true,
           pointerId: e.pointerId,
@@ -1063,6 +1379,7 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
             seed: 1,
           };
         } else {
+          setActiveNotePinId(null);
           onPlacePin(x, y);
           setTimeout(() => pushHistorySnapshot(), 30);
           onDirtyChange?.();
@@ -1071,6 +1388,29 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
       }
 
       if (tool === 'text') {
+        const hitPin = hitTestPin(x, y);
+        if (hitPin) {
+          onSelectPin(hitPin.id);
+          drawSessionRef.current = {
+            active: true,
+            pointerId: e.pointerId,
+            mode: 'drag-pin',
+            targetId: hitPin.id,
+            lastX: x,
+            lastY: y,
+            smoothX: x,
+            smoothY: y,
+            startX: x,
+            startY: y,
+            panStartClientX: e.clientX,
+            panStartClientY: e.clientY,
+            panOriginX: pan.x,
+            panOriginY: pan.y,
+            distCarry: 0,
+            seed: 1,
+          };
+          return;
+        }
         const hitSt = hitTestStamp(x, y);
         if (hitSt && hitSt.kind === 'text-label') {
           onSelectStamp(hitSt.id);
@@ -1093,6 +1433,7 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
             seed: 1,
           };
         } else {
+          setActiveNotePinId(null);
           onPlaceTextRequest(x, y);
         }
         return;
@@ -1259,7 +1600,9 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
       }
       if (
         e.pointerType === 'touch' &&
-        (tablet.palmRejection || performance.now() - lastPenActiveMsRef.current < 900)
+        (tablet.palmRejection ||
+          (lastPenActiveMsRef.current > 0 &&
+            performance.now() - lastPenActiveMsRef.current < 900))
       ) {
         return;
       }
@@ -1271,10 +1614,12 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
       if (!sess.active || sess.pointerId !== e.pointerId) return;
 
       if (sess.mode === 'pan') {
-        setPan({
-          x: sess.panOriginX + (e.clientX - sess.panStartClientX),
-          y: sess.panOriginY + (e.clientY - sess.panStartClientY),
-        });
+        if (Math.hypot(e.clientX - sess.panStartClientX, e.clientY - sess.panStartClientY) >= 6) {
+          setPan({
+            x: sess.panOriginX + (e.clientX - sess.panStartClientX),
+            y: sess.panOriginY + (e.clientY - sess.panStartClientY),
+          });
+        }
         return;
       }
 
@@ -1289,7 +1634,9 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
       }
 
       if (sess.mode === 'drag-pin' && sess.targetId) {
-        onMovePin(sess.targetId, pt.x, pt.y);
+        if (Math.hypot(e.clientX - sess.panStartClientX, e.clientY - sess.panStartClientY) >= 8) {
+          onMovePin(sess.targetId, pt.x, pt.y);
+        }
         return;
       }
 
@@ -1313,10 +1660,10 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
         const tctx = targetCanvas.getContext('2d');
         if (!tctx) return;
 
-        // High-frequency stylus coalesced samples for ultra-smooth graphic tablet lines
+        // High-frequency stylus coalesced samples for graphic tablet pen; direct event for touch/mouse
         const nativeEvt = e.nativeEvent as PointerEvent;
         const coalesced =
-          typeof nativeEvt.getCoalescedEvents === 'function'
+          e.pointerType === 'pen' && typeof nativeEvt.getCoalescedEvents === 'function'
             ? nativeEvt.getCoalescedEvents()
             : [nativeEvt];
         const samples = coalesced && coalesced.length > 0 ? coalesced : [nativeEvt];
@@ -1370,6 +1717,10 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
       if (!sess.active || sess.pointerId !== e.pointerId) return;
 
       const pt = clientToCanvas(e.clientX, e.clientY);
+      const clientMoveDist = Math.hypot(
+        e.clientX - sess.panStartClientX,
+        e.clientY - sess.panStartClientY
+      );
 
       if (
         sess.mode === 'shape' &&
@@ -1385,11 +1736,25 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
           pushHistorySnapshot();
           onDirtyChange?.();
         }
-      } else if (
-        sess.mode === 'stroke' ||
-        sess.mode === 'drag-stamp' ||
-        sess.mode === 'drag-pin'
-      ) {
+      } else if (sess.mode === 'drag-pin' && sess.targetId) {
+        if (clientMoveDist < 8) {
+          const tappedId = sess.targetId;
+          setActiveNotePinId((prev) => (prev === tappedId ? null : tappedId));
+        } else {
+          pushHistorySnapshot();
+          onDirtyChange?.();
+        }
+      } else if (sess.mode === 'pan') {
+        if (clientMoveDist < 8) {
+          if (sess.hitPinId) {
+            const tappedId = sess.hitPinId;
+            onSelectPin(tappedId);
+            setActiveNotePinId((prev) => (prev === tappedId ? null : tappedId));
+          } else {
+            setActiveNotePinId(null);
+          }
+        }
+      } else if (sess.mode === 'stroke' || sess.mode === 'drag-stamp') {
         pushHistorySnapshot();
         onDirtyChange?.();
       } else if (sess.mode === 'ruler') {
@@ -1399,6 +1764,7 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
       sess.active = false;
       sess.mode = null;
       sess.pointerId = -1;
+      sess.hitPinId = undefined;
       try {
         e.currentTarget.releasePointerCapture(e.pointerId);
       } catch {}
@@ -1425,8 +1791,14 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
         resetView: () => {
           setPan({ x: 0, y: 0 });
           const vw = viewportRef.current?.clientWidth || 0;
-          if (vw > 0 && vw < width) {
-            onZoomChange(Math.max(0.2, Math.min(0.95, Number(((vw - 24) / width).toFixed(2)))));
+          const vh = viewportRef.current?.clientHeight || 0;
+          if (vw > 0 && vh > 0 && (vw < width || vh < height)) {
+            onZoomChange(
+              Math.max(
+                0.18,
+                Math.min(0.95, Number(Math.min((vw - 20) / width, (vh - 20) / height).toFixed(2)))
+              )
+            );
           } else {
             onZoomChange(1);
           }
@@ -1652,23 +2024,53 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
       !spacePressed &&
       (tool === 'brush' || tool === 'eraser' || tool === 'fog-hide' || tool === 'fog-reveal');
 
+    const activeNotePin = useMemo(
+      () =>
+        activeNotePinId
+          ? pins.find((p) => p.id === activeNotePinId && !(playerPreviewMode && p.masterOnly)) || null
+          : null,
+      [activeNotePinId, pins, playerPreviewMode]
+    );
+
+    const notePopupPos = useMemo(() => {
+      if (!activeNotePin) return null;
+      const vpW = viewportRef.current?.clientWidth || 0;
+      const vpH = viewportRef.current?.clientHeight || 0;
+      if (vpW <= 0 || vpH <= 0) return null;
+      const vx = vpW / 2 + pan.x + (activeNotePin.x - width / 2) * zoom;
+      const vy = vpH / 2 + pan.y + (activeNotePin.y - height / 2) * zoom;
+      const cardW = Math.min(288, Math.max(220, vpW - 24));
+      const left = Math.max(12, Math.min(vpW - cardW - 12, vx - cardW / 2));
+      const preferBelow = vy < 190;
+      const top = preferBelow
+        ? Math.min(vpH - 180, vy + 26)
+        : Math.max(12, vy - 185);
+      return { left, top, width: cardW };
+    }, [activeNotePin, pan.x, pan.y, zoom, width, height]);
+
     return (
       <div
         ref={viewportRef}
         onWheel={onWheel}
-        className="relative w-full h-full overflow-hidden bg-slate-950 select-none flex items-center justify-center"
+        className="relative w-full h-full overflow-hidden bg-slate-950 select-none"
         style={{
           backgroundImage:
             'radial-gradient(circle at 1px 1px, rgba(148,163,184,0.12) 1px, transparent 0)',
           backgroundSize: '20px 20px',
-          touchAction: 'pan-y',
+          touchAction: touchScrollMode ? 'pan-y' : 'none',
+          overscrollBehavior: touchScrollMode ? 'auto' : 'contain',
         }}
       >
         <div
-          className="relative shrink-0 origin-center shadow-2xl ring-1 ring-slate-700/80"
+          className="absolute shadow-2xl ring-1 ring-slate-700/80"
           style={{
+            left: '50%',
+            top: '50%',
+            marginLeft: `${-width / 2}px`,
+            marginTop: `${-height / 2}px`,
             width: `${width}px`,
             height: `${height}px`,
+            transformOrigin: 'center center',
             transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
           }}
         >
@@ -1708,6 +2110,84 @@ export const MapCanvasWorkspace = forwardRef<MapWorkspaceHandle, MapCanvasWorksp
             />
           )}
         </div>
+
+        {/* Nota interattiva a comparsa al tocco sul segnalino */}
+        {activeNotePin && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+            className="absolute z-30 rounded-xl border border-primary/50 bg-slate-950/95 text-slate-100 shadow-2xl backdrop-blur-md p-3 space-y-2"
+            style={
+              notePopupPos
+                ? { left: `${notePopupPos.left}px`, top: `${notePopupPos.top}px`, width: `${notePopupPos.width}px` }
+                : { bottom: '12px', left: '12px', right: '12px', maxWidth: '300px' }
+            }
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                {activeNotePin.imageUrl ? (
+                  <img
+                    src={activeNotePin.imageUrl}
+                    alt={activeNotePin.title}
+                    className="h-9 w-9 rounded-full object-cover border border-primary/60 shrink-0"
+                  />
+                ) : (
+                  <span
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
+                    style={{ backgroundColor: PIN_COLORS[activeNotePin.category] || '#2563eb' }}
+                  >
+                    {activeNotePin.number}
+                  </span>
+                )}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-primary">
+                      {PIN_CATEGORY_LABELS[activeNotePin.category] || activeNotePin.category}
+                    </span>
+                    {activeNotePin.masterOnly && (
+                      <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-semibold text-amber-300">
+                        Solo Master
+                      </span>
+                    )}
+                  </div>
+                  <h4 className="text-sm font-semibold leading-tight truncate">{activeNotePin.title}</h4>
+                  {activeNotePin.entityMeta && (
+                    <p className="text-[11px] text-slate-400 truncate">{activeNotePin.entityMeta}</p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveNotePinId(null)}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white shrink-0"
+                title="Chiudi nota"
+                aria-label="Chiudi nota"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="max-h-36 overflow-y-auto rounded-md bg-slate-900/80 px-2.5 py-2 text-xs leading-relaxed text-slate-200 whitespace-pre-wrap select-text">
+              {activeNotePin.content?.trim()
+                ? activeNotePin.content
+                : 'Nessuna nota testuale aggiuntiva inserita.'}
+            </div>
+
+            {onEditPin && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => onEditPin(activeNotePin.id)}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-primary/60 hover:text-white"
+                >
+                  <Pencil className="h-3 w-3" />
+                  Modifica Segnalino
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     );
   }

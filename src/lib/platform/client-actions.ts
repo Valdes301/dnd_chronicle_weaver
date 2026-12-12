@@ -277,6 +277,7 @@ async function callServerRpc<T = any>(action: string, ...args: any[]): Promise<T
         case 'getWorldLocationsAction': res = await mobileSql.mobileGetWorldLocationsAction(args[0]); break;
         case 'generateLocationAction': res = await mobileAi.mobileGenerateLocation(args[0]); break;
         case 'generateMapAction': res = await mobileAi.mobileGenerateMap(args[0]); break;
+        case 'suggestStoryMapsAction': res = await mobileAi.mobileSuggestStoryMaps(args[0]); break;
         case 'getCampaignMapsAction': res = await mobileSql.mobileGetCampaignMapsAction(args[0], args[1]); break;
         case 'saveCampaignMapAction': res = await mobileSql.mobileSaveCampaignMapAction(args[0]); break;
         case 'linkCampaignMapToSessionAction': res = await mobileSql.mobileLinkCampaignMapToSessionAction(args[0], args[1]); break;
@@ -676,6 +677,8 @@ export const generateLocationAction = (...args: any[]) =>
   callServerRpc('generateLocationAction', ...args);
 export const generateMapAction = (...args: any[]) =>
   callServerRpc('generateMapAction', ...args);
+export const suggestStoryMapsAction = (...args: any[]) =>
+  callServerRpc('suggestStoryMapsAction', ...args);
 export const getCampaignMapsAction = (campaignId?: string, sessionId?: string) =>
   callServerRpc('getCampaignMapsAction', campaignId, sessionId);
 export const saveCampaignMapAction = (data: any) =>

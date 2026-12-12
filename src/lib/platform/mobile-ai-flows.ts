@@ -390,6 +390,61 @@ export async function mobileGenerateMap(input: any) {
   }
 }
 
+export async function mobileSuggestStoryMaps(input: { storyTitle?: string; storyText: string; campaignSetting?: string }) {
+  try {
+    const cleanText = (input?.storyText || '').trim();
+    if (!cleanText) {
+      throw new Error('Inserisci o genera prima il testo della storia per proporre le mappe.');
+    }
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        suggestions: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              title: { type: 'STRING' },
+              mapType: { type: 'STRING' },
+              complexity: { type: 'STRING' },
+              reason: { type: 'STRING' },
+              prompt: { type: 'STRING' },
+            },
+            required: ['title', 'mapType', 'complexity', 'reason', 'prompt'],
+          },
+        },
+      },
+      required: ['suggestions'],
+    };
+    const prompt = `Analizza questa storia di D&D 5e e proponi 2-4 mappe utili (Dungeon, Città o Regionale).
+Titolo: ${input.storyTitle || 'Sessione'}
+Ambientazione: ${input.campaignSetting || 'Fantasy'}
+Testo:\n${cleanText.slice(0, 8000)}`;
+    const parsed = await runMobileAi(
+      'SUMMARY',
+      prompt,
+      'Sei un Architetto Cartografo per D&D 5e. Proponi mappe concrete in formato JSON.',
+      schema
+    );
+    const list = Array.isArray(parsed?.suggestions) ? parsed.suggestions : [];
+    const suggestions = list.slice(0, 5).map((s: any, idx: number) => {
+      const rawType = String(s?.mapType || '').toLowerCase();
+      const mapType = rawType.includes('citt') ? 'Città' : rawType.includes('region') ? 'Regionale' : 'Dungeon';
+      const complexity = String(s?.complexity || '').toLowerCase().includes('sempl') ? 'Semplice' : 'Dettagliata';
+      return {
+        title: String(s?.title || `Mappa #${idx + 1}`).trim(),
+        mapType,
+        complexity,
+        reason: String(s?.reason || 'Area chiave della storia.').trim(),
+        prompt: String(s?.prompt || s?.title || '').trim(),
+      };
+    });
+    return actionResponse({ suggestions });
+  } catch (e: any) {
+    return actionResponse(null, e?.message || 'Errore analisi storia per mappe');
+  }
+}
+
 export async function mobileGenerateNpc(input: any) {
   try {
     const schema = {

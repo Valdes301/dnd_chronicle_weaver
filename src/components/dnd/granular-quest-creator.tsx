@@ -1525,6 +1525,20 @@ export function GranularQuestCreator({
                 )}
               </div>
             )}
+            {(creatorMode === 'manual' ? manualQuestText : customPrompt).trim().length > 20 && (
+              <div className="pt-4 mt-4 border-t border-border/60 text-left">
+                <StoryMapsPanel
+                  campaignId={campaign.id}
+                  sessionId={savedSessionId}
+                  storyTitle={questTitleProposal}
+                  storyText={creatorMode === 'manual' ? manualQuestText : customPrompt}
+                  campaignSetting={campaign.setting}
+                  defaultAiPrompt={`Mappa per "${questTitleProposal || 'Avventura'}". ${(creatorMode === 'manual' ? manualQuestText : customPrompt).slice(0, 320)}`}
+                  maps={questMaps}
+                  onMapsChange={setQuestMaps}
+                />
+              </div>
+            )}
           </div>
         ) : (
            <div className="bg-card border border-border/80 rounded-xl p-4 sm:p-6 shadow-md space-y-5">
@@ -2004,6 +2018,9 @@ export function GranularQuestCreator({
               <StoryMapsPanel
                 campaignId={campaign.id}
                 sessionId={savedSessionId}
+                storyTitle={generatedTitle || questTitleProposal}
+                storyText={generatedStory}
+                campaignSetting={campaign.setting}
                 defaultAiPrompt={`Mappa per "${generatedTitle || questTitleProposal}". ${generatedStory.slice(0, 320)}`}
                 maps={questMaps}
                 onMapsChange={setQuestMaps}

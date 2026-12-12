@@ -67,7 +67,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useToast } from '@/hooks/use-toast';
 import * as actions from '@/lib/platform/client-actions';
-import type { CampaignMap, WorldLocation } from '@/lib/types';
+import { fetchBootstrapData } from '@/lib/platform/actions-adapter';
+import type { Armor, CampaignMap, MagicItem, Npc, Weapon, WorldLocation } from '@/lib/types';
 import { cn, safeJsonParse } from '@/lib/utils';
 import { BRUSH_PRESETS } from './map-studio/brushes';
 import { STAMP_PRESETS } from './map-studio/stamps';
@@ -75,6 +76,12 @@ import {
   MapCanvasWorkspace,
   type MapWorkspaceHandle,
 } from './map-studio/canvas-workspace';
+import {
+  PinEntityPicker,
+  type PickedPinEntity,
+  type PinSourceTab,
+  type DatabaseSubTab,
+} from './map-studio/pin-entity-picker';
 import {
   MapStudioSidebar,
   PIN_CATEGORY_META,
@@ -89,6 +96,7 @@ import type {
   MapStamp,
   MapTool,
   PinCategory,
+  PinEntityType,
   SavedMapProjectData,
   StampKind,
   TabletSettings,
@@ -100,6 +108,15 @@ export interface MapGeneratorProps {
   sessionId?: string | null;
   initialMap?: CampaignMap | null;
   initialAiPrompt?: string;
+  initialTitle?: string;
+  initialMapType?: 'Dungeon' | 'Città' | 'Regionale';
+  initialComplexity?: 'Semplice' | 'Dettagliata';
+  npcs?: Npc[];
+  items?: MagicItem[];
+  weapons?: Weapon[];
+  armor?: Armor[];
+  magicWeapons?: MagicItem[];
+  magicArmor?: MagicItem[];
   embedded?: boolean;
   onMapSaved?: (map: CampaignMap) => void;
 }
@@ -136,6 +153,15 @@ export function MapGenerator({
   sessionId,
   initialMap,
   initialAiPrompt,
+  initialTitle,
+  initialMapType,
+  initialComplexity,
+  npcs: propNpcs,
+  items: propItems,
+  weapons: propWeapons,
+  armor: propArmor,
+  magicWeapons: propMagicWeapons,
+  magicArmor: propMagicArmor,
   embedded = false,
   onMapSaved,
 }: MapGeneratorProps) {
@@ -147,8 +173,12 @@ export function MapGenerator({
 
   // Project metadata & persistence
   const [currentMapId, setCurrentMapId] = useState<string | null>(initialMap?.id || null);
-  const [mapTitle, setMapTitle] = useState<string>(initialMap?.title || 'Mappa Senza Titolo');
-  const [mapCategory, setMapCategory] = useState<string>(initialMap?.category || 'Dungeon');
+  const [mapTitle, setMapTitle] = useState<string>(
+    initialMap?.title || initialTitle || 'Mappa Senza Titolo'
+  );
+  const [mapCategory, setMapCategory] = useState<string>(
+    initialMap?.category || initialMapType || 'Dungeon'
+  );
   const [canvasSize, setCanvasSize] = useState<{ width: number; height: number }>({
     width: initialMap?.width || 1600,
     height: initialMap?.height || 1120,
@@ -165,9 +195,7 @@ export function MapGenerator({
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
   const [studioTab, setStudioTab] = useState<StudioSidebarTab>('disegna');
-  const [touchPageScrollMode, setTouchPageScrollMode] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 1024 : false
-  );
+  const [touchPageScrollMode, setTouchPageScrollMode] = useState<boolean>(false);
 
   // Tools, Brushes & Graphic Tablet
   const [tool, setTool] = useState<MapTool>('brush');
@@ -216,10 +244,12 @@ export function MapGenerator({
   const [stamps, setStamps] = useState<MapStamp[]>([]);
   const [selectedStampId, setSelectedStampId] = useState<string | null>(null);
 
-  // Text label modal
+  // Text label / popup note modal
   const [textModalOpen, setTextModalOpen] = useState<boolean>(false);
+  const [textMode, setTextMode] = useState<'label' | 'note'>('label');
   const [pendingTextCoord, setPendingTextCoord] = useState<{ x: number; y: number } | null>(null);
   const [textLabelValue, setTextLabelValue] = useState<string>('');
+  const [textNoteContent, setTextNoteContent] = useState<string>('');
   const [textFontSize, setTextFontSize] = useState<number>(28);
   const [textColor, setTextColor] = useState<string>('#f8fafc');
   const [textMasterOnly, setTextMasterOnly] = useState<boolean>(false);
@@ -233,6 +263,22 @@ export function MapGenerator({
   const [pinContentInput, setPinContentInput] = useState<string>('');
   const [pinCategoryInput, setPinCategoryInput] = useState<PinCategory>('room');
   const [pinMasterOnlyInput, setPinMasterOnlyInput] = useState<boolean>(false);
+  const [pinImageUrlInput, setPinImageUrlInput] = useState<string | null>(null);
+  const [pinEntityTypeInput, setPinEntityTypeInput] = useState<PinEntityType | undefined>(undefined);
+  const [pinEntityIdInput, setPinEntityIdInput] = useState<string | null>(null);
+  const [pinEntityMetaInput, setPinEntityMetaInput] = useState<string | null>(null);
+  const [pinSourceTab, setPinSourceTab] = useState<PinSourceTab>('database');
+  const [activeDatabaseSubTab, setActiveDatabaseSubTab] = useState<DatabaseSubTab>('npc');
+
+  // Campaign entities for PinEntityPicker (fallback fetch + immediate local creation cache)
+  const [fetchedNpcs, setFetchedNpcs] = useState<Npc[]>([]);
+  const [fetchedItems, setFetchedItems] = useState<MagicItem[]>([]);
+  const [fetchedWeapons, setFetchedWeapons] = useState<Weapon[]>([]);
+  const [fetchedArmor, setFetchedArmor] = useState<Armor[]>([]);
+  const [fetchedMagicWeapons, setFetchedMagicWeapons] = useState<MagicItem[]>([]);
+  const [fetchedMagicArmor, setFetchedMagicArmor] = useState<MagicItem[]>([]);
+  const [extraCreatedNpcs, setExtraCreatedNpcs] = useState<Npc[]>([]);
+  const [extraCreatedMagicItems, setExtraCreatedMagicItems] = useState<MagicItem[]>([]);
 
   // Grid & Fog & View
   const [grid, setGrid] = useState<GridSettings>({
@@ -258,8 +304,12 @@ export function MapGenerator({
   // Immediate AI Quick Panel (expanded by default when starting fresh)
   const [aiPanelExpanded, setAiPanelExpanded] = useState<boolean>(!initialMap);
   const [aiPrompt, setAiPrompt] = useState<string>(initialAiPrompt || '');
-  const [aiMapType, setAiMapType] = useState<'Dungeon' | 'Città' | 'Regionale'>('Dungeon');
-  const [aiComplexity, setAiComplexity] = useState<'Semplice' | 'Dettagliata'>('Dettagliata');
+  const [aiMapType, setAiMapType] = useState<'Dungeon' | 'Città' | 'Regionale'>(
+    initialMapType || 'Dungeon'
+  );
+  const [aiComplexity, setAiComplexity] = useState<'Semplice' | 'Dettagliata'>(
+    initialComplexity || 'Dettagliata'
+  );
   const [aiSketchDataUri, setAiSketchDataUri] = useState<string | null>(null);
   const [aiTargetLayerId] = useState<string>('layer-structure');
   const [isGeneratingAi, setIsGeneratingAi] = useState<boolean>(false);
@@ -282,11 +332,30 @@ export function MapGenerator({
 
   useEffect(() => {
     if (initialAiPrompt) {
-      setAiPrompt((prev) => prev || initialAiPrompt);
+      setAiPrompt(initialAiPrompt);
     }
   }, [initialAiPrompt]);
 
-  // Load saved maps & world locations
+  useEffect(() => {
+    if (!initialMap && initialTitle) {
+      setMapTitle(initialTitle);
+    }
+  }, [initialMap, initialTitle]);
+
+  useEffect(() => {
+    if (!initialMap && initialMapType) {
+      setAiMapType(initialMapType);
+      setMapCategory(initialMapType);
+    }
+  }, [initialMap, initialMapType]);
+
+  useEffect(() => {
+    if (!initialMap && initialComplexity) {
+      setAiComplexity(initialComplexity);
+    }
+  }, [initialMap, initialComplexity]);
+
+  // Load saved maps & world locations & fallback campaign entities
   const refreshSavedMaps = useCallback(async () => {
     setIsLoadingArchive(true);
     try {
@@ -299,8 +368,26 @@ export function MapGenerator({
     }
   }, [campaignId]);
 
+  const loadCampaignEntities = useCallback(async () => {
+    if (propNpcs && propItems && propWeapons && propArmor) return;
+    try {
+      const res = await fetchBootstrapData(campaignId);
+      if (res?.success && res?.data) {
+        if (Array.isArray(res.data.npcs)) setFetchedNpcs(res.data.npcs);
+        if (Array.isArray(res.data.allItems)) setFetchedItems(res.data.allItems);
+        if (Array.isArray(res.data.allWeapons)) setFetchedWeapons(res.data.allWeapons);
+        if (Array.isArray(res.data.allArmor)) setFetchedArmor(res.data.allArmor);
+        if (Array.isArray(res.data.magicWeapons)) setFetchedMagicWeapons(res.data.magicWeapons);
+        if (Array.isArray(res.data.magicArmor)) setFetchedMagicArmor(res.data.magicArmor);
+      }
+    } catch {
+      // ignore fallback errors
+    }
+  }, [campaignId, propNpcs, propItems, propWeapons, propArmor]);
+
   useEffect(() => {
     void refreshSavedMaps();
+    void loadCampaignEntities();
     const loadLocs = async () => {
       const res = await actions.getAllWorldLocationsAction(campaignId);
       if (res.success && Array.isArray(res.data)) {
@@ -308,7 +395,48 @@ export function MapGenerator({
       }
     };
     void loadLocs();
-  }, [campaignId, refreshSavedMaps]);
+  }, [campaignId, refreshSavedMaps, loadCampaignEntities]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onRefresh = () => {
+      void loadCampaignEntities();
+    };
+    window.addEventListener('dnd-bootstrap-reload', onRefresh);
+    window.addEventListener('dnd-data-updated', onRefresh);
+    return () => {
+      window.removeEventListener('dnd-bootstrap-reload', onRefresh);
+      window.removeEventListener('dnd-data-updated', onRefresh);
+    };
+  }, [loadCampaignEntities]);
+
+  const effectiveNpcs = useMemo(() => {
+    const base = propNpcs ?? fetchedNpcs;
+    if (extraCreatedNpcs.length === 0) return base;
+    const map = new Map<string, Npc>();
+    for (const n of extraCreatedNpcs) map.set(n.id, n);
+    for (const n of base) if (!map.has(n.id)) map.set(n.id, n);
+    return Array.from(map.values());
+  }, [propNpcs, fetchedNpcs, extraCreatedNpcs]);
+
+  const effectiveItems = useMemo(() => {
+    const base = propItems ?? fetchedItems;
+    if (extraCreatedMagicItems.length === 0) return base;
+    const map = new Map<string, MagicItem>();
+    for (const item of extraCreatedMagicItems) {
+      map.set(item.id || item.name, item);
+    }
+    for (const item of base) {
+      const k = item.id || item.name;
+      if (!map.has(k)) map.set(k, item);
+    }
+    return Array.from(map.values());
+  }, [propItems, fetchedItems, extraCreatedMagicItems]);
+
+  const effectiveWeapons = propWeapons ?? fetchedWeapons;
+  const effectiveArmor = propArmor ?? fetchedArmor;
+  const effectiveMagicWeapons = propMagicWeapons ?? fetchedMagicWeapons;
+  const effectiveMagicArmor = propMagicArmor ?? fetchedMagicArmor;
 
   // Delete selected stamp/pin with Delete/Backspace key
   useEffect(() => {
@@ -350,6 +478,7 @@ export function MapGenerator({
     setStampScale(preset.defaultScale);
     setStampColor(preset.defaultColor);
     setTool('stamp');
+    setTouchPageScrollMode(false);
   };
 
   // Layer actions
@@ -413,14 +542,90 @@ export function MapGenerator({
   };
 
   // Pin & Text handlers
-  const handlePlacePinRequest = (x: number, y: number) => {
+  const handlePlacePinRequest = (
+    x: number,
+    y: number,
+    presetTab: PinSourceTab | DatabaseSubTab | 'free' = 'database'
+  ) => {
+    setMobileSidebarOpen(false);
     setPendingPinCoord({ x, y });
     const nextNum = pins.length > 0 ? Math.max(...pins.map((p) => p.number)) + 1 : 1;
-    setPinTitleInput(`Area ${nextNum}`);
+
+    if (presetTab === 'treasure') {
+      setPinSourceTab('treasure');
+      setPinTitleInput(`Scrigno #${nextNum}`);
+      setPinCategoryInput('treasure');
+    } else if (presetTab === 'note') {
+      setPinSourceTab('note');
+      setPinTitleInput(`Nota #${nextNum}`);
+      setPinCategoryInput('note');
+    } else if (
+      presetTab === 'npc' ||
+      presetTab === 'item' ||
+      presetTab === 'weapon' ||
+      presetTab === 'armor'
+    ) {
+      setPinSourceTab('database');
+      setActiveDatabaseSubTab(presetTab);
+      setPinCategoryInput(presetTab);
+      const labels: Record<DatabaseSubTab, string> = {
+        npc: `PNG #${nextNum}`,
+        item: `Oggetto #${nextNum}`,
+        weapon: `Arma #${nextNum}`,
+        armor: `Armatura #${nextNum}`,
+      };
+      setPinTitleInput(labels[presetTab]);
+    } else {
+      setPinSourceTab('database');
+      setPinTitleInput(`Segnalino #${nextNum}`);
+      setPinCategoryInput(activeDatabaseSubTab);
+    }
     setPinContentInput('');
-    setPinCategoryInput('room');
+    setPinImageUrlInput(null);
+    setPinEntityTypeInput(undefined);
+    setPinEntityIdInput(null);
+    setPinEntityMetaInput(null);
     setPinMasterOnlyInput(activeLayer?.kind === 'secrets');
     setPinModalOpen(true);
+  };
+
+  const handleSelectPinEntity = (picked: PickedPinEntity) => {
+    setPinTitleInput(picked.title);
+    setPinContentInput(picked.content);
+    setPinCategoryInput(picked.category);
+    setPinImageUrlInput(picked.imageUrl || null);
+    setPinEntityTypeInput(picked.entityType);
+    setPinEntityIdInput(picked.entityId || null);
+    setPinEntityMetaInput(picked.entityMeta || null);
+  };
+
+  const handlePickAndCloseEntity = (picked: PickedPinEntity) => {
+    const coord = pendingPinCoord || { x: canvasSize.width / 2, y: canvasSize.height / 2 };
+    const nextNum = pins.length > 0 ? Math.max(...pins.map((p) => p.number)) + 1 : 1;
+    const newPin: StudioMapPin = {
+      id: `pin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      number: nextNum,
+      title: picked.title.trim() || `Area ${nextNum}`,
+      content: picked.content.trim(),
+      x: coord.x,
+      y: coord.y,
+      category: picked.category,
+      masterOnly: activeLayer?.kind === 'secrets',
+      imageUrl: picked.imageUrl || null,
+      entityType: picked.entityType,
+      entityId: picked.entityId || null,
+      entityMeta: picked.entityMeta || null,
+    };
+    setPins((prev) => [...prev, newPin]);
+    setSelectedPinId(newPin.id);
+    setPinModalOpen(false);
+    setPendingPinCoord(null);
+    setTool('pan');
+    setIsDirty(true);
+    toast({
+      title: 'Segnalino posizionato',
+      description: `"${newPin.title}" aggiunto alla mappa.`,
+    });
   };
 
   const handleConfirmPin = () => {
@@ -435,17 +640,24 @@ export function MapGenerator({
       y: pendingPinCoord.y,
       category: pinCategoryInput,
       masterOnly: pinMasterOnlyInput,
+      imageUrl: pinImageUrlInput || null,
+      entityType: pinEntityTypeInput,
+      entityId: pinEntityIdInput || null,
+      entityMeta: pinEntityMetaInput || null,
     };
     setPins((prev) => [...prev, newPin]);
     setSelectedPinId(newPin.id);
     setPinModalOpen(false);
     setPendingPinCoord(null);
+    setTool('pan');
     setIsDirty(true);
   };
 
   const handlePlaceTextRequest = (x: number, y: number) => {
     setPendingTextCoord({ x, y });
+    setTextMode('label');
     setTextLabelValue('');
+    setTextNoteContent('');
     setTextFontSize(28);
     setTextColor(visualStyle === 'parchment' ? '#291d0e' : '#f8fafc');
     setTextMasterOnly(activeLayer?.kind === 'secrets');
@@ -453,7 +665,37 @@ export function MapGenerator({
   };
 
   const handleConfirmText = () => {
-    if (!pendingTextCoord || !textLabelValue.trim()) {
+    if (!pendingTextCoord) {
+      setTextModalOpen(false);
+      return;
+    }
+    if (textMode === 'note') {
+      const nextNum = pins.length > 0 ? Math.max(...pins.map((p) => p.number)) + 1 : 1;
+      const title = textLabelValue.trim() || `Nota #${nextNum}`;
+      const content = textNoteContent.trim() || textLabelValue.trim();
+      if (!title && !content) {
+        setTextModalOpen(false);
+        return;
+      }
+      const newPin: StudioMapPin = {
+        id: `pin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        number: nextNum,
+        title,
+        content,
+        x: pendingTextCoord.x,
+        y: pendingTextCoord.y,
+        category: 'note',
+        masterOnly: textMasterOnly,
+      };
+      setPins((prev) => [...prev, newPin]);
+      setSelectedPinId(newPin.id);
+      setTextModalOpen(false);
+      setPendingTextCoord(null);
+      setIsDirty(true);
+      return;
+    }
+
+    if (!textLabelValue.trim()) {
       setTextModalOpen(false);
       return;
     }
@@ -757,7 +999,10 @@ export function MapGenerator({
       activeTab={studioTab}
       onTabChange={setStudioTab}
       tool={tool}
-      onSelectTool={setTool}
+      onSelectTool={(nextTool) => {
+        setTool(nextTool);
+        setTouchPageScrollMode(false);
+      }}
       brush={brush}
       setBrush={setBrush}
       tablet={tablet}
@@ -804,9 +1049,17 @@ export function MapGenerator({
       setPins={setPins}
       selectedPinId={selectedPinId}
       setSelectedPinId={setSelectedPinId}
-      onPlaceCenterPin={() => {
-        setTool('pin');
-        handlePlacePinRequest(canvasSize.width / 2, canvasSize.height / 2);
+      onPlaceCenterPin={(presetTab = 'database') => {
+        const wasMobileOpen = mobileSidebarOpen;
+        setMobileSidebarOpen(false);
+        const openNow = () => {
+          handlePlacePinRequest(canvasSize.width / 2, canvasSize.height / 2, presetTab);
+        };
+        if (wasMobileOpen) {
+          setTimeout(openNow, 90);
+        } else {
+          openNow();
+        }
       }}
       onMarkDirty={() => setIsDirty(true)}
     />
@@ -1264,7 +1517,7 @@ export function MapGenerator({
 
           <div
             className={cn(
-              'relative flex-1',
+              'relative w-full',
               embedded ? 'min-h-[340px] h-[48vh]' : 'min-h-[360px] h-[54vh] lg:h-[700px]'
             )}
           >
@@ -1324,6 +1577,10 @@ export function MapGenerator({
                 if (restoredLayers.length > 0) {
                   setLayers(restoredLayers);
                 }
+              }}
+              onEditPin={(id) => {
+                setSelectedPinId(id);
+                toggleStudioSidebar('pin');
               }}
               touchScrollMode={touchPageScrollMode}
             />
@@ -1437,43 +1694,92 @@ export function MapGenerator({
         </DialogContent>
       </Dialog>
 
-      {/* DIALOG TESTO / ETICHETTA */}
+      {/* DIALOG TESTO / NOTA A COMPARSA */}
       <Dialog open={textModalOpen} onOpenChange={setTextModalOpen}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>Aggiungi Etichetta Mappa</DialogTitle>
+            <DialogTitle>
+              {textMode === 'note' ? 'Aggiungi Nota a Comparsa' : 'Aggiungi Etichetta Mappa'}
+            </DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-1">
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+              <button
+                type="button"
+                onClick={() => setTextMode('label')}
+                className={cn(
+                  'rounded-md py-1.5 text-xs font-semibold transition-colors',
+                  textMode === 'label'
+                    ? 'bg-background text-primary shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                Etichetta Fissa
+              </button>
+              <button
+                type="button"
+                onClick={() => setTextMode('note')}
+                className={cn(
+                  'rounded-md py-1.5 text-xs font-semibold transition-colors',
+                  textMode === 'note'
+                    ? 'bg-background text-primary shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                Nota a Comparsa
+              </button>
+            </div>
+
             <div className="space-y-1">
-              <Label className="text-xs">Testo / Toponimo</Label>
+              <Label className="text-xs">
+                {textMode === 'note' ? 'Titolo Nota' : 'Testo / Toponimo'}
+              </Label>
               <Input
                 value={textLabelValue}
                 onChange={(e) => setTextLabelValue(e.target.value)}
-                placeholder="es. Boschi di Neverwinter"
+                placeholder={
+                  textMode === 'note'
+                    ? 'es. Iscrizione sulla Porta'
+                    : 'es. Boschi di Neverwinter'
+                }
                 autoFocus
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+
+            {textMode === 'note' ? (
               <div className="space-y-1">
-                <Label className="text-xs">Dimensione ({textFontSize} px)</Label>
-                <Slider
-                  min={14}
-                  max={72}
-                  step={2}
-                  value={[textFontSize]}
-                  onValueChange={([v]) => setTextFontSize(v)}
+                <Label className="text-xs">Testo Nota (appare al tocco)</Label>
+                <Textarea
+                  value={textNoteContent}
+                  onChange={(e) => setTextNoteContent(e.target.value)}
+                  rows={3}
+                  placeholder="Scrivi il testo che comparirà e scomparirà toccando il segnalino nota..."
                 />
               </div>
-              <label className="flex items-center justify-between text-xs pt-4 cursor-pointer">
-                <span>Colore</span>
-                <input
-                  type="color"
-                  value={textColor}
-                  onChange={(e) => setTextColor(e.target.value)}
-                  className="h-7 w-10 rounded border border-border bg-transparent cursor-pointer"
-                />
-              </label>
-            </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs">Dimensione ({textFontSize} px)</Label>
+                  <Slider
+                    min={14}
+                    max={72}
+                    step={2}
+                    value={[textFontSize]}
+                    onValueChange={([v]) => setTextFontSize(v)}
+                  />
+                </div>
+                <label className="flex items-center justify-between text-xs pt-4 cursor-pointer">
+                  <span>Colore</span>
+                  <input
+                    type="color"
+                    value={textColor}
+                    onChange={(e) => setTextColor(e.target.value)}
+                    className="h-7 w-10 rounded border border-border bg-transparent cursor-pointer"
+                  />
+                </label>
+              </div>
+            )}
+
             <div className="flex items-center justify-between">
               <Label htmlFor="txt-master" className="text-xs cursor-pointer">
                 Visibile solo al Master
@@ -1489,67 +1795,112 @@ export function MapGenerator({
             <Button variant="ghost" onClick={() => setTextModalOpen(false)}>
               Annulla
             </Button>
-            <Button onClick={handleConfirmText}>Inserisci</Button>
+            <Button onClick={handleConfirmText}>
+              {textMode === 'note' ? 'Inserisci Nota' : 'Inserisci Etichetta'}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* DIALOG SEGNALINO / PIN */}
+      {/* DIALOG SEGNALINO / ENTITÀ / SCRIGNO / NOTA */}
       <Dialog open={pinModalOpen} onOpenChange={setPinModalOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Nuovo Segnalino Mappa</DialogTitle>
+        <DialogContent className="max-w-lg max-h-[88vh] flex flex-col overflow-hidden p-4 sm:p-6">
+          <DialogHeader className="shrink-0">
+            <DialogTitle>Nuovo Segnalino / Entità Mappa</DialogTitle>
+            <DialogDescription className="text-xs">
+              Scegli un PNG (con foto), un oggetto, un&apos;arma/armatura, uno scrigno o crea un nuovo elemento al momento e salvalo nella sua sezione.
+            </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3 py-1">
-            <div className="grid grid-cols-2 gap-3">
+          <div className="flex-1 overflow-y-auto pr-1 space-y-3 py-1">
+            <PinEntityPicker
+              campaignId={campaignId}
+              npcs={effectiveNpcs}
+              items={effectiveItems}
+              weapons={effectiveWeapons}
+              armor={effectiveArmor}
+              magicWeapons={effectiveMagicWeapons}
+              magicArmor={effectiveMagicArmor}
+              activeSourceTab={pinSourceTab}
+              onSourceTabChange={setPinSourceTab}
+              activeDatabaseSubTab={activeDatabaseSubTab}
+              onDatabaseSubTabChange={(sub) => {
+                setActiveDatabaseSubTab(sub);
+                setPinCategoryInput(sub);
+              }}
+              selectedImageUrl={pinImageUrlInput}
+              onImageUrlChange={setPinImageUrlInput}
+              onSelectEntity={handleSelectPinEntity}
+              onSelectAndClose={handlePickAndCloseEntity}
+              onEntityCreated={({ kind, npc, magicItem }) => {
+                if (kind === 'npc' && npc) {
+                  setExtraCreatedNpcs((prev) => [npc, ...prev.filter((x) => x.id !== npc.id)]);
+                } else if (magicItem) {
+                  setExtraCreatedMagicItems((prev) => [
+                    magicItem,
+                    ...prev.filter((x) => x.id !== magicItem.id),
+                  ]);
+                }
+              }}
+            />
+
+            <div className="border-t border-border/60 pt-3 space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs">Titolo Segnalino</Label>
+                  <Input
+                    value={pinTitleInput}
+                    onChange={(e) => setPinTitleInput(e.target.value)}
+                    placeholder="es. Altare Profanato o Nome PNG"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Categoria / Icona</Label>
+                  <Select
+                    value={pinCategoryInput}
+                    onValueChange={(v: PinCategory) => setPinCategoryInput(v)}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Object.entries(PIN_CATEGORY_META).map(([k, meta]) => (
+                        <SelectItem key={k} value={k}>
+                          {meta.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              {pinEntityMetaInput && (
+                <p className="text-[11px] text-primary font-medium">
+                  Collegato: {pinEntityMetaInput}
+                </p>
+              )}
               <div className="space-y-1">
-                <Label className="text-xs">Titolo</Label>
-                <Input
-                  value={pinTitleInput}
-                  onChange={(e) => setPinTitleInput(e.target.value)}
-                  placeholder="es. Altare Profanato"
+                <Label className="text-xs">
+                  Note a Comparsa (appaiono e scompaiono al tocco)
+                </Label>
+                <Textarea
+                  value={pinContentInput}
+                  onChange={(e) => setPinContentInput(e.target.value)}
+                  rows={3}
+                  placeholder="Scrivi note, dialoghi, CD trappole o contenuto dello scrigno..."
                 />
               </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Categoria</Label>
-                <Select
-                  value={pinCategoryInput}
-                  onValueChange={(v: PinCategory) => setPinCategoryInput(v)}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.entries(PIN_CATEGORY_META).map(([k, meta]) => (
-                      <SelectItem key={k} value={k}>
-                        {meta.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+              <div className="flex items-center justify-between">
+                <Label htmlFor="pin-master" className="text-xs cursor-pointer">
+                  Nascondi in Vista Giocatori (Solo Master)
+                </Label>
+                <Switch
+                  id="pin-master"
+                  checked={pinMasterOnlyInput}
+                  onCheckedChange={setPinMasterOnlyInput}
+                />
               </div>
             </div>
-            <div className="space-y-1">
-              <Label className="text-xs">Note, Trappole o Tesori</Label>
-              <Textarea
-                value={pinContentInput}
-                onChange={(e) => setPinContentInput(e.target.value)}
-                rows={4}
-                placeholder="Descrivi cosa accade in questa posizione..."
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <Label htmlFor="pin-master" className="text-xs cursor-pointer">
-                Nascondi in Vista Giocatori (Solo Master)
-              </Label>
-              <Switch
-                id="pin-master"
-                checked={pinMasterOnlyInput}
-                onCheckedChange={setPinMasterOnlyInput}
-              />
-            </div>
           </div>
-          <DialogFooter>
+          <DialogFooter className="shrink-0 pt-2 border-t border-border/50 flex-row justify-end gap-2">
             <Button variant="ghost" onClick={() => setPinModalOpen(false)}>
               Annulla
             </Button>

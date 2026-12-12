@@ -962,6 +962,8 @@ export function SessionTimeline({
                       <StoryMapsPanel
                         campaignId={activeCampaignId || lootModalData.session.campaignId}
                         sessionId={lootModalData.session.id}
+                        storyTitle={lootModalData.session.title}
+                        storyText={lootModalData.session.notes || ''}
                         defaultAiPrompt={`Mappa per "${lootModalData.session.title}". ${(lootModalData.session.notes || '').slice(0, 320)}`}
                         maps={mapsBySessionId[lootModalData.session.id] || []}
                         onMapsChange={(nextSessionMaps) => {

@@ -11,6 +11,7 @@ import {
   Eraser,
   Eye,
   EyeOff,
+  Gem,
   Grid,
   Hand,
   Layers,
@@ -24,14 +25,19 @@ import {
   Plus,
   RotateCw,
   Ruler,
+  Shield,
   Slash,
   SlidersHorizontal,
   Square,
   Stamp,
+  StickyNote,
   Sun,
+  Sword,
   Trash2,
   Type,
   Unlock,
+  User,
+  X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -107,13 +113,36 @@ const STAMP_CATEGORIES: Array<{ id: StampCategory; label: string }> = [
 ];
 
 export const PIN_CATEGORY_META: Record<PinCategory, { label: string; colorClass: string }> = {
-  room: { label: 'Stanza', colorClass: 'bg-blue-600' },
-  trap: { label: 'Trappola', colorClass: 'bg-red-600' },
-  treasure: { label: 'Tesoro', colorClass: 'bg-amber-600' },
+  room: { label: 'Stanza / Luogo', colorClass: 'bg-blue-600' },
   npc: { label: 'PNG', colorClass: 'bg-emerald-600' },
+  treasure: { label: 'Tesoro (Scrigno)', colorClass: 'bg-amber-600' },
+  item: { label: 'Oggetto', colorClass: 'bg-teal-600' },
+  weapon: { label: 'Arma', colorClass: 'bg-rose-600' },
+  armor: { label: 'Armatura', colorClass: 'bg-indigo-600' },
+  note: { label: 'Nota a Comparsa', colorClass: 'bg-yellow-600' },
+  trap: { label: 'Trappola', colorClass: 'bg-red-600' },
   secret: { label: 'Segreto', colorClass: 'bg-purple-600' },
   clue: { label: 'Indizio', colorClass: 'bg-sky-600' },
 };
+
+function renderPinMiniIcon(category: PinCategory) {
+  switch (category) {
+    case 'npc':
+      return <User className="h-3 w-3" />;
+    case 'treasure':
+      return <Gem className="h-3 w-3 text-amber-200" />;
+    case 'item':
+      return <Gem className="h-3 w-3" />;
+    case 'weapon':
+      return <Sword className="h-3 w-3" />;
+    case 'armor':
+      return <Shield className="h-3 w-3" />;
+    case 'note':
+      return <StickyNote className="h-3 w-3" />;
+    default:
+      return null;
+  }
+}
 
 function StampMiniPreview({ kind, color }: { kind: StampKind; color: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -190,7 +219,7 @@ interface MapStudioSidebarProps {
   setPins: React.Dispatch<React.SetStateAction<StudioMapPin[]>>;
   selectedPinId: string | null;
   setSelectedPinId: (id: string | null) => void;
-  onPlaceCenterPin: () => void;
+  onPlaceCenterPin: (presetTab?: 'database' | 'free' | 'treasure' | 'note' | 'npc' | 'item' | 'weapon' | 'armor') => void;
   onMarkDirty: () => void;
 }
 
@@ -248,6 +277,8 @@ export function MapStudioSidebar({
   const [brushCategory, setBrushCategory] = useState<'all' | BrushCategory>('all');
   const [stampCategory, setStampCategory] = useState<StampCategory>('natura');
   const [showTabletPanel, setShowTabletPanel] = useState<boolean>(false);
+  const [pinMainSection, setPinMainSection] = useState<'database' | 'treasure' | 'note'>('database');
+  const [pinDbSubSection, setPinDbSubSection] = useState<'npc' | 'item' | 'weapon' | 'armor'>('npc');
 
   const filteredBrushes = useMemo(() => {
     if (brushCategory === 'all') return BRUSH_PRESETS;
@@ -779,12 +810,12 @@ export function MapStudioSidebar({
             )}
             {tool === 'text' && (
               <p>
-                Tocca la mappa per aggiungere un toponimo o etichetta cartografica.
+                Tocca la mappa per aggiungere un&apos;etichetta fissa o una <strong className="text-foreground">Nota a comparsa</strong>. Tocca un segnalino esistente per aprire/chiudere la sua nota.
               </p>
             )}
             {tool === 'pin' && (
               <p>
-                Tocca la mappa per piazzare un segnalino numerato con note per il Master o i giocatori.
+                Tocca la mappa per piazzare un segnalino (<strong className="text-foreground">PNG con foto</strong>, <strong className="text-foreground">Scrigno</strong>, <strong className="text-foreground">Oggetti/Armi</strong> o <strong className="text-foreground">Nota a comparsa</strong>).
               </p>
             )}
             {tool === 'ruler' && (
@@ -1351,36 +1382,146 @@ export function MapStudioSidebar({
 
       {/* TAB PIN & NOTE */}
       <TabsContent value="pin" className="space-y-3 mt-0 flex-1 overflow-y-auto pr-1">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs text-muted-foreground">Piazza con Segnalino</span>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-7 text-xs gap-1"
-            onClick={onPlaceCenterPin}
-          >
-            <Plus className="h-3.5 w-3.5" /> Al Centro
-          </Button>
+        <div className="space-y-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Seleziona Categoria Segnalino
+          </span>
+          <div className="grid grid-cols-3 gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setPinMainSection('database');
+              }}
+              className={cn(
+                'py-1.5 px-2 rounded-md text-xs font-semibold border transition-colors text-center',
+                pinMainSection === 'database'
+                  ? 'bg-primary text-primary-foreground border-primary'
+                  : 'bg-background/50 text-muted-foreground border-border/70 hover:text-foreground'
+              )}
+            >
+              Database
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPinMainSection('treasure');
+                onPlaceCenterPin('treasure');
+              }}
+              className={cn(
+                'py-1.5 px-2 rounded-md text-xs font-semibold border transition-colors text-center',
+                pinMainSection === 'treasure'
+                  ? 'bg-primary text-primary-foreground border-primary'
+                  : 'bg-background/50 text-muted-foreground border-border/70 hover:text-foreground'
+              )}
+            >
+              Scrigno
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPinMainSection('note');
+                onPlaceCenterPin('note');
+              }}
+              className={cn(
+                'py-1.5 px-2 rounded-md text-xs font-semibold border transition-colors text-center',
+                pinMainSection === 'note'
+                  ? 'bg-primary text-primary-foreground border-primary'
+                  : 'bg-background/50 text-muted-foreground border-border/70 hover:text-foreground'
+              )}
+            >
+              Note
+            </button>
+          </div>
+
+          {pinMainSection === 'database' && (
+            <div className="grid grid-cols-4 gap-1 pt-1">
+              {(
+                [
+                  { id: 'npc', label: 'PNG' },
+                  { id: 'item', label: 'Oggetti' },
+                  { id: 'weapon', label: 'Armi' },
+                  { id: 'armor', label: 'Armature' },
+                ] as const
+              ).map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => {
+                    setPinDbSubSection(sub.id);
+                    onPlaceCenterPin(sub.id);
+                  }}
+                  className={cn(
+                    'py-1 px-1 rounded text-[11px] font-medium border transition-colors text-center truncate',
+                    pinDbSubSection === sub.id
+                      ? 'bg-secondary text-secondary-foreground border-primary/60 font-semibold'
+                      : 'bg-background/40 text-muted-foreground border-border/60 hover:text-foreground'
+                  )}
+                >
+                  {sub.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <p className="text-[11px] text-muted-foreground leading-snug pt-1">
+            Tocca la mappa con lo strumento Segnalino o Sposta per posizionare l&apos;elemento. Trascina i PIN sulla mappa per spostarli. Tocca un PIN per aprire la sua nota.
+          </p>
         </div>
 
         {selectedPin && (
           <div className="rounded-md border border-primary/40 bg-primary/10 p-2.5 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold">Segnalino #{selectedPin.number}</span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="h-6 w-6 text-destructive"
-                onClick={() => {
-                  setPins((prev) => prev.filter((p) => p.id !== selectedPin.id));
-                  setSelectedPinId(null);
-                  onMarkDirty();
-                }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                {selectedPin.imageUrl && (
+                  <img
+                    src={selectedPin.imageUrl}
+                    alt={selectedPin.title}
+                    className="h-7 w-7 rounded-full object-cover border border-primary/40 shrink-0"
+                  />
+                )}
+                <div className="min-w-0">
+                  <span className="text-xs font-semibold block truncate">
+                    Segnalino #{selectedPin.number}
+                  </span>
+                  {selectedPin.entityMeta && (
+                    <span className="text-[10px] text-muted-foreground block truncate">
+                      {selectedPin.entityMeta}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {selectedPin.imageUrl && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-6 w-6 text-muted-foreground"
+                    title="Rimuovi foto segnalino"
+                    onClick={() => {
+                      setPins((prev) =>
+                        prev.map((p) => (p.id === selectedPin.id ? { ...p, imageUrl: null } : p))
+                      );
+                      onMarkDirty();
+                    }}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6 text-destructive"
+                  onClick={() => {
+                    setPins((prev) => prev.filter((p) => p.id !== selectedPin.id));
+                    setSelectedPinId(null);
+                    onMarkDirty();
+                  }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
             </div>
             <Input
               value={selectedPin.title}
@@ -1391,7 +1532,7 @@ export function MapStudioSidebar({
                 onMarkDirty();
               }}
               className="h-7 text-xs bg-background/70"
-              placeholder="Titolo stanza o punto..."
+              placeholder="Titolo stanza, PNG, oggetto o nota..."
             />
             <Textarea
               value={selectedPin.content}
@@ -1403,7 +1544,7 @@ export function MapStudioSidebar({
               }}
               rows={3}
               className="text-xs bg-background/70 resize-none"
-              placeholder="Descrizione, CD trappole, tesori..."
+              placeholder="Note a comparsa, CD trappole, contenuto scrigno..."
             />
             <div className="flex items-center justify-between gap-2">
               <Select
@@ -1415,7 +1556,7 @@ export function MapStudioSidebar({
                   onMarkDirty();
                 }}
               >
-                <SelectTrigger className="h-7 w-28 text-xs">
+                <SelectTrigger className="h-7 w-32 text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -1454,8 +1595,9 @@ export function MapStudioSidebar({
             </p>
           ) : (
             pins.map((pin) => {
-              const meta = PIN_CATEGORY_META[pin.category];
+              const meta = PIN_CATEGORY_META[pin.category] || PIN_CATEGORY_META.room;
               const active = pin.id === selectedPinId;
+              const miniIcon = renderPinMiniIcon(pin.category);
               return (
                 <div
                   key={pin.id}
@@ -1467,23 +1609,52 @@ export function MapStudioSidebar({
                       : 'border-border/60 bg-background/40 hover:border-border'
                   )}
                 >
-                  <span
-                    className={cn(
-                      'flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white mt-0.5',
-                      meta.colorClass
-                    )}
-                  >
-                    {pin.number}
-                  </span>
+                  {pin.imageUrl ? (
+                    <div className="relative h-7 w-7 shrink-0 mt-0.5">
+                      <img
+                        src={pin.imageUrl}
+                        alt={pin.title}
+                        className="h-7 w-7 rounded-full object-cover border border-border"
+                      />
+                      <span
+                        className={cn(
+                          'absolute -top-1 -right-1 flex h-3.5 min-w-3.5 px-0.5 items-center justify-center rounded-full text-[9px] font-bold text-white',
+                          meta.colorClass
+                        )}
+                      >
+                        {pin.number}
+                      </span>
+                    </div>
+                  ) : (
+                    <span
+                      className={cn(
+                        'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white mt-0.5',
+                        meta.colorClass
+                      )}
+                      title={meta.label}
+                    >
+                      {miniIcon || pin.number}
+                    </span>
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-medium truncate">{pin.title}</span>
-                      {pin.masterOnly && (
-                        <Badge variant="outline" className="h-4 px-1 text-[10px] border-amber-500/50 text-amber-400">
-                          DM
+                      <span className="text-xs font-medium truncate">
+                        #{pin.number} {pin.title}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Badge variant="secondary" className="h-4 px-1 text-[9px]">
+                          {meta.label.split(' ')[0]}
                         </Badge>
-                      )}
+                        {pin.masterOnly && (
+                          <Badge variant="outline" className="h-4 px-1 text-[10px] border-amber-500/50 text-amber-400">
+                            DM
+                          </Badge>
+                        )}
+                      </div>
                     </div>
+                    {pin.entityMeta && (
+                      <p className="text-[10px] text-primary/90 truncate">{pin.entityMeta}</p>
+                    )}
                     {pin.content && (
                       <p className="text-[11px] text-muted-foreground line-clamp-2 mt-0.5">
                         {pin.content}
