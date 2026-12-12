@@ -871,7 +871,7 @@ export function renderAiBlueprintToStudioAssets(
           pressure: 0.75,
           tiltX: 0,
           tiltY: 0,
-          radius: brush.defaultSize * (0.42 + rand() * 0.25),
+          radius: 38 * (0.42 + rand() * 0.25),
           alpha: 0.9,
           rand,
         });
