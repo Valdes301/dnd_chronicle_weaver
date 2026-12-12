@@ -217,9 +217,6 @@ export function CampaignInitializer({ onCreateCampaign, onCancel, isRestoringBac
           
           <div className="w-full max-w-lg space-y-3 mt-2">
               <p className="text-xs sm:text-[13px] text-muted-foreground italic leading-relaxed text-center px-6 py-3.5 bg-background/50 backdrop-blur-md border border-border/30 rounded-2xl shadow-xl">
-                  📖 <strong className="text-foreground/90">Scrittura & Importazione Storie:</strong> Non sei obbligato a usare l'IA per le storie o la campagna. Puoi scrivere e modificare tutto direttamente a mano o importare i tuoi file personali in qualsiasi momento.
-              </p>
-              <p className="text-xs sm:text-[13px] text-muted-foreground italic leading-relaxed text-center px-6 py-3.5 bg-background/50 backdrop-blur-md border border-border/30 rounded-2xl shadow-xl">
                   💡 <strong className="text-foreground/90">Nota di ripristino:</strong> carica prima il file di backup dei <strong>dati</strong> e successivamente quello delle <strong>immagini</strong> per collegare automaticamente ogni ritratto ed elemento visivo.
               </p>
           </div>

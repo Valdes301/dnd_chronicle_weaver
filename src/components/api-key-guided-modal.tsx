@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { KeyRound, Sparkles, ShieldCheck, ArrowRight, ArrowLeft, ExternalLink, CheckCircle2, Zap } from 'lucide-react';
+import { KeyRound, Sparkles, ShieldCheck, ArrowRight, ArrowLeft, ExternalLink, CheckCircle2, Zap, BookOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface ApiKeyGuidedModalProps {
@@ -52,36 +52,59 @@ export function ApiKeyGuidedModal({ open: externalOpen, onOpenChange, onNavigate
 
   return (
     <Dialog open={isOpen} onOpenChange={(val) => { if (!val) handleClose(); else setIsOpen(true); }}>
-      <DialogContent className="sm:max-w-[620px] w-[95vw] rounded-2xl border-primary/30 bg-card/95 backdrop-blur-xl p-0 overflow-hidden shadow-2xl">
+      <DialogContent className="sm:max-w-[640px] w-[95vw] rounded-2xl border-primary/30 bg-card/95 backdrop-blur-xl p-0 overflow-hidden shadow-2xl">
         <DialogHeader className="p-4 sm:p-6 pb-3 border-b bg-muted/20">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-xl bg-primary/20 text-primary shrink-0">
               <KeyRound className="h-6 w-6" />
             </div>
             <div className="min-w-0">
-              <DialogTitle className="font-headline text-lg sm:text-xl truncate">Guida Guidata: Sistema API Key Gemini</DialogTitle>
+              <DialogTitle className="font-headline text-lg sm:text-xl truncate">Guida Guidata: IA &amp; Sistema API Key</DialogTitle>
               <DialogDescription className="text-xs">
-                Passo {step} di 3 — Configura l'intelligenza artificiale per la tua campagna
+                Passo {step} di 3 — Usa l'app liberamente o attiva l'Intelligenza Artificiale
               </DialogDescription>
             </div>
           </div>
         </DialogHeader>
 
-        <div className="p-4 sm:p-6 space-y-4 max-h-[65vh] overflow-y-auto text-sm">
+        <div className="p-4 sm:p-6 space-y-4 max-h-[70vh] overflow-y-auto text-sm">
           {step === 1 && (
-            <div className="space-y-3">
-              <h3 className="font-bold text-foreground flex items-center gap-2 text-base">
-                <Sparkles className="h-4 w-4 text-primary shrink-0" /> Cos'è e quale chiave serve per iniziare?
-              </h3>
-              <p className="text-muted-foreground leading-relaxed text-xs sm:text-sm">
-                <strong>Tessitore di Cronache</strong> sfrutta i modelli avanzati di intelligenza artificiale Google Gemini per generare storie, mondi, PNG, botteghe e per estrarre dati dai manuali PDF.
-              </p>
-              <div className="p-3.5 rounded-xl bg-primary/10 border border-primary/20 text-xs space-y-2 text-foreground/90">
+            <div className="space-y-3.5">
+              <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs space-y-1.5 text-foreground/90">
+                <div className="font-bold flex items-center gap-1.5 text-emerald-400 text-xs sm:text-sm">
+                  <BookOpen className="h-4 w-4 shrink-0" /> L'Intelligenza Artificiale NON è necessaria
+                </div>
+                <p className="text-muted-foreground leading-relaxed">
+                  Non sei obbligato a usare l'IA per creare le tue storie o gestire la campagna: puoi <strong>scrivere e modificare tutto direttamente dentro l'app</strong> (storie, PG, PNG, oggetti, armi, armature, note e mappe disegnate a mano) oppure <strong>importare i tuoi file personali</strong> in qualsiasi momento, senza alcuna API Key.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="font-bold text-foreground flex items-center gap-2 text-sm sm:text-base">
+                  <Sparkles className="h-4 w-4 text-primary shrink-0" /> Cosa sblocchi aggiungendo una Chiave API Gemini?
+                </h3>
+                <p className="text-muted-foreground leading-relaxed text-xs">
+                  Se desideri un aiuto creativo e automatico al tavolo, collegando una chiave API gratuita di Google Gemini puoi:
+                </p>
+                <ul className="space-y-1.5 text-xs text-muted-foreground bg-background/50 p-3 rounded-xl border border-border/50">
+                  <li>
+                    • <strong className="text-foreground">Analizzare ed estrarre dati:</strong> leggi automaticamente PDF, testi o note delle tue storie per estrarre PNG, mostri, oggetti, armi, armature e incantesimi pronti da salvare.
+                  </li>
+                  <li>
+                    • <strong className="text-foreground">Creare e proporre mappe:</strong> genera mappe tattiche o fai analizzare una storia all'IA per ricevere proposte di mappe adatte alle scene descritte.
+                  </li>
+                  <li>
+                    • <strong className="text-foreground">Generare tesori, quest e mondi:</strong> crea bottini e tesori bilanciati, quest granulari, nuovi PNG completi di segreti, botteghe, luoghi, scontri, riassunti delle cronache e consulta l'<strong>Oracolo AI</strong>.
+                  </li>
+                </ul>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-primary/10 border border-primary/20 text-xs space-y-1.5 text-foreground/90">
                 <div className="font-bold flex items-center gap-1.5 text-primary">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" /> La Chiave Globale (Base) è sufficiente
+                  <CheckCircle2 className="h-4 w-4 shrink-0" /> Basta una sola Chiave Globale (Base)
                 </div>
                 <p>
-                  Ti basta creare e inserire <strong>una sola chiave base</strong> (la Chiave Globale) nella sezione <em>Sistema → IA & Chiavi API</em> per sbloccare immediatamente <strong>tutte</strong> le funzionalità dell'app.
+                  Ti basta creare e inserire <strong>una sola chiave gratuita</strong> nella sezione <em>Sistema → IA &amp; Chiavi API</em> per sbloccare tutte le funzioni IA. Se preferisci usare l'app solo in modalità manuale, puoi semplicemente chiudere questa guida.
                 </p>
               </div>
             </div>

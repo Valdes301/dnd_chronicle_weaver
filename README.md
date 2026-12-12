@@ -12,12 +12,16 @@
 1. [Piattaforme Supportate & Architettura All-in-One](#1-piattaforme-supportate--architettura-all-in-one)
 2. [Tavolo Live: I 3 Sistemi Integrati di Condivisione](#2-tavolo-live-i-3-sistemi-integrati-di-condivisione)
 3. [Bacheca del Gruppo, Modalità Master/Giocatore & Sicurezza PIN](#3-bacheca-del-gruppo-modalità-mastergiocatore--sicurezza-pin)
-4. [Regia & Narrazione con Intelligenza Artificiale](#4-regia--narrazione-con-intelligenza-artificiale)
+4. [Storie, Regia & Funzionalità IA (Opzionali)](#4-storie-regia--funzionalità-ia-opzionali)
 5. [Gestione Personaggi, PNG, Luoghi, Botteghe & Scontri](#5-gestione-personaggi-png-luoghi-botteghe--scontri)
 6. [Enciclopedia, Manuali Ufficiali 5e & Importazione Intelligente](#6-enciclopedia-manuali-ufficiali-5e--importazione-intelligente)
 7. [Materiali di Gioco: Carte Stampabili, Lettere, Mappe & Sfondi](#7-materiali-di-gioco-carte-stampabili-lettere-mappe--sfondi)
 8. [Backup Dati/Immagini, Ripristino & Manutenzione Database](#8-backup-datiimmagini-ripristino--manutenzione-database)
 9. [Avvio Rapido (Docker, Sviluppo Locale, Android APK)](#9-avvio-rapido-docker-sviluppo-locale-android-apk)
+
+---
+
+> **Intelligenza Artificiale 100% Facoltativa:** Non sei obbligato a utilizzare l'IA né a configurare alcuna API Key per usare **Tessitore di Cronache**. Puoi scrivere, modificare e gestire storie, campagne, personaggi, PNG, oggetti, equipaggiamento e mappe disegnate a mano direttamente nell'app oppure importare i tuoi file personali. Se aggiungi una **Chiave API Google Gemini** (gratuita su Google AI Studio), sblocchi analisi ed estrazione automatica di PNG/oggetti/mostri da testi e PDF, creazione e proposta mappe dalle storie, generazione tesori, quest, luoghi, botteghe, combattimenti e Oracolo AI.
 
 ---
 
@@ -70,13 +74,14 @@ Nella scheda **Dispositivi Connessi**, il Master vede in tempo reale ogni telefo
 
 ---
 
-## 4. Regia & Narrazione con Intelligenza Artificiale
+## 4. Storie, Regia & Funzionalità IA (Opzionali)
 
-* **Storia & Cronache**: gestione di Archi Narrativi attivi e archiviati, inserimento e riordino sessioni, segnalibro sessioni lette, calcolo/riassunto automatico della campagna e scansione note per estrarre entità.
+* **Storia & Cronache (Manuale, Importazione o IA)**: gestione di Archi Narrativi attivi e archiviati, creazione e modifica diretta delle sessioni dentro l'app, importazione di file/testi personali, riordino e segnalibro sessioni lette. Con una chiave API Gemini attiva puoi inoltre avviare il **riassunto automatico della campagna**, la **scansione delle note per estrarre PNG, mostri e oggetti**, e il pulsante **Proponi Mappe dalla Storia** per analizzare la trama e generare proposte cartografiche mirate.
 * **Crea Nuova Quest (Granulare)**: seleziona con precisione i PG partecipanti (scegliendo se includere Ideali, Legami, Difetti, Statistiche, Magie), i PNG con ruolo narrativo (*Amico, Nemico, Doppiogiochista, Compagno Party*), oggetti coinvolti, luoghi di partenza/destinazione, tono narrativo, ritmo, colpi di scena e agganci a sessioni precedenti.
-* **Oracolo AI**: assistente conversazionale persistente specializzato in regole D&D 5e, Lore Forgotten Realms e coerenza della campagna attiva.
+* **Oracolo AI**: assistente conversazionale persistente specializzato in regole D&D 5e, Lore Forgotten Realms e coerenza della campagna attiva (richiede API Key Gemini).
 * **Assegna PX Party (5e)**: calcolatore ufficiale degli incrementi XP da sessione e bonus di interpretazione con rilevamento automatico del passaggio di livello.
 * **Taverna & Improvvisazione**: generatore lampo al tavolo per dicerie, incontri imprevisti, bevande e idee istantanee.
+* **Cosa sblocca una Chiave API Gemini (Gratuita)**: oltre all'Oracolo e alla creazione di quest, permette di **analizzare ed estrarre** PNG/oggetti/mostri/incantesimi da PDF, immagini o note, **generare e proporre mappe** dalle storie, **creare tesori e bottini**, generare nuovi **PNG**, **luoghi/ambientazioni**, **botteghe** e **scontri tattici bilanciati**. Tutto il resto dell'app resta pienamente utilizzabile anche senza chiave API.
 
 ---
 
@@ -107,7 +112,10 @@ Nella scheda **Dispositivi Connessi**, il Master vede in tempo reale ogni telefo
 
 * **Genera Carte Complete & Crea Carte (Multiplo)**: composizione e stampa/esportazione di carte illustrate per incantesimi, oggetti magici ed equipaggiamento.
 * **Ordini e Lettere**: editor calligrafico su pergamena con sigilli personalizzabili ed esportazione immagine ad alta definizione.
-* **Mappe**: generatore cartografico vettoriale IA.
+* **Studio Cartografico (Mappe)**:
+  * **Disegno Manuale & Livelli**: pennelli materici, gomma, timbri, righello, griglia tattica, zoom/pan e gestione livelli senza necessità di IA.
+  * **Segnalini Interattivi (Pin) Riposizionabili**: organizza facilmente sulla mappa elementi pescati dal **Database** (*PNG* con ritratto/foto o icona di categoria, *Oggetti*, *Armeria* con armi e armature — anche creabili al momento e salvabili nelle rispettive sezioni), **Scrigno Tesori** e **Note testuali** (anche legate ai singoli segnalini, visibili e richiudibili al tocco).
+  * **Generazione & Proposta Mappe IA (con API Key)**: genera mappe vettoriali da descrizione oppure analizza le storie per proporre automaticamente le mappe più adatte.
 * **Sfondi & Tema**: personalizza lo sfondo e l'oscuramento della Bacheca, dello sfondo principale e delle carte stampabili.
 
 ---
@@ -133,7 +141,7 @@ Nella scheda **Dispositivi Connessi**, il Master vede in tempo reale ogni telefo
 npm install
 npm run dev
 ```
-L'applicazione sarà raggiungibile su `http://localhost:3000`. Imposta `GEMINI_API_KEY` nel file `.env` per abilitare le funzioni AI lato server.
+L'applicazione sarà raggiungibile su `http://localhost:3000`. Puoi creare storie e gestire l'intera campagna manualmente fin da subito; se vuoi abilitare le funzioni AI lato server, imposta `GEMINI_API_KEY` nel file `.env` oppure configura una o più chiavi direttamente dall'app in **Sistema → IA & Chiavi API** (seguendo la guida guidata all'avvio).
 
 ### Build Docker Standalone
 ```bash
