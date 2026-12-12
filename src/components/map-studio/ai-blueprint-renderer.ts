@@ -257,15 +257,15 @@ export function buildCompactKnownEntities(params: {
   }
 
   for (const it of items) {
-    pushEntity(it.name, 'item', it.type || it.rarity, Boolean(it.isCustom));
+    pushEntity(it.name, 'item', it.type || it.rarity, false);
   }
 
   for (const mw of magicWeapons) {
-    pushEntity(mw.name, 'weapon', mw.rarity || mw.type, Boolean(mw.isCustom));
+    pushEntity(mw.name, 'weapon', mw.rarity || mw.type, false);
   }
 
   for (const ma of magicArmor) {
-    pushEntity(ma.name, 'armor', (ma as MagicItem).rarity || (ma as Armor).type, Boolean((ma as MagicItem).isCustom));
+    pushEntity(ma.name, 'armor', (ma as MagicItem).rarity || (ma as Armor).type, false);
   }
 
   for (const w of weapons.slice(0, 12)) {
