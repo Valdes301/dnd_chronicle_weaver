@@ -65,7 +65,8 @@ Non limitarti a una scaletta, un riassunto o una traccia generica! Il Master dev
 
 ---
 **GENERAZIONE OBBLIGATORIA DELLE SCHEDE ENTITÀ ('entities'):**
-Genera SEMPRE nell'array 'entities' le schede complete per TUTTI i PNG chiave, gli Oggetti Magici o Mostri rilevanti emersi nella quest, pronte per essere importate dal Master nel database della campagna:
+Genera SEMPRE nell'array 'entities' le schede complete per TUTTI i PNG chiave, gli Oggetti Magici o Mostri rilevanti emersi nella quest, pronte per essere importate dal Master nel database della campagna.
+⚠️ **DIVIETO ASSOLUTO:** NON inserire MAI i Personaggi Giocanti (PG) del party nell'array 'entities' come 'NPC' (solo personaggi non giocanti, alleati, mercanti, antagonisti, oggetti e mostri):
 - **Per ogni PNG (type: 'NPC'):**
   - 'name': Nome completo con titolo o soprannome
   - 'type': 'NPC'
@@ -414,7 +415,7 @@ Crea una quest COMPLETA, DETTAGLIATA ed ENTUSIASMANTE basata ESATTAMENTE sullo S
 - Dialoghi completi dei PNG scritti per esteso con sfumature di voce e mimica.
 - Meccaniche D&D 5e con Classi Difficoltà (CD) specifiche per ogni prova, pericoli ambientali, trappole e tattiche di combattimento.
 - Bivi espliciti per il Dungeon Master ("Se i PG fanno A...", "Se fanno B...").
-- Schede complete per PNG ed Oggetti Magici nell'array 'entities'.
+- Schede complete per PNG ed Oggetti Magici nell'array 'entities' (ESCLUDI SEMPRE i Personaggi Giocanti / PG del party da 'entities': non devono mai comparire come NPC).
 - Rispetta sempre la Player Agency: non forzare mai pensieri o azioni dei PG.
 
 RISPONDI ESCLUSIVAMENTE IN FORMATO JSON VALIDO CON QUESTA STRUTTURA ESATTA:

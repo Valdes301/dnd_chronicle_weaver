@@ -488,6 +488,26 @@ export async function archiveSingleSession(sessionId: string) {
     } catch (e: any) { return actionResponse(null, e.message); }
 }
 
+function getCampaignPcNameSet(campaignId: string): Set<string> {
+    const names = new Set<string>();
+    const pcs = db.prepare("SELECT name, sheetData FROM PlayerCharacter WHERE campaignId = ?").all(campaignId) as Array<{ name?: string; sheetData?: string | null }>;
+    for (const pc of pcs) {
+        if (pc?.name && pc.name.trim()) {
+            names.add(pc.name.trim().toLowerCase());
+        }
+        if (pc?.sheetData) {
+            try {
+                const parsed = JSON.parse(pc.sheetData);
+                const sheetName = parsed?.header?.characterName;
+                if (typeof sheetName === 'string' && sheetName.trim()) {
+                    names.add(sheetName.trim().toLowerCase());
+                }
+            } catch {}
+        }
+    }
+    return names;
+}
+
 export async function generateGranularQuestAction(config: GranularQuestConfig, modification?: { storyToModify: string; request: string }) {
     try {
         const campaign = db.prepare("SELECT * FROM Campaign WHERE id = ?").get(config.campaignId) as Campaign | undefined;
@@ -595,6 +615,21 @@ export async function generateGranularQuestAction(config: GranularQuestConfig, m
                 selectedModel: targetModel || modelName
             });
         }, targetModel, 'story');
+
+        const pcNameSet = getCampaignPcNameSet(config.campaignId);
+        for (const spc of config.selectedPcs || []) {
+            if (spc?.name && spc.name.trim()) pcNameSet.add(spc.name.trim().toLowerCase());
+        }
+        if (res && Array.isArray(res.entities)) {
+            res.entities = res.entities.filter((ent: any) => {
+                const rawType = String(ent?.type || '').trim().toUpperCase();
+                const entName = String(ent?.name || '').trim().toLowerCase();
+                if ((rawType.includes('NPC') || rawType === 'PNG') && entName && pcNameSet.has(entName)) {
+                    return false;
+                }
+                return true;
+            });
+        }
 
         return actionResponse(true, res);
     } catch (e: any) {
@@ -816,24 +851,25 @@ export async function scanSessionForLoot(sessionId: string) {
                 db.prepare(`INSERT INTO Reward (${insertCols.join(',')}) VALUES (${placeholders})`).run(...insertCols.map(c => d[c]));
             }
             
-            // CHARACTER EVENTS (ADAPTIVE)
+            // CHARACTER EVENTS (ADAPTIVE - EXCLUDING PCS)
             const charEventCols = getTableCols('CharacterEvent');
             const characterEvents = entities?.characterEvents || [];
+            const pcNameSet = getCampaignPcNameSet(session.campaignId);
             characterEvents.forEach((event, idx) => {
+                const normalizedName = (event?.name || '').trim().toLowerCase();
                 const pc = db.prepare("SELECT id FROM PlayerCharacter WHERE LOWER(name) = LOWER(?) AND campaignId = ?").get(event.name, session.campaignId) as { id: string };
-                let charId = pc?.id;
-                let charType: 'pc' | 'npc' = 'pc';
-                if (!charId) {
-                    const npc = db.prepare("SELECT id FROM Npc WHERE LOWER(name) = LOWER(?) AND campaignId = ?").get(event.name, session.campaignId) as { id: string };
-                    charId = npc?.id;
-                    charType = 'npc';
-                    if (!charId && event.isNew) {
-                        charId = randomUUID();
-                        const npcD: Record<string, any> = { id: charId, campaignId: session.campaignId, name: event.name, race: 'Sconosciuta', gender: 'Maschio', age: 'Adulto', status: 'Normale', alignment: 'Neutrale', details: JSON.stringify({ name: event.name, race: 'Sconosciuta', occupation: 'Rilevato', appearance: 'Dati sensoriali in attesa di catalogo.', personality: 'Personalità da definire.', mannerism: '-', secret: 'Segreto ignoto.', encounterHook: event.event }), createdAt: now, updatedAt: now };
-                        const npcCols = getTableCols('Npc');
-                        const nCols = Object.keys(npcD).filter(c => npcCols.includes(c.toLowerCase()));
-                        db.prepare(`INSERT INTO Npc (${nCols.join(',')}) VALUES (${nCols.map(() => '?').join(',')})`).run(...nCols.map(c => npcD[c]));
-                    }
+                if (pc || (normalizedName && pcNameSet.has(normalizedName))) return; // Skip player characters so they are not counted as NPCs/PNGs!
+                
+                let charId: string | undefined;
+                let charType: 'npc' = 'npc';
+                const npc = db.prepare("SELECT id FROM Npc WHERE LOWER(name) = LOWER(?) AND campaignId = ?").get(event.name, session.campaignId) as { id: string };
+                charId = npc?.id;
+                if (!charId && event.isNew) {
+                    charId = randomUUID();
+                    const npcD: Record<string, any> = { id: charId, campaignId: session.campaignId, name: event.name, race: 'Sconosciuta', gender: 'Maschio', age: 'Adulto', status: 'Normale', alignment: 'Neutrale', details: JSON.stringify({ name: event.name, race: 'Sconosciuta', occupation: 'Rilevato', appearance: 'Dati sensoriali in attesa di catalogo.', personality: 'Personalità da definire.', mannerism: '-', secret: 'Segreto ignoto.', encounterHook: event.event }), createdAt: now, updatedAt: now };
+                    const npcCols = getTableCols('Npc');
+                    const nCols = Object.keys(npcD).filter(c => npcCols.includes(c.toLowerCase()));
+                    db.prepare(`INSERT INTO Npc (${nCols.join(',')}) VALUES (${nCols.map(() => '?').join(',')})`).run(...nCols.map(c => npcD[c]));
                 }
                 if (charId) {
                     const evD: Record<string, any> = { id: randomUUID(), characterId: charId, characterType: charType, sessionId, campaignId: session.campaignId, eventDescription: event.event, order_index: idx, createdAt: now };
@@ -852,7 +888,10 @@ export async function getSessionLoot(sessionId: string) {
         const items = db.prepare(`SELECT m.* FROM MagicItem m JOIN SessionLoot l ON m.id = l.entityId WHERE l.sessionId = ? AND l.entityType IN ('item', 'MagicItem')`).all(sessionId) as MagicItem[];
         const monsters = db.prepare(`SELECT m.* FROM Monster m JOIN SessionLoot l ON m.id = l.entityId WHERE l.sessionId = ? AND l.entityType IN ('monster', 'Monster')`).all(sessionId) as Monster[];
         const rewards = db.prepare("SELECT * FROM Reward WHERE sessionId = ?").all(sessionId) as Reward[];
-        const characterEvents = db.prepare(`SELECT e.*, CASE WHEN e.characterType = 'pc' THEN p.name ELSE n.name END as characterName, e.characterType FROM CharacterEvent e LEFT JOIN PlayerCharacter p ON e.characterId = p.id AND e.characterType = 'pc' LEFT JOIN Npc n ON e.characterId = n.id AND e.characterType = 'npc' WHERE e.sessionId = ? ORDER BY e.order_index ASC`).all(sessionId) as any[];
+        const sessionRow = db.prepare("SELECT campaignId FROM Session WHERE id = ?").get(sessionId) as { campaignId: string } | undefined;
+        const pcNameSet = sessionRow?.campaignId ? getCampaignPcNameSet(sessionRow.campaignId) : new Set<string>();
+        const rawCharacterEvents = db.prepare(`SELECT e.*, n.name as characterName, e.characterType FROM CharacterEvent e JOIN Npc n ON e.characterId = n.id WHERE e.sessionId = ? AND e.characterType != 'pc' ORDER BY e.order_index ASC`).all(sessionId) as any[];
+        const characterEvents = rawCharacterEvents.filter(ev => !pcNameSet.has(String(ev.characterName || '').trim().toLowerCase()));
         return actionResponse({ items, monsters, rewards, characterEvents });
     } catch (e: any) { return actionResponse(null, e.message); }
 }
@@ -906,7 +945,9 @@ export async function linkExistingQuestsToEntitiesAction(campaignId: string, ses
             ? db.prepare("SELECT id, notes FROM Session WHERE id = ?").all(sessionId) as Session[]
             : db.prepare("SELECT id, notes FROM Session WHERE campaignId = ?").all(campaignId) as Session[];
             
-        const npcs = db.prepare("SELECT id, name FROM Npc WHERE campaignId = ?").all(campaignId) as Npc[];
+        const pcNameSet = getCampaignPcNameSet(campaignId);
+        const npcs = (db.prepare("SELECT id, name FROM Npc WHERE campaignId = ?").all(campaignId) as Npc[])
+            .filter(n => !pcNameSet.has((n.name || '').trim().toLowerCase()));
         const monsters = db.prepare("SELECT id, name FROM Monster WHERE campaignId = ?").all(campaignId) as Monster[];
         const items = db.prepare("SELECT id, name FROM MagicItem WHERE campaignId = ?").all(campaignId) as MagicItem[];
 

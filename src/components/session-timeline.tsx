@@ -88,14 +88,14 @@ const EditableXpInput: FC<{
 
   return (
     <div className="relative flex items-center">
-      <Trophy className="absolute left-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+      <Trophy className="absolute left-1.5 sm:left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
       <Input
         type="number"
         value={xp}
         onChange={(e) => setXp(Number(e.target.value) || 0)}
         onBlur={handleBlur}
         onKeyDown={handleKeyDown}
-        className="h-8 w-24 pl-7 pr-1 text-center font-semibold bg-background/50"
+        className="h-7 sm:h-8 w-[4.5rem] sm:w-24 pl-6 sm:pl-7 pr-1 text-center text-xs sm:text-sm font-semibold bg-background/50 tabular-nums"
         aria-label="Punti Esperienza"
       />
     </div>
@@ -163,19 +163,19 @@ const SortableSessionItem: FC<{
       )}
     >
       <AccordionItem value={session.id} className="border-b-0">
-         <div className={cn("flex flex-col p-4 transition-opacity", session.is_read ? 'opacity-60 hover:opacity-100' : 'opacity-100')}>
-            <div className="flex-grow w-full text-center">
-                <h4 className="font-headline text-lg break-words">{session.title}</h4>
-                <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground mt-1">
-                    <span>Sessione {session.session_number}</span>
-                    <Badge variant={getBadgeVariant(session.source)} className="capitalize">{session.source === 'generated' ? 'Generata' : 'Importata'}</Badge>
+         <div className={cn("flex flex-col p-2.5 sm:p-3.5 transition-opacity", session.is_read ? 'opacity-60 hover:opacity-100' : 'opacity-100')}>
+            <div className="flex items-start justify-between gap-2 w-full">
+                <h4 className="font-headline text-base sm:text-lg leading-tight break-words min-w-0 flex-1">{session.title}</h4>
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0 pt-0.5">
+                    <span className="whitespace-nowrap font-medium">S.{session.session_number}</span>
+                    <Badge variant={getBadgeVariant(session.source)} className="capitalize text-[10px] px-1.5 py-0 h-5">{session.source === 'generated' ? 'Generata' : 'Importata'}</Badge>
                 </div>
             </div>
 
-            <div className="flex items-center justify-between mt-3 pt-3 border-t border-border/50">
-                 <div className="flex items-center gap-2">
-                    <div {...attributes} {...listeners} className="cursor-grab touch-none text-muted-foreground/50 hover:text-muted-foreground p-2 -ml-2">
-                        <GripVertical className="h-5 w-5" />
+            <div className="flex items-center justify-between gap-1 mt-2 pt-2 border-t border-border/50">
+                 <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                    <div {...attributes} {...listeners} className="cursor-grab touch-none text-muted-foreground/50 hover:text-muted-foreground p-1 -ml-1 shrink-0">
+                        <GripVertical className="h-4 w-4 sm:h-5 sm:w-5" />
                     </div>
                     <button
                         type="button"
@@ -189,19 +189,19 @@ const SortableSessionItem: FC<{
                             }
                         }}
                         className={cn(
-                            "h-8 w-8 rounded-full border transition-all flex items-center justify-center relative active:scale-95",
+                            "h-7 w-7 sm:h-8 sm:w-8 rounded-full border transition-all flex items-center justify-center relative active:scale-95 shrink-0",
                             session.is_read 
                                 ? "border-red-950 bg-gradient-to-br from-red-600 via-red-700 to-red-900 shadow-[inset_0_1px_2px_rgba(255,255,255,0.2),0_2px_4px_rgba(0,0,0,0.5)]" 
                                 : "border-zinc-600 bg-zinc-900 shadow-md hover:border-amber-500/50"
                         )}
                     >
                         {session.is_read ? (
-                            <div className="w-4 h-4 rounded-full border border-black/20 flex items-center justify-center bg-red-800/30">
+                            <div className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full border border-black/20 flex items-center justify-center bg-red-800/30">
                                 <Check className="w-2.5 h-2.5 text-red-100/50" />
                             </div>
                         ) : (
                             /* Cerchio vuoto pulito per evitare l'effetto visivo dello "0" */
-                            <div className="w-4 h-4 rounded-full border border-zinc-700/50" />
+                            <div className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full border border-zinc-700/50" />
                         )}
                         {/* Effetto rilievo ceralacca */}
                         <div className="absolute inset-0 rounded-full border-t border-white/10" />
@@ -214,12 +214,12 @@ const SortableSessionItem: FC<{
                     />
                  </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
                     <Button
                         variant="ghost"
                         size="sm"
                         className={cn(
-                            "h-8 px-2 gap-1 text-xs",
+                            "h-8 px-1.5 sm:px-2 gap-1 text-xs",
                             sessionMapsCount > 0 ? "text-primary hover:bg-primary/10" : "text-muted-foreground hover:text-foreground"
                         )}
                         onClick={(e) => { e.stopPropagation(); onOpenLoot(session, 'mappe'); }}
@@ -285,12 +285,12 @@ const SortableSessionItem: FC<{
                             </DropdownMenuItem>
                         </DropdownMenuContent>
                     </DropdownMenu>
-                    <AccordionTrigger className="p-2 hover:bg-accent rounded-md [&[data-state=open]>svg]:rotate-180" />
+                    <AccordionTrigger className="h-8 w-8 sm:h-9 sm:w-9 p-0 flex items-center justify-center hover:bg-accent rounded-md [&[data-state=open]>svg]:rotate-180 shrink-0 touch-manipulation" />
                 </div>
             </div>
         </div>
           <AccordionContent>
-              <div className="relative px-4 pb-4">
+              <div className="relative px-2.5 pb-3 sm:px-4 sm:pb-4">
                 {editingContentId === session.id ? (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-[11px] text-muted-foreground">
@@ -661,19 +661,44 @@ export function SessionTimeline({
     }
   }, [router, toast]);
 
+  const pcNameSet = useMemo(() => {
+    const names = new Set<string>();
+    for (const pc of playerCharacters) {
+      if (pc?.name) names.add(pc.name.trim().toLowerCase());
+      if (pc?.sheetData) {
+        try {
+          const parsed = JSON.parse(pc.sheetData);
+          const sheetName = parsed?.header?.characterName;
+          if (typeof sheetName === 'string' && sheetName.trim()) {
+            names.add(sheetName.trim().toLowerCase());
+          }
+        } catch {}
+      }
+    }
+    return names;
+  }, [playerCharacters]);
+
   const handleOpenLoot = useCallback(async (session: Session, initialTab: 'storia' | 'mappe' | 'loot' | 'png' = 'loot') => {
     setStoryModalTab(initialTab);
     try {
         const result = await actions.getSessionLoot(session.id);
         if (result.success && result.data) {
-            setLootModalData({ session, ...result.data });
+            const rawEvents = Array.isArray(result.data.characterEvents) ? result.data.characterEvents : [];
+            const filteredEvents = rawEvents.filter((ev: any) => {
+                const charType = String(ev?.characterType || '').trim().toLowerCase();
+                const charName = String(ev?.characterName || '').trim().toLowerCase();
+                if (charType === 'pc') return false;
+                if (charName && pcNameSet.has(charName)) return false;
+                return true;
+            });
+            setLootModalData({ session, ...result.data, characterEvents: filteredEvents });
         } else {
             setLootModalData({ session, items: [], monsters: [], rewards: [], characterEvents: [] });
         }
     } catch (e: any) {
         toast({ variant: "destructive", title: "Errore caricamento", description: e.message });
     }
-  }, [toast]);
+  }, [toast, pcNameSet]);
 
   const handleSaveInlineReward = async () => {
     if (!lootModalData || !inlineRewardName.trim()) return;
@@ -831,13 +856,13 @@ export function SessionTimeline({
   return (
     <>
       <Card className="h-full">
-        <CardHeader className="pb-2">
+        <CardHeader className="p-4 pb-2 sm:p-6 sm:pb-2">
             <CardTitle className="font-headline flex items-center text-2xl">
               <ScrollText className="mr-2" /> Cronologia della Storia
             </CardTitle>
             <CardDescription>La cronologia completa della tua campagna. Puoi trascinare le sessioni per riordinarle.</CardDescription>
         </CardHeader>
-        <div className="px-6 pb-4">
+        <div className="px-3 pb-3 sm:px-6 sm:pb-4">
             <div className="flex items-center gap-2">
                 <div className="relative flex-1">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -867,7 +892,7 @@ export function SessionTimeline({
                 </DropdownMenu>
             </div>
         </div>
-        <CardContent>
+        <CardContent className="px-3 pb-4 sm:px-6 sm:pb-6">
           {timelineContent}
         </CardContent>
       </Card>

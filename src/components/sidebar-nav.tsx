@@ -406,109 +406,104 @@ export const SidebarNav = memo(function SidebarNav({ activeView, onViewChange, o
                       {activePlayerMode && <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0 pointer-events-none" />}
                   </SidebarMenuButton>
               </SidebarMenuItem>
-              {/* Tasto Tavolo Live (Unisciti o Stato Connessione) */}
-              <SidebarMenuItem>
-                  <SidebarMenuButton
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (isWebRtcHostActive || isNearbyHostActive) {
-                          handleViewChange('sistema');
-                        } else {
-                          setJoinDialogOpen(true);
-                        }
-                      }}
-                      tooltip={
-                        isClientConnected
-                          ? `Connesso a ${clientCampaignName || 'Tavolo Live'}`
-                          : (isWebRtcHostActive || isNearbyHostActive)
-                            ? `Trasmissione Live attiva (${connectedPeers.length} connessi)`
-                            : 'Collegati al Tavolo Live del Master'
-                      }
-                      className={cn(
-                        "text-xs transition-all cursor-pointer",
-                        isClientConnected
-                          ? "bg-emerald-950/50 text-emerald-300 border border-emerald-500/40"
-                          : (isWebRtcHostActive || isNearbyHostActive)
-                            ? "bg-amber-950/40 text-amber-300 border border-amber-500/40"
-                            : "hover:bg-stone-800 text-stone-300"
-                      )}
-                  >
-                      <Radio className={cn(
-                        "size-4 shrink-0",
-                        isClientConnected || isWebRtcHostActive || isNearbyHostActive ? "text-emerald-400 animate-pulse" : "text-sky-400"
-                      )} />
-                      <span className="truncate flex-1 font-medium">
-                        {isClientConnected
-                          ? 'Tavolo Live (Client)'
-                          : (isWebRtcHostActive || isNearbyHostActive)
-                            ? `Live (${connectedPeers.length})`
-                            : 'Unisciti al Tavolo'}
-                      </span>
-                  </SidebarMenuButton>
-              </SidebarMenuItem>
-              {!activePlayerMode && !isClientConnected && (
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setHostDialogOpen(true);
-                      if (isMobile) {
-                        setOpenMobile(false);
-                      } else if (autoCloseEnabled) {
-                        setOpen(false);
-                      }
-                    }}
-                    tooltip="Genera Codice QR e link per far entrare i giocatori"
-                    className="text-xs transition-all cursor-pointer bg-emerald-950/30 hover:bg-emerald-950/60 text-emerald-300 border border-emerald-600/30"
-                  >
-                    <QrCode className="size-4 shrink-0 text-emerald-400" />
-                    <span className="truncate flex-1 font-semibold">Condividi QR Tavolo</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              )}
           </SidebarMenu>
         </SidebarHeader>
         <SidebarContent>
           {hasVisibleNavItems && (
             <SidebarGroup>
-                <SidebarGroupLabel>{activePlayerMode ? "Bacheca" : "Master"}</SidebarGroupLabel>
+                <SidebarGroupLabel>Campagna</SidebarGroupLabel>
                 <SidebarMenu>
-                  {navItems.map(renderMenuItem)}
+                    {navItems.map(renderMenuItem)}
                 </SidebarMenu>
             </SidebarGroup>
           )}
-
           {hasVisibleCreativeItems && (
             <SidebarGroup>
                 <SidebarGroupLabel>Strumenti Creativi</SidebarGroupLabel>
                 <SidebarMenu>
-                  {creativeItems.map(renderMenuItem)}
+                    {creativeItems.map(renderMenuItem)}
                 </SidebarMenu>
             </SidebarGroup>
           )}
-          
           {hasVisibleHandbookItems && (
             <SidebarGroup>
-                <SidebarGroupLabel>Manuale</SidebarGroupLabel>
+                <SidebarGroupLabel>Manuali & Risorse</SidebarGroupLabel>
                 <SidebarMenu>
-                  {handbookItems.map(renderMenuItem)}
+                    {handbookItems.map(renderMenuItem)}
                 </SidebarMenu>
             </SidebarGroup>
           )}
-
           {hasVisibleSupportItems && (
             <SidebarGroup>
-                <SidebarGroupLabel>Avanzate</SidebarGroupLabel>
+                <SidebarGroupLabel>Supporto</SidebarGroupLabel>
                 <SidebarMenu>
-                  {supportItems.map(renderMenuItem)}
+                    {supportItems.map(renderMenuItem)}
                 </SidebarMenu>
             </SidebarGroup>
           )}
-
-          {!activePlayerMode && (
-            <SidebarGroup>
-                <SidebarGroupLabel>Sistema</SidebarGroupLabel>
-                <SidebarMenu>
+          <SidebarGroup>
+              <SidebarGroupLabel>{activePlayerMode ? "Tavolo Live" : "Sistema"}</SidebarGroupLabel>
+              <SidebarMenu>
+                  <SidebarMenuItem>
+                      <SidebarMenuButton
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (isWebRtcHostActive || isNearbyHostActive) {
+                              handleViewChange('sistema');
+                            } else {
+                              setJoinDialogOpen(true);
+                            }
+                          }}
+                          tooltip={
+                            isClientConnected
+                              ? `Connesso a ${clientCampaignName || 'Tavolo Live'}`
+                              : (isWebRtcHostActive || isNearbyHostActive)
+                                ? `Trasmissione Live attiva (${connectedPeers.length} connessi)`
+                                : 'Collegati al Tavolo Live del Master'
+                          }
+                          className={cn(
+                            "text-xs transition-all cursor-pointer",
+                            isClientConnected
+                              ? "bg-emerald-950/50 text-emerald-300 border border-emerald-500/40"
+                              : (isWebRtcHostActive || isNearbyHostActive)
+                                ? "bg-amber-950/40 text-amber-300 border border-amber-500/40"
+                                : "hover:bg-stone-800 text-stone-300"
+                          )}
+                      >
+                          <Radio className={cn(
+                            "size-4 shrink-0",
+                            isClientConnected || isWebRtcHostActive || isNearbyHostActive ? "text-emerald-400 animate-pulse" : "text-sky-400"
+                          )} />
+                          <span className="truncate flex-1 font-medium">
+                            {isClientConnected
+                              ? 'Tavolo Live (Client)'
+                              : (isWebRtcHostActive || isNearbyHostActive)
+                                ? `Live (${connectedPeers.length})`
+                                : 'Unisciti al Tavolo'}
+                          </span>
+                      </SidebarMenuButton>
+                  </SidebarMenuItem>
+                  {!activePlayerMode && !isClientConnected && (
+                    <SidebarMenuItem>
+                      <SidebarMenuButton
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setHostDialogOpen(true);
+                          if (isMobile) {
+                            setOpenMobile(false);
+                          } else if (autoCloseEnabled) {
+                            setOpen(false);
+                          }
+                        }}
+                        tooltip="Genera Codice QR e link per far entrare i giocatori"
+                        className="text-xs transition-all cursor-pointer bg-emerald-950/30 hover:bg-emerald-950/60 text-emerald-300 border border-emerald-600/30"
+                      >
+                        <QrCode className="size-4 shrink-0 text-emerald-400" />
+                        <span className="truncate flex-1 font-semibold">Condividi QR Tavolo</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  )}
+                  {!activePlayerMode && (
                     <SidebarMenuItem>
                         <SidebarMenuButton 
                             onClick={() => {
@@ -527,9 +522,9 @@ export const SidebarNav = memo(function SidebarNav({ activeView, onViewChange, o
                           {isClient && hasPin && <Lock className="w-3.5 h-3.5 text-amber-500 ml-auto" />}
                         </SidebarMenuButton>
                     </SidebarMenuItem>
-                </SidebarMenu>
-            </SidebarGroup>
-          )}
+                  )}
+              </SidebarMenu>
+          </SidebarGroup>
         </SidebarContent>
         <SidebarFooter />
 

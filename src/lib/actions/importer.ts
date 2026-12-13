@@ -430,6 +430,20 @@ export async function analyzeManualQuestAction(campaignId: string, questText: st
     try {
         const existingEntities = db.prepare("SELECT name FROM Npc WHERE campaignId = ? UNION SELECT name FROM Monster WHERE campaignId = ? UNION SELECT name FROM MagicItem WHERE campaignId = ?").all(campaignId, campaignId, campaignId) as { name: string }[];
         const characterNames = existingEntities.map(e => e.name);
+        const pcRows = db.prepare("SELECT name, sheetData FROM PlayerCharacter WHERE campaignId = ?").all(campaignId) as Array<{ name?: string; sheetData?: string | null }>;
+        const pcNameSet = new Set<string>();
+        for (const pc of pcRows) {
+            if (pc?.name && pc.name.trim()) pcNameSet.add(pc.name.trim().toLowerCase());
+            if (pc?.sheetData) {
+                try {
+                    const parsed = JSON.parse(pc.sheetData);
+                    const sheetName = parsed?.header?.characterName;
+                    if (typeof sheetName === 'string' && sheetName.trim()) {
+                        pcNameSet.add(sheetName.trim().toLowerCase());
+                    }
+                } catch {}
+            }
+        }
 
         const result = await runAiWithRetry(async (modelName) => {
             const extraction = await extractEntitiesFlow({
@@ -469,8 +483,12 @@ export async function analyzeManualQuestAction(campaignId: string, questText: st
                 }
             });
             
-            // 4. Estrai PNG
-            extraction?.characterEvents?.forEach((ev: any) => {
+            // 4. Estrai PNG (escludendo sempre i PG della campagna)
+            const filteredNpcEvents = (extraction?.characterEvents || []).filter((ev: any) => {
+                const evName = (ev?.name || '').trim().toLowerCase();
+                return evName.length > 0 && !pcNameSet.has(evName);
+            });
+            filteredNpcEvents.forEach((ev: any) => {
                 const alreadyFound = entities.some(e => e.name.toLowerCase() === ev.name.toLowerCase());
                 if (!alreadyFound) {
                     entities.push({ 
@@ -483,7 +501,7 @@ export async function analyzeManualQuestAction(campaignId: string, questText: st
             });
 
             const estimatedXp = ((extraction?.newMonsters?.length || 0) * 200) + 
-                               ((extraction?.characterEvents?.length || 0) * 50) + 
+                               (filteredNpcEvents.length * 50) + 
                                ((extraction?.rewards?.length || 0) * 25) +
                                Math.min(500, Math.floor(questText.length / 10));
 

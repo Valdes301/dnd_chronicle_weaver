@@ -1137,7 +1137,21 @@ export async function mobileLinkExistingQuestsToEntities(campaignId: string, ses
     ? db.Session.filter((s) => s.id === sessionId)
     : db.Session.filter((s) => s.campaignId === campaignId);
 
-  const npcs = db.Npc.filter((n) => n.campaignId === campaignId);
+  const pcNameSet = new Set<string>();
+  for (const pc of db.PlayerCharacter.filter((p) => p.campaignId === campaignId)) {
+    if (pc?.name && pc.name.trim()) pcNameSet.add(pc.name.trim().toLowerCase());
+    if (pc?.sheetData) {
+      try {
+        const parsed = JSON.parse(pc.sheetData);
+        const sheetName = parsed?.header?.characterName;
+        if (typeof sheetName === 'string' && sheetName.trim()) {
+          pcNameSet.add(sheetName.trim().toLowerCase());
+        }
+      } catch {}
+    }
+  }
+
+  const npcs = db.Npc.filter((n) => n.campaignId === campaignId && !pcNameSet.has((n.name || '').trim().toLowerCase()));
   const monsters = db.Monster.filter((m) => m.campaignId === campaignId);
   const items = db.MagicItem.filter((i) => i.campaignId === campaignId);
 
@@ -1337,15 +1351,28 @@ export async function mobileGetSessionLoot(sessionId: string) {
   const items = db.MagicItem.filter((i) => itemIds.has(i.id)).map(resolveEntityImages);
   const monsters = db.Monster.filter((m) => monsterIds.has(m.id)).map(resolveEntityImages);
   const rewards = db.Reward.filter((r) => r.sessionId === sessionId);
-  const characterEvents = db.CharacterEvent.filter((e) => e.sessionId === sessionId)
+  const sessionRow = db.Session.find((s) => s.id === sessionId);
+  const pcNameSet = new Set<string>();
+  for (const pc of db.PlayerCharacter.filter((p) => !sessionRow?.campaignId || p.campaignId === sessionRow.campaignId)) {
+    if (pc?.name && pc.name.trim()) pcNameSet.add(pc.name.trim().toLowerCase());
+    if (pc?.sheetData) {
+      try {
+        const parsed = JSON.parse(pc.sheetData);
+        const sheetName = parsed?.header?.characterName;
+        if (typeof sheetName === 'string' && sheetName.trim()) {
+          pcNameSet.add(sheetName.trim().toLowerCase());
+        }
+      } catch {}
+    }
+  }
+
+  const characterEvents = db.CharacterEvent.filter((e) => e.sessionId === sessionId && e.characterType !== 'pc')
     .sort((a, b) => (a.order_index || 0) - (b.order_index || 0))
     .map((e) => {
-      const charObj =
-        e.characterType === 'pc'
-          ? db.PlayerCharacter.find((p) => p.id === e.characterId)
-          : db.Npc.find((n) => n.id === e.characterId);
+      const charObj = db.Npc.find((n) => n.id === e.characterId);
       return { ...e, characterName: charObj?.name || 'Sconosciuto' };
-    });
+    })
+    .filter((e) => !pcNameSet.has((e.characterName || '').trim().toLowerCase()));
 
   return actionResponse({ items, monsters, rewards, characterEvents });
 }

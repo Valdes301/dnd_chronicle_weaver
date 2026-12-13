@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useCallback } from 'react';
 import { 
   CampaignWithRelations, 
   Session, 
@@ -268,6 +268,33 @@ export function GranularQuestCreator({
   const itemsCount = selectedItems.length;
   const locationsCount = selectedLocations.length;
   const linksCount = previousQuestLinks.length;
+
+  const filterOutPcEntities = useCallback((entitiesList: any[]) => {
+    const pcNames = new Set<string>();
+    for (const pc of campaign.playerCharacters || []) {
+      if (pc?.name && pc.name.trim()) pcNames.add(pc.name.trim().toLowerCase());
+      if (pc?.sheetData) {
+        try {
+          const parsed = JSON.parse(pc.sheetData);
+          const sheetName = parsed?.header?.characterName;
+          if (typeof sheetName === 'string' && sheetName.trim()) {
+            pcNames.add(sheetName.trim().toLowerCase());
+          }
+        } catch {}
+      }
+    }
+    for (const spc of selectedPcs || []) {
+      if (spc?.name && spc.name.trim()) pcNames.add(spc.name.trim().toLowerCase());
+    }
+    return (Array.isArray(entitiesList) ? entitiesList : []).filter((ent: any) => {
+      const rawType = String(ent?.type || '').trim().toUpperCase();
+      const entName = String(ent?.name || '').trim().toLowerCase();
+      if ((rawType.includes('NPC') || rawType === 'PNG') && entName && pcNames.has(entName)) {
+        return false;
+      }
+      return true;
+    });
+  }, [campaign.playerCharacters, selectedPcs]);
 
   const filteredMagicItems = useMemo(() => {
     const items = campaign.magicItems || [];
@@ -573,7 +600,7 @@ export function GranularQuestCreator({
         setGeneratedStory(res.data.sessionOutline || '');
         setGeneratedXp(res.data.xpAward || 300);
         setXpDetails(res.data.xpDetails || null);
-        setGeneratedEntities(Array.isArray(res.data.entities) ? res.data.entities : []);
+        setGeneratedEntities(filterOutPcEntities(Array.isArray(res.data.entities) ? res.data.entities : []));
         setImportedEntityKeys(new Set());
         
         // Traccia il modello effettivo usato dai fallback server-side
@@ -643,17 +670,18 @@ export function GranularQuestCreator({
         setGeneratedTitle(questTitleProposal || 'Quest Manuale Analizzata');
         setGeneratedStory(manualQuestText); // Keep the user's text as the story
         setGeneratedXp(res.data.xpAward || 300);
-        setGeneratedEntities(Array.isArray(res.data.entities) ? res.data.entities : []);
+        const filteredEntities = filterOutPcEntities(Array.isArray(res.data.entities) ? res.data.entities : []);
+        setGeneratedEntities(filteredEntities);
         setImportedEntityKeys(new Set());
         setActualModelUsed(res.data.modelUsed || selectedAiModel);
         
         setGenerationLogs(prev => [
             ...prev,
             `[${new Date().toLocaleTimeString('it-IT')}] ✅ Analisi completata con successo!`,
-            `[${new Date().toLocaleTimeString('it-IT')}] 📊 Entità trovate: ${res.data.entities?.length || 0}`
+            `[${new Date().toLocaleTimeString('it-IT')}] 📊 Entità trovate: ${filteredEntities.length}`
         ]);
 
-        toast({ title: 'Analisi completata!', description: `Ho trovato ${res.data.entities?.length || 0} entità nel tuo testo.` });
+        toast({ title: 'Analisi completata!', description: `Ho trovato ${filteredEntities.length} entità nel tuo testo.` });
 
         setTimeout(() => {
           outputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -696,7 +724,7 @@ export function GranularQuestCreator({
         if (res.data.xpAward) setGeneratedXp(res.data.xpAward);
         if (res.data.xpDetails) setXpDetails(res.data.xpDetails);
         if (res.data.entities && Array.isArray(res.data.entities) && res.data.entities.length > 0) {
-          setGeneratedEntities(res.data.entities);
+          setGeneratedEntities(filterOutPcEntities(res.data.entities));
         }
 
         const used = (res.data as any).modelUsed || selectedAiModel;
