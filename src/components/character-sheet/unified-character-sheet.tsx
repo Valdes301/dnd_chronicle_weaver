@@ -45,6 +45,7 @@ import {
   findBestWeaponOrItemMatch,
   formatWeightKg,
   getWeaponMasteryInfo,
+  inferMasteryFromWeaponNameOrType,
   normalizeWeaponMastery,
   parseWeightKg,
   resolveItemWeightKg,
@@ -2431,12 +2432,7 @@ export function UnifiedCharacterSheet({
                     ? searchWeaponSuggestions(atk.name || '', compendiumCatalog, 7)
                     : [];
                 const resolvedDbMastery = effectiveMatch
-                  ? normalizeWeaponMastery((effectiveMatch.item as any).mastery) ||
-                    inferMasteryFromWeaponNameOrType(
-                      atk.name || effectiveMatch.item.name,
-                      (effectiveMatch.item as any).type,
-                      compendiumCatalog.allWeapons
-                    )
+                  ? normalizeWeaponMastery((effectiveMatch.item as any).mastery)
                   : '';
                 const displayMastery = normalizeWeaponMastery(atk.mastery) || resolvedDbMastery;
                 const masteryInfo = getWeaponMasteryInfo(displayMastery);
