@@ -3903,7 +3903,7 @@ export function UnifiedCharacterSheet({
                             <button
                               type="button"
                               onClick={() => {
-                                const nextCharges = decrementChargeString(c.charges);
+                                const nextCharges = decrementChargeString(String(c.charges));
                                 const list = [...data.consumables];
                                 list[idx].charges = nextCharges;
                                 updateField('consumables', list);
