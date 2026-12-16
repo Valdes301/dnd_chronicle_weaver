@@ -684,7 +684,7 @@ export function UnifiedCharacterSheet({
   const persistBackpackPatch = useCallback(
     async (
       targetItem: CharacterBackpackItem,
-      patch: { quantity?: number; charges?: string | null }
+      patch: { quantity?: number; charges?: string | number | null }
     ) => {
       const updatedItem: CharacterBackpackItem = {
         ...targetItem,
@@ -1117,7 +1117,10 @@ export function UnifiedCharacterSheet({
         const qtyNum = parseInt(String(c.qty ?? c.quantity ?? ''), 10);
         if (linked) {
           const nextQty = Number.isNaN(qtyNum) ? linked.quantity : qtyNum;
-          const nextCharges = c.charges ?? null;
+          const nextCharges: string | null =
+            c.charges !== undefined && c.charges !== null && String(c.charges).trim() !== ''
+              ? String(c.charges)
+              : null;
           if (linked.quantity !== nextQty || (linked.charges ?? null) !== nextCharges) {
             await persistBackpackPatch(linked, { quantity: nextQty, charges: nextCharges });
           }
