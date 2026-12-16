@@ -519,18 +519,21 @@ export type NpcQuestRole = 'quest_giver' | 'antagonist' | 'ally' | 'neutral' | '
 export type ItemQuestRole = 'MacGuffin' | 'reaward' | 'clue' | 'quest_item' | 'key' | string;
 
 export interface SelectedNpcConfig {
+  npcId?: string;
   name: string;
   role: NpcQuestRole | string;
   customGoal?: string;
 }
 
 export interface SelectedItemConfig {
+  itemId?: string;
   name: string;
   role: ItemQuestRole | string;
   notes?: string;
 }
 
 export interface SelectedLocationConfig {
+  locationId?: string;
   name: string;
   role: string;
   atmosphere?: string;
