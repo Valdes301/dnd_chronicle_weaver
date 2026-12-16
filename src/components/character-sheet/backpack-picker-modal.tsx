@@ -4,11 +4,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { Loader2, Package, Search, X, Zap } from 'lucide-react';
+import { Loader2, Package, Scale, Search, Swords, X, Zap } from 'lucide-react';
 import type { CharacterBackpackItem } from '@/lib/types';
 import * as actions from '@/lib/platform/client-actions';
 import { useLiveSession } from '@/lib/live-sync/live-session-context';
 import { cn } from '@/lib/utils';
+import { formatWeightKg, getWeaponMasteryInfo, parseWeightKg } from '@/lib/weapon-utils';
 
 const CATEGORY_LABELS: Record<string, string> = {
   all: 'Tutti',
@@ -192,6 +193,20 @@ export function BackpackPickerModal({
                     {item.damage && (
                       <Badge variant="outline" className="text-[10px] font-mono border-rose-500/40 text-rose-300">
                         {item.damage}
+                      </Badge>
+                    )}
+                    {getWeaponMasteryInfo(item.mastery) && (
+                      <Badge variant="outline" className="text-[10px] border-emerald-500/40 text-emerald-300 gap-1">
+                        <Swords className="h-2.5 w-2.5" />
+                        {getWeaponMasteryInfo(item.mastery)!.label}
+                      </Badge>
+                    )}
+                    {item.weight && (
+                      <Badge variant="outline" className="text-[10px] font-mono border-stone-600 text-stone-300 gap-1">
+                        <Scale className="h-2.5 w-2.5" />
+                        {parseWeightKg(item.weight) > 0
+                          ? formatWeightKg(parseWeightKg(item.weight))
+                          : item.weight}
                       </Badge>
                     )}
                     {item.source === 'master_sent' && (

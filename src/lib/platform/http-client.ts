@@ -7,12 +7,27 @@ export interface HttpJsonResponse<T = any> {
   status: number;
   data: T | null;
   error?: string;
+  cloudflareAuthRequired?: boolean;
+  cloudflareAuthUrl?: string;
 }
+
+const CF_COOKIES_STORAGE_KEY = 'dnd_cf_cookies_v1';
+const CF_SERVICE_TOKEN_STORAGE_KEY = 'dnd_cf_service_token_v1';
 
 export function normalizeServerBaseUrl(rawUrl: string): string {
   const trimmed = (rawUrl || '').trim().replace(/\/+$/, '');
   if (!trimmed) return '';
   return trimmed;
+}
+
+export function getOriginSafe(rawUrl: string): string {
+  const normalized = normalizeServerBaseUrl(rawUrl);
+  if (!normalized) return '';
+  try {
+    return new URL(normalized).origin;
+  } catch {
+    return normalized;
+  }
 }
 
 export function isCrossOriginExternalUrl(url: string): boolean {
@@ -24,6 +39,263 @@ export function isCrossOriginExternalUrl(url: string): boolean {
   } catch {
     return true;
   }
+}
+
+export interface CloudflareServiceToken {
+  clientId: string;
+  clientSecret: string;
+}
+
+export function getCloudflareServiceToken(): CloudflareServiceToken {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') {
+    return { clientId: '', clientSecret: '' };
+  }
+  try {
+    const raw = localStorage.getItem(CF_SERVICE_TOKEN_STORAGE_KEY);
+    if (!raw) return { clientId: '', clientSecret: '' };
+    const parsed = JSON.parse(raw);
+    return {
+      clientId: String(parsed?.clientId || '').trim(),
+      clientSecret: String(parsed?.clientSecret || '').trim(),
+    };
+  } catch {
+    return { clientId: '', clientSecret: '' };
+  }
+}
+
+export function saveCloudflareServiceToken(clientId: string, clientSecret: string): CloudflareServiceToken {
+  const next = {
+    clientId: String(clientId || '').trim(),
+    clientSecret: String(clientSecret || '').trim(),
+  };
+  if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    if (!next.clientId && !next.clientSecret) {
+      localStorage.removeItem(CF_SERVICE_TOKEN_STORAGE_KEY);
+    } else {
+      localStorage.setItem(CF_SERVICE_TOKEN_STORAGE_KEY, JSON.stringify(next));
+    }
+    window.dispatchEvent(new CustomEvent('dnd-cloudflare-auth-changed'));
+  }
+  return next;
+}
+
+function readStoredCfCookiesMap(): Record<string, string> {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(CF_COOKIES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredCfCookiesMap(map: Record<string, string>): void {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+  try {
+    if (Object.keys(map).length === 0) {
+      localStorage.removeItem(CF_COOKIES_STORAGE_KEY);
+    } else {
+      localStorage.setItem(CF_COOKIES_STORAGE_KEY, JSON.stringify(map));
+    }
+    window.dispatchEvent(new CustomEvent('dnd-cloudflare-auth-changed'));
+  } catch {}
+}
+
+export function getStoredCloudflareCookieForUrl(url?: string): string {
+  if (!url) return '';
+  const origin = getOriginSafe(url);
+  if (!origin) return '';
+  const map = readStoredCfCookiesMap();
+  return String(map[origin] || '').trim();
+}
+
+export function saveStoredCloudflareCookieForUrl(url: string, cfAuthorizationOrCookieHeader: string): void {
+  const origin = getOriginSafe(url);
+  const val = String(cfAuthorizationOrCookieHeader || '').trim();
+  if (!origin || !val) return;
+  const normalizedCookie = val.includes('CF_Authorization=')
+    ? val
+    : `CF_Authorization=${val}`;
+  const map = readStoredCfCookiesMap();
+  map[origin] = normalizedCookie;
+  writeStoredCfCookiesMap(map);
+}
+
+export async function getCloudflareCookieStatus(url?: string): Promise<{
+  supported: boolean;
+  hasCookie: boolean;
+  origin: string;
+}> {
+  const origin = url ? getOriginSafe(url) : '';
+  const cached = origin ? getStoredCloudflareCookieForUrl(origin) : '';
+  const nativeSupported = isCapacitorNative() && Boolean(getCapacitorPlugin<any>('CloudflareAuth')?.authenticate);
+
+  if (nativeSupported && origin) {
+    try {
+      const cf = getCapacitorPlugin<any>('CloudflareAuth');
+      const res = await cf.getCookies?.({ url: origin });
+      if (res?.hasCfAuthorization && res?.cfAuthorization) {
+        saveStoredCloudflareCookieForUrl(origin, String(res.cookieHeader || `CF_Authorization=${res.cfAuthorization}`));
+        return { supported: true, hasCookie: true, origin };
+      }
+    } catch {}
+  }
+
+  return {
+    supported: nativeSupported,
+    hasCookie: Boolean(cached),
+    origin,
+  };
+}
+
+export async function clearCloudflareAuth(url?: string): Promise<void> {
+  const map = readStoredCfCookiesMap();
+  const origin = url ? getOriginSafe(url) : '';
+  if (origin) {
+    delete map[origin];
+    writeStoredCfCookiesMap(map);
+  } else {
+    writeStoredCfCookiesMap({});
+  }
+
+  if (isCapacitorNative()) {
+    const cf = getCapacitorPlugin<any>('CloudflareAuth');
+    try {
+      await cf?.clearCookies?.(origin ? { url: origin } : {});
+    } catch {}
+  }
+}
+
+export async function authenticateCloudflareAccess(rawUrl: string): Promise<{
+  authenticated: boolean;
+  cancelled?: boolean;
+  cfAuthorization?: string;
+  origin?: string;
+  error?: string;
+}> {
+  const normalized = normalizeServerBaseUrl(rawUrl);
+  if (!normalized || !/^https?:\/\//i.test(normalized)) {
+    return { authenticated: false, error: 'Inserisci prima un indirizzo HTTPS valido del server.' };
+  }
+  const origin = getOriginSafe(normalized);
+
+  if (!isCapacitorNative()) {
+    return {
+      authenticated: false,
+      origin,
+      error: 'Apri l’indirizzo HTTPS del server nel browser per completare l’accesso Cloudflare OTP, oppure usa un Service Token.',
+    };
+  }
+
+  const cf = getCapacitorPlugin<any>('CloudflareAuth');
+  if (!cf?.authenticate) {
+    return {
+      authenticated: false,
+      origin,
+      error: 'Plugin nativo CloudflareAuth non incluso in questa build APK. Ricompila l’APK per abilitare il login Cloudflare OTP.',
+    };
+  }
+
+  try {
+    const res = await cf.authenticate({ url: origin });
+    if (res?.authenticated && res?.cfAuthorization) {
+      saveStoredCloudflareCookieForUrl(
+        origin,
+        String(res.cookieHeader || `CF_Authorization=${res.cfAuthorization}`)
+      );
+      return {
+        authenticated: true,
+        cfAuthorization: String(res.cfAuthorization),
+        origin,
+      };
+    }
+    return {
+      authenticated: false,
+      cancelled: Boolean(res?.cancelled),
+      origin,
+      error: res?.cancelled ? 'Autenticazione Cloudflare annullata.' : 'Cookie CF_Authorization non ottenuto.',
+    };
+  } catch (err: any) {
+    return {
+      authenticated: false,
+      origin,
+      error: err?.message || 'Impossibile completare il login Cloudflare Access.',
+    };
+  }
+}
+
+function getHeaderCaseInsensitive(headers: Record<string, any> | Headers | null | undefined, name: string): string {
+  if (!headers) return '';
+  const target = name.toLowerCase();
+  if (typeof (headers as Headers).get === 'function') {
+    return String((headers as Headers).get(name) || '');
+  }
+  for (const [k, v] of Object.entries(headers as Record<string, any>)) {
+    if (k.toLowerCase() === target && v != null) {
+      return Array.isArray(v) ? String(v[0] ?? '') : String(v);
+    }
+  }
+  return '';
+}
+
+function mergeCookieHeaders(existingCookie: string | undefined, extraCookie: string): string {
+  const a = (existingCookie || '').trim();
+  const b = (extraCookie || '').trim();
+  if (!a) return b;
+  if (!b) return a;
+  if (a.includes('CF_Authorization=') && b.includes('CF_Authorization=')) {
+    return a;
+  }
+  return `${a}; ${b}`;
+}
+
+function detectCloudflareAccessChallenge(params: {
+  requestUrl: string;
+  finalUrl?: string;
+  status: number;
+  headers?: Record<string, any> | Headers | null;
+  rawText?: string;
+  parsedJson: any;
+}): { required: boolean; authUrl: string; message: string } {
+  const origin = getOriginSafe(params.requestUrl);
+  const finalLow = String(params.finalUrl || '').toLowerCase();
+  const cfMitigated = getHeaderCaseInsensitive(params.headers, 'cf-mitigated').toLowerCase();
+  const contentType = getHeaderCaseInsensitive(params.headers, 'content-type').toLowerCase();
+  const text = typeof params.rawText === 'string' ? params.rawText : '';
+  const textLow = text.toLowerCase();
+
+  const looksHtml =
+    contentType.includes('text/html') ||
+    textLow.trimStart().startsWith('<!doctype html') ||
+    textLow.trimStart().startsWith('<html');
+
+  const isCfUrl =
+    finalLow.includes('/cdn-cgi/access') || finalLow.includes('cloudflareaccess.com');
+
+  const isCfBody =
+    textLow.includes('cloudflareaccess.com') ||
+    textLow.includes('/cdn-cgi/access') ||
+    textLow.includes('cloudflare access') ||
+    textLow.includes('cf-access') ||
+    (looksHtml && textLow.includes('cloudflare') && (textLow.includes('sign in') || textLow.includes('access') || textLow.includes('code') || textLow.includes('email')));
+
+  const isApiPath = /\/api\/(sync|bootstrap|action)/i.test(params.requestUrl);
+
+  const required =
+    cfMitigated === 'challenge' ||
+    cfMitigated === 'access' ||
+    isCfUrl ||
+    isCfBody ||
+    (params.parsedJson === null && looksHtml && isApiPath && (params.status === 200 || params.status === 302 || params.status === 401 || params.status === 403));
+
+  return {
+    required,
+    authUrl: origin,
+    message:
+      'Richiesta autenticazione Cloudflare Access (Email + Codice OTP). Premi "Autentica Cloudflare (OTP)" o configura un Service Token.',
+  };
 }
 
 export interface MtlsCertStatus {
@@ -113,8 +385,36 @@ export async function platformHttpJson<T = any>(
     reqHeaders['Content-Type'] = 'application/json';
   }
 
+  const isExternal = isCrossOriginExternalUrl(url);
+  if (isExternal || /^https:\/\//i.test(url)) {
+    const svcToken = getCloudflareServiceToken();
+    if (svcToken.clientId && svcToken.clientSecret) {
+      if (!reqHeaders['CF-Access-Client-Id']) {
+        reqHeaders['CF-Access-Client-Id'] = svcToken.clientId;
+      }
+      if (!reqHeaders['CF-Access-Client-Secret']) {
+        reqHeaders['CF-Access-Client-Secret'] = svcToken.clientSecret;
+      }
+    }
+  }
+
   // Su App Android/iOS nativa usa MtlsHttp (se configurato certificato .p12 su HTTPS) o CapacitorHttp
-  if (isCapacitorNative() && isCrossOriginExternalUrl(url)) {
+  if (isCapacitorNative() && isExternal) {
+    let cfCookie = getStoredCloudflareCookieForUrl(url);
+    if (!cfCookie && /^https:\/\//i.test(url)) {
+      try {
+        const cfPlugin = getCapacitorPlugin<any>('CloudflareAuth');
+        const cRes = await cfPlugin?.getCookies?.({ url: getOriginSafe(url) });
+        if (cRes?.hasCfAuthorization && cRes?.cfAuthorization) {
+          cfCookie = String(cRes.cookieHeader || `CF_Authorization=${cRes.cfAuthorization}`);
+          saveStoredCloudflareCookieForUrl(url, cfCookie);
+        }
+      } catch {}
+    }
+    if (cfCookie) {
+      reqHeaders['Cookie'] = mergeCookieHeaders(reqHeaders['Cookie'], cfCookie);
+    }
+
     const mtls = getCapacitorPlugin<any>('MtlsHttp');
     if (mtls?.request && /^https:\/\//i.test(url)) {
       try {
@@ -128,6 +428,7 @@ export async function platformHttpJson<T = any>(
             timeoutMs,
           });
           const status = Number(mRes?.status || 0);
+          const rawText = typeof mRes?.data === 'string' ? mRes.data : '';
           let parsed: any = mRes?.data ?? null;
           if (typeof parsed === 'string') {
             try {
@@ -136,7 +437,28 @@ export async function platformHttpJson<T = any>(
               parsed = null;
             }
           }
-          const ok = status >= 200 && status < 300;
+
+          const cfCheck = detectCloudflareAccessChallenge({
+            requestUrl: url,
+            finalUrl: mRes?.finalUrl,
+            status,
+            headers: mRes?.headers,
+            rawText,
+            parsedJson: parsed,
+          });
+          if (cfCheck.required) {
+            return {
+              ok: false,
+              status: status || 401,
+              data: null,
+              cloudflareAuthRequired: true,
+              cloudflareAuthUrl: cfCheck.authUrl,
+              error: cfCheck.message,
+            };
+          }
+
+          const isHtmlResponse = parsed === null && rawText.trimStart().startsWith('<');
+          const ok = status >= 200 && status < 300 && !isHtmlResponse;
           return {
             ok,
             status,
@@ -147,7 +469,9 @@ export async function platformHttpJson<T = any>(
                   error:
                     parsed?.error ||
                     parsed?.message ||
-                    `Errore HTTP ${status || 'di rete'} dal server mTLS.`,
+                    (isHtmlResponse
+                      ? 'Il server ha restituito una pagina HTML invece dei dati JSON.'
+                      : `Errore HTTP ${status || 'di rete'} dal server mTLS.`),
                 }),
           };
         }
@@ -173,6 +497,7 @@ export async function platformHttpJson<T = any>(
           readTimeout: timeoutMs,
         });
         const status = Number(res?.status || 0);
+        const rawText = typeof res?.data === 'string' ? res.data : '';
         let parsed: any = res?.data ?? null;
         if (typeof parsed === 'string') {
           try {
@@ -181,11 +506,34 @@ export async function platformHttpJson<T = any>(
             parsed = null;
           }
         }
-        const ok = status >= 200 && status < 300;
+
+        const cfCheck = detectCloudflareAccessChallenge({
+          requestUrl: url,
+          finalUrl: res?.url,
+          status,
+          headers: res?.headers,
+          rawText,
+          parsedJson: parsed,
+        });
+        if (cfCheck.required) {
+          return {
+            ok: false,
+            status: status || 401,
+            data: null,
+            cloudflareAuthRequired: true,
+            cloudflareAuthUrl: cfCheck.authUrl,
+            error: cfCheck.message,
+          };
+        }
+
+        const isHtmlResponse = parsed === null && rawText.trimStart().startsWith('<');
+        const ok = status >= 200 && status < 300 && !isHtmlResponse;
         const rawErrMsg =
           parsed?.error ||
           parsed?.message ||
-          `Errore HTTP ${status || 'di rete'} dal server.`;
+          (isHtmlResponse
+            ? 'Il server ha restituito una pagina HTML invece dei dati JSON.'
+            : `Errore HTTP ${status || 'di rete'} dal server.`);
         const mtlsHint =
           !ok && /^https:\/\//i.test(url) && (status === 400 || status === 403)
             ? ' (Se il Proxy (HTTPS) usa mTLS, seleziona il certificato .p12 del dispositivo)'
@@ -217,6 +565,7 @@ export async function platformHttpJson<T = any>(
       ...(options.body !== undefined
         ? { body: typeof options.body === 'string' ? options.body : JSON.stringify(options.body) }
         : {}),
+      credentials: isExternal ? 'include' : 'same-origin',
       cache: 'no-store',
       signal: controller.signal,
     });
@@ -227,17 +576,43 @@ export async function platformHttpJson<T = any>(
     } catch {
       parsed = null;
     }
+
+    const cfCheck = detectCloudflareAccessChallenge({
+      requestUrl: url,
+      finalUrl: res.url,
+      status: res.status,
+      headers: res.headers,
+      rawText,
+      parsedJson: parsed,
+    });
+    if (cfCheck.required) {
+      return {
+        ok: false,
+        status: res.status || 401,
+        data: null,
+        cloudflareAuthRequired: true,
+        cloudflareAuthUrl: cfCheck.authUrl,
+        error: cfCheck.message,
+      };
+    }
+
+    const isHtmlResponse = parsed === null && rawText.trimStart().startsWith('<');
+    const ok = res.ok && !isHtmlResponse;
     return {
-      ok: res.ok,
+      ok,
       status: res.status,
       data: parsed as T | null,
-      ...(res.ok
+      ...(ok
         ? {}
         : {
             error:
               parsed?.error ||
               parsed?.message ||
-              (rawText ? rawText.slice(0, 140) : `Errore HTTP ${res.status}`),
+              (isHtmlResponse
+                ? 'Il server ha restituito una pagina HTML invece dei dati JSON.'
+                : rawText
+                  ? rawText.slice(0, 140)
+                  : `Errore HTTP ${res.status}`),
           }),
     };
   } catch (err: any) {

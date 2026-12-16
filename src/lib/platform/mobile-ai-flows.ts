@@ -805,7 +805,12 @@ export async function mobileGenerateShop(input: any) {
       },
       required: ['shopName', 'ownerName', 'ownerDescription', 'customItems'],
     };
-    const res = await runMobileAi('SHOPS', `Genera un emporio magico e il suo inventario per D&D 5e. Contesto: ${JSON.stringify(input)}`, 'Sei un Dungeon Master esperto in botteghe fantastiche.', schema);
+    const res = await runMobileAi(
+      'SHOPS',
+      `Genera una bottega per D&D 5e (tipo: ${input?.shopType || 'Mercante Generale'}) con ${input?.numAiItems ?? 3} oggetti unici normali${input?.generateCursed ? ' più 2 oggetti maledetti ("Occasioni Irripetibili")' : ''}. Se numAiItems > 0 includi sempre almeno una pozione (preferibilmente curativa). ${input?.shopType === 'Bernard' ? 'Il negozio si chiama obbligatoriamente "Il magnifico emporio di Bernard" e Bernard non vende oggetti maledetti.' : ''} Contesto: ${JSON.stringify(input)}`,
+      'Sei un Dungeon Master esperto in botteghe fantastiche. Rispondi in italiano.',
+      schema
+    );
     return actionResponse(res);
   } catch (e: any) {
     return actionResponse(null, e.message);

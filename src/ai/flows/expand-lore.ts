@@ -1,11 +1,6 @@
-'use server';
-
-/**
- * @fileOverview Flow per espandere, approfondire ed elaborare comandi aggiuntivi su un dossier di lore con l'IA, nel rispetto rigoroso del canone ufficiale.
- */
-
-import { getGenAI, DEFAULT_FLASH_MODEL, safeGenerateContent } from '@/ai/genai-client';
-import { Type } from '@google/genai';
+import { z, worldAi } from '@/ai/genkit';
+import { formatNarrativeText, formatTitleOrTag } from '@/lib/formatter';
+import type { LoreCategory } from './extract-lore';
 
 export interface ExpandLoreInput {
   title: string;
@@ -14,6 +9,7 @@ export interface ExpandLoreInput {
   instruction: string;
   sourceUrl?: string;
   systemOverride?: string;
+  selectedModel?: string;
 }
 
 export interface ExpandLoreOutput {
@@ -22,135 +18,142 @@ export interface ExpandLoreOutput {
 
 export interface RefineLoreDraftInput {
   title: string;
-  category: 'citta' | 'storia' | 'personaggio' | 'fazione' | 'generale';
   subtitle?: string;
-  currentContent: string;
+  category: LoreCategory;
+  content: string;
   tags?: string;
   instruction: string;
   sourceUrl?: string;
-  systemOverride?: string;
+  campaignId?: string;
+  model?: string;
+  selectedModel?: string;
 }
 
 export interface RefineLoreDraftOutput {
   title: string;
-  category: 'citta' | 'storia' | 'personaggio' | 'fazione' | 'generale';
+  category: LoreCategory;
   subtitle: string;
   content: string;
   tags: string;
 }
 
-const STRICT_CANON_SYSTEM_PROMPT = `Sei il Grande Archivista di Candlekeep e il massimo esperto del canone ufficiale di D&D 5e e dei Forgotten Realms. Il tuo compito è eseguire comandi e richieste del Dungeon Master per ampliare, approfondire o riorganizzare i dossier di ambientazione.
+const VALID_CATEGORIES: LoreCategory[] = [
+  'citta',
+  'storia',
+  'personaggio',
+  'fazione',
+  'generale',
+];
 
-REGOLE TASSATIVE (ANTI-INVENZIONE / FONTI UFFICIALI E CANONICHE):
-1. DIVIETO ASSOLUTO DI INVENTARE INFORMAZIONI: Non inventare MAI dettagli, date, personaggi, fazioni o eventi che non siano verificati e documentati nella lore ufficiale di D&D 5e (Forgotten Realms, manuali WotC, Forgotten Realms Wiki ufficiale) o nelle fonti fornite.
-2. ZERO SPECULAZIONI: Se un aspetto richiesto dal DM non ha riscontri ufficiali nel canone o nelle fonti fornite, indicalo esplicitamente con una nota ("Nota Archivistica: la documentazione ufficiale non specifica...") anziché inventare particolari non accertati.
-3. DETTAGLI UFFICIALI E CRONOLOGIA: Arricchisci con precisione usando i nomi canonici, i quartieri reali, i governanti storici, la datazione in Dalereckoning (DR) e i riferimenti ai testi ufficiali di D&D 5e.
-4. LINGUA & FORMATO: Rispondi in italiano con formattazione Markdown strutturata e professionale (titoli, elenchi, corsivi per termini canonici).`;
+function normalizeCategory(raw?: string): LoreCategory {
+  const low = (raw || '').toLowerCase().trim();
+  if (VALID_CATEGORIES.includes(low as LoreCategory)) {
+    return low as LoreCategory;
+  }
+  if (low.includes('citt') || low.includes('luog')) return 'citta';
+  if (low.includes('stori') || low.includes('event')) return 'storia';
+  if (low.includes('personag')) return 'personaggio';
+  if (low.includes('fazion')) return 'fazione';
+  return 'generale';
+}
+
+const ExpandLoreInputSchema = z.object({
+  title: z.string(),
+  category: z.string(),
+  currentContent: z.string(),
+  instruction: z.string(),
+  sourceUrl: z.string().optional(),
+  systemOverride: z.string().optional(),
+  selectedModel: z.string().optional(),
+});
+
+const ExpandLoreOutputSchema = z.object({
+  content: z.string(),
+});
+
+const expandLorePrompt = worldAi.definePrompt({
+  name: 'expandLorePrompt',
+  input: { schema: ExpandLoreInputSchema },
+  output: { schema: ExpandLoreOutputSchema },
+  prompt: (input: ExpandLoreInput) => `${
+    input.systemOverride ||
+    'Sei l\'Archivista Esperto di Dungeons & Dragons 5e. Espandi e arricchisci i dossier di lore mantenendo coerenza canonica, tono letterario e formattazione Markdown impeccabile in italiano.'
+  }
+
+**DOSSIER ESISTENTE:**
+- **Titolo:** ${input.title}
+- **Categoria:** ${input.category}
+${input.sourceUrl ? `- **Fonte collegata:** ${input.sourceUrl}\n` : ''}
+**CONTENUTO ATTUALE:**
+${input.currentContent || '(Vuoto)'}
+
+**COMANDO / DIRETTIVA DEL DM:**
+${input.instruction}
+
+Restituisci un JSON con il solo campo "content" contenente l'intero testo del dossier aggiornato ed espanso in Markdown (preservando le informazioni valide già presenti e integrando le nuove sezioni richieste).`,
+});
 
 export async function expandLore(input: ExpandLoreInput): Promise<ExpandLoreOutput> {
-  const genAi = getGenAI('GEMINI_API_KEY_WORLD');
-
-  const prompt = `Dossier da Ampliare / Approfondire:
-Titolo: ${input.title}
-Categoria: ${input.category}
-${input.sourceUrl ? `Fonte / Riferimento Video: ${input.sourceUrl}` : ''}
-
-Contenuto Attuale del Dossier:
-\`\`\`
-${input.currentContent}
-\`\`\`
-
-COMANDO / ISTRUZIONE DEL DUNGEON MASTER:
-"${input.instruction}"
-
-Esegui il comando del DM ampliando il contenuto del dossier in formato Markdown. Ricorda di non inventare MAI informazioni e di basarti solo su fonti ufficiali di D&D 5e e sui fatti accertati. Restituisci il contenuto Markdown completo aggiornato.`;
-
-  const response = await safeGenerateContent(genAi, {
-    model: DEFAULT_FLASH_MODEL,
-    contents: prompt,
-    config: {
-      systemInstruction: input.systemOverride || STRICT_CANON_SYSTEM_PROMPT,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          content: { type: Type.STRING, description: 'Il contenuto del dossier espanso e arricchito in Markdown' }
-        },
-        required: ['content']
-      }
-    }
-  });
-
-  const responseText = response.text;
-  if (!responseText) {
-    throw new Error("Nessuna risposta ricevuta per l'espansione del dossier.");
-  }
-
-  try {
-    const parsed = JSON.parse(responseText) as ExpandLoreOutput;
-    return parsed;
-  } catch (parseErr) {
-    const cleanJson = responseText.replace(/^```json\s*/i, '').replace(/\s*```$/, '').trim();
-    return JSON.parse(cleanJson) as ExpandLoreOutput;
-  }
+  const { output } = await expandLorePrompt(input);
+  return {
+    content: formatNarrativeText(output?.content || input.currentContent),
+  };
 }
 
-export async function refineLoreDraft(input: RefineLoreDraftInput): Promise<RefineLoreDraftOutput> {
-  const genAi = getGenAI('GEMINI_API_KEY_WORLD');
+const RefineLoreDraftInputSchema = z.object({
+  title: z.string(),
+  subtitle: z.string().optional(),
+  category: z.enum(['citta', 'storia', 'personaggio', 'fazione', 'generale']),
+  content: z.string(),
+  tags: z.string().optional(),
+  instruction: z.string(),
+  sourceUrl: z.string().optional(),
+  campaignId: z.string().optional(),
+  selectedModel: z.string().optional(),
+});
 
-  const prompt = `Dossier in Elaborazione:
-Titolo: ${input.title}
-Categoria Attuale: ${input.category}
-Sottotitolo: ${input.subtitle || 'N/A'}
-Tag: ${input.tags || 'N/A'}
-${input.sourceUrl ? `Fonte Video / Link: ${input.sourceUrl}` : ''}
+const RefineLoreDraftOutputSchema = z.object({
+  title: z.string(),
+  category: z.enum(['citta', 'storia', 'personaggio', 'fazione', 'generale']),
+  subtitle: z.string(),
+  content: z.string(),
+  tags: z.string(),
+});
 
-Contenuto Attuale:
-\`\`\`
-${input.currentContent}
-\`\`\`
+const refineLoreDraftPrompt = worldAi.definePrompt({
+  name: 'refineLoreDraftPrompt',
+  input: { schema: RefineLoreDraftInputSchema },
+  output: { schema: RefineLoreDraftOutputSchema },
+  prompt: (input: RefineLoreDraftInput) => `Sei l'Archivista Esperto di Dungeons & Dragons 5e. Rielabora, correggi o arricchisci la bozza di dossier in italiano seguendo esattamente le istruzioni del Dungeon Master.
 
-COMANDO / ISTRUZIONE DEL DUNGEON MASTER:
-"${input.instruction}"
+**BOZZA ATTUALE:**
+- **Titolo:** ${input.title}
+- **Categoria:** ${input.category}
+- **Sottotitolo:** ${input.subtitle || '(nessuno)'}
+- **Tag:** ${input.tags || '(nessuno)'}
+${input.sourceUrl ? `- **Fonte URL:** ${input.sourceUrl}\n` : ''}
+**CONTENUTO:**
+${input.content || '(Bozza vuota)'}
 
-Esegui il comando del DM: aggiorna e amplia il testo, il titolo, il sommarietto e i tag se necessario, mantenendo la massima aderenza alle fonti ufficiali di D&D 5e senza MAI inventare dati non canonici.`;
+**COMANDO DEL DM:**
+${input.instruction}
 
-  const response = await safeGenerateContent(genAi, {
-    model: DEFAULT_FLASH_MODEL,
-    contents: prompt,
-    config: {
-      systemInstruction: input.systemOverride || STRICT_CANON_SYSTEM_PROMPT,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          title: { type: Type.STRING, description: 'Titolo del dossier aggiornato' },
-          category: { 
-            type: Type.STRING, 
-            enum: ['citta', 'storia', 'personaggio', 'fazione', 'generale'], 
-            description: 'Categoria del dossier' 
-          },
-          subtitle: { type: Type.STRING, description: 'Sottotitolo descrittivo' },
-          content: { type: Type.STRING, description: 'Contenuto completo aggiornato ed espanso in Markdown' },
-          tags: { type: Type.STRING, description: 'Tag separati da virgola' },
-        },
-        required: ['title', 'category', 'subtitle', 'content', 'tags'],
-      }
-    }
-  });
+Restituisci un JSON con "title", "category" ("citta" | "storia" | "personaggio" | "fazione" | "generale"), "subtitle", "content", "tags".`,
+});
 
-  const responseText = response.text;
-  if (!responseText) {
-    throw new Error("Nessuna risposta ricevuta per l'elaborazione del comando.");
-  }
-
-  try {
-    const parsed = JSON.parse(responseText) as RefineLoreDraftOutput;
-    return parsed;
-  } catch (parseErr) {
-    const cleanJson = responseText.replace(/^```json\s*/i, '').replace(/\s*```$/, '').trim();
-    return JSON.parse(cleanJson) as RefineLoreDraftOutput;
-  }
+export async function refineLoreDraft(
+  input: RefineLoreDraftInput
+): Promise<RefineLoreDraftOutput> {
+  const normalizedInput: RefineLoreDraftInput = {
+    ...input,
+    selectedModel: input.selectedModel || input.model,
+  };
+  const { output } = await refineLoreDraftPrompt(normalizedInput);
+  return {
+    title: formatTitleOrTag(output?.title || input.title),
+    category: normalizeCategory(output?.category || input.category),
+    subtitle: formatTitleOrTag(output?.subtitle ?? input.subtitle ?? ''),
+    content: formatNarrativeText(output?.content || input.content),
+    tags: formatTitleOrTag(output?.tags ?? input.tags ?? ''),
+  };
 }
-
-

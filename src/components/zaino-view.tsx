@@ -26,6 +26,8 @@ import {
   Pencil,
   Zap,
   Sword,
+  Swords,
+  Scale,
   Lock,
   X,
   Check,
@@ -37,6 +39,13 @@ import { useLiveSession } from '@/lib/live-sync/live-session-context';
 import { pcMatchesPolicy } from '@/lib/live-sync/payload-filter';
 import { isPlayerMode, isViewBlockedInPlayerMode } from '@/lib/pin-storage';
 import { cn } from '@/lib/utils';
+import {
+  WEAPON_MASTERY_OPTIONS,
+  formatWeightKg,
+  getWeaponMasteryInfo,
+  parseWeightKg,
+  resolveItemWeightKg,
+} from '@/lib/weapon-utils';
 
 type StarterKitDraftRow = {
   tempId: string;
@@ -46,6 +55,7 @@ type StarterKitDraftRow = {
   quantity: number;
   damage: string;
   charges: string;
+  weight?: string;
   description: string;
 };
 
@@ -57,6 +67,7 @@ const DEFAULT_STARTER_KIT_DRAFT: Omit<StarterKitDraftRow, 'tempId'>[] = [
     quantity: 1,
     damage: '',
     charges: '',
+    weight: '2,5 kg',
     description: 'Zaino robusto per equipaggiamento da viaggio',
   },
   {
@@ -66,6 +77,7 @@ const DEFAULT_STARTER_KIT_DRAFT: Omit<StarterKitDraftRow, 'tempId'>[] = [
     quantity: 20,
     damage: '',
     charges: '',
+    weight: '0,05 kg',
     description: 'Faretra standard da 20 frecce',
   },
   {
@@ -75,6 +87,7 @@ const DEFAULT_STARTER_KIT_DRAFT: Omit<StarterKitDraftRow, 'tempId'>[] = [
     quantity: 5,
     damage: '',
     charges: '',
+    weight: '0,5 kg',
     description: 'Forniscono luce intensa per 1 ora ciascuna',
   },
   {
@@ -84,6 +97,7 @@ const DEFAULT_STARTER_KIT_DRAFT: Omit<StarterKitDraftRow, 'tempId'>[] = [
     quantity: 10,
     damage: '',
     charges: '',
+    weight: '1 kg',
     description: 'Cibo secco conservato per lunghe traversate',
   },
   {
@@ -93,6 +107,7 @@ const DEFAULT_STARTER_KIT_DRAFT: Omit<StarterKitDraftRow, 'tempId'>[] = [
     quantity: 1,
     damage: '',
     charges: '',
+    weight: '5 kg',
     description: 'Corda resistente multiuso',
   },
   {
@@ -102,6 +117,7 @@ const DEFAULT_STARTER_KIT_DRAFT: Omit<StarterKitDraftRow, 'tempId'>[] = [
     quantity: 1,
     damage: '',
     charges: '1 uso',
+    weight: '0,25 kg',
     description: 'Recupera 2d4+2 PF quando bevuta',
   },
 ];
@@ -136,6 +152,8 @@ type CatalogSearchEntry = {
   category: 'weapon' | 'armor' | 'consumable' | 'magic' | 'gear';
   damage: string;
   charges: string;
+  weight: string;
+  mastery: string;
   description: string;
   properties: string;
   imageUrl?: string | null;
@@ -222,6 +240,7 @@ function mapCatalogItemToEntry(item: any, section: 'armory' | 'objects', idx: nu
     description = [
       item.damage ? `Danno: ${item.damage}` : null,
       item.properties && item.properties !== '—' ? `Proprietà: ${item.properties}` : null,
+      item.mastery ? `Padronanza 5e: ${item.mastery}` : null,
       item.weight ? `Peso: ${item.weight}` : null,
       item.cost ? `Valore: ${item.cost}` : null,
     ]
@@ -238,6 +257,8 @@ function mapCatalogItemToEntry(item: any, section: 'armory' | 'objects', idx: nu
     category,
     damage,
     charges,
+    weight: String(item?.weight || ''),
+    mastery: String(item?.mastery || ''),
     description,
     properties: String(item?.properties || item?.attunement || ''),
     imageUrl: item?.imageUrl || null,
@@ -343,6 +364,8 @@ export function ZainoView({
   const [newItemQty, setNewItemQty] = useState(1);
   const [newItemDamage, setNewItemDamage] = useState('');
   const [newItemCharges, setNewItemCharges] = useState('');
+  const [newItemWeight, setNewItemWeight] = useState('');
+  const [newItemMastery, setNewItemMastery] = useState('');
   const [newItemDesc, setNewItemDesc] = useState('');
   const [newItemRarity, setNewItemRarity] = useState<string | null>(null);
   const [newItemProperties, setNewItemProperties] = useState<string | null>(null);
@@ -416,6 +439,8 @@ export function ZainoView({
     setNewItemQty(1);
     setNewItemDamage('');
     setNewItemCharges('');
+    setNewItemWeight('');
+    setNewItemMastery('');
     setNewItemDesc('');
     setNewItemRarity(null);
     setNewItemProperties(null);
@@ -440,6 +465,8 @@ export function ZainoView({
     setNewItemQty(item.quantity ?? 1);
     setNewItemDamage(item.damage || '');
     setNewItemCharges(item.charges || '');
+    setNewItemWeight(item.weight || '');
+    setNewItemMastery(item.mastery || '');
     setNewItemDesc(item.description || '');
     setNewItemRarity(item.rarity || null);
     setNewItemProperties(item.properties || null);
@@ -454,6 +481,8 @@ export function ZainoView({
     setNewItemCategory(entry.category);
     setNewItemDamage(entry.damage);
     setNewItemCharges(entry.charges);
+    setNewItemWeight(entry.weight || '');
+    setNewItemMastery(entry.mastery || '');
     setNewItemDesc(entry.description);
     setNewItemRarity(entry.rarity || null);
     setNewItemProperties(entry.properties || null);
@@ -475,6 +504,8 @@ export function ZainoView({
         quantity: Math.max(0, Number(newItemQty) || 0),
         damage: newItemDamage.trim() || null,
         charges: newItemCharges.trim() || null,
+        weight: newItemWeight.trim() || null,
+        mastery: newItemMastery.trim() || null,
         description: newItemDesc.trim() || null,
         rarity: newItemRarity,
         properties: newItemProperties,
@@ -578,6 +609,7 @@ export function ZainoView({
         quantity: Math.max(1, Number(r.quantity) || 1),
         damage: r.damage.trim() || null,
         charges: r.charges.trim() || null,
+        weight: r.weight?.trim() || null,
         description: r.description.trim() || null,
       }));
     if (chosen.length === 0) {
@@ -616,6 +648,15 @@ export function ZainoView({
       return true;
     });
   }, [items, categoryFilter, searchQuery]);
+
+  const totalBackpackWeightKg = useMemo(() => {
+    const catalog = { allWeapons: weapons, allArmor: armor, magicWeapons, magicArmor, allItems };
+    return items.reduce((acc, item) => {
+      const qty = Math.max(0, Number(item.quantity ?? 1));
+      const unitKg = resolveItemWeightKg(item.name, item.weight, catalog);
+      return acc + unitKg * qty;
+    }, 0);
+  }, [items, weapons, armor, magicWeapons, magicArmor, allItems]);
 
   const isMaster = !playerMode && !isClientConnected;
   const canSearchArmory = isMaster || armoryAllowed;
@@ -789,14 +830,20 @@ export function ZainoView({
                   </div>
                 </div>
 
-                <div className="relative w-full md:w-64">
-                  <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Cerca nello zaino..."
-                    className="pl-8 h-8 text-xs"
-                  />
+                <div className="flex items-center gap-2.5 flex-wrap w-full md:w-auto justify-end">
+                  <Badge variant="outline" className="h-8 px-2.5 font-mono text-xs gap-1.5 border-amber-500/40 bg-amber-950/20 text-amber-200 shrink-0">
+                    <Scale className="h-3.5 w-3.5 text-amber-400" />
+                    Peso Zaino: {formatWeightKg(totalBackpackWeightKg)}
+                  </Badge>
+                  <div className="relative w-full md:w-64">
+                    <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Cerca nello zaino..."
+                      className="pl-8 h-8 text-xs"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -891,6 +938,33 @@ export function ZainoView({
                               {item.charges}
                             </Badge>
                           )}
+                          {getWeaponMasteryInfo(item.mastery) && (
+                            <Badge variant="outline" className="text-[9px] py-0 px-1.5 border-emerald-500/40 text-emerald-300 gap-1">
+                              <Swords className="h-2.5 w-2.5" />
+                              {getWeaponMasteryInfo(item.mastery)!.label}
+                            </Badge>
+                          )}
+                          {(() => {
+                            const unitKg = resolveItemWeightKg(item.name, item.weight, {
+                              allWeapons: weapons,
+                              allArmor: armor,
+                              magicWeapons,
+                              magicArmor,
+                              allItems,
+                            });
+                            if (unitKg <= 0 && !item.weight) return null;
+                            const totalKg = unitKg * Math.max(0, Number(item.quantity ?? 1));
+                            return (
+                              <Badge variant="outline" className="text-[9px] font-mono py-0 px-1.5 border-stone-600 text-stone-300 gap-1">
+                                <Scale className="h-2.5 w-2.5" />
+                                {item.quantity > 1 && unitKg > 0
+                                  ? `${formatWeightKg(totalKg)} (${formatWeightKg(unitKg)} cad.)`
+                                  : unitKg > 0
+                                    ? formatWeightKg(unitKg)
+                                    : item.weight}
+                              </Badge>
+                            );
+                          })()}
                         </div>
                         {item.description && (
                           <p className="text-xs text-muted-foreground mt-2 line-clamp-3 leading-relaxed italic">
@@ -1087,6 +1161,8 @@ export function ZainoView({
                             <div className="text-[10px] text-muted-foreground truncate">
                               {entry.typeLabel}
                               {entry.damage ? ` • ${entry.damage}` : ''}
+                              {entry.mastery ? ` • Padronanza: ${entry.mastery}` : ''}
+                              {entry.weight ? ` • ${entry.weight}` : ''}
                               {entry.rarity && entry.rarity !== 'Comune' ? ` • ${entry.rarity}` : ''}
                             </div>
                           </div>
@@ -1169,6 +1245,32 @@ export function ZainoView({
                   placeholder="es. 3 cariche"
                   className="w-full min-w-0"
                 />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
+              <div className="space-y-1 min-w-0">
+                <label className="text-xs font-bold uppercase">Peso unitario (Kg)</label>
+                <Input
+                  value={newItemWeight}
+                  onChange={(e) => setNewItemWeight(e.target.value)}
+                  placeholder="es. 0,5 kg"
+                  className="w-full min-w-0"
+                />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <label className="text-xs font-bold uppercase">Padronanza 5e (Armi)</label>
+                <select
+                  value={newItemMastery}
+                  onChange={(e) => setNewItemMastery(e.target.value)}
+                  className="w-full min-w-0 border rounded-md p-2 text-xs bg-background truncate"
+                >
+                  <option value="">Nessuna</option>
+                  {WEAPON_MASTERY_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.label}>
+                      {opt.label} ({opt.englishName})
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
             <div className="space-y-1 min-w-0">

@@ -38,6 +38,15 @@ export interface MasterServerSyncResult {
   recordsUpdated: number;
   summary: string;
   error?: string;
+  cloudflareAuthRequired?: boolean;
+  cloudflareAuthUrl?: string;
+}
+
+function buildSyncAuthHeaders(syncToken: string): Record<string, string> {
+  return {
+    'X-Sync-Token': syncToken,
+    Authorization: `Bearer ${syncToken}`,
+  };
 }
 
 const SYNC_CONFIG_STORAGE_KEY = 'dnd_master_server_sync_v1';
@@ -209,6 +218,8 @@ export async function resolveDualServerEndpoint(
   activeEndpoint: 'local' | 'external';
   probeStatus?: any;
   error?: string;
+  cloudflareAuthRequired?: boolean;
+  cloudflareAuthUrl?: string;
 }> {
   const localUrl = normalizeServerBaseUrl(candidates.localUrl || '');
   const externalUrl = normalizeServerBaseUrl(candidates.externalUrl || '');
@@ -244,7 +255,7 @@ export async function resolveDualServerEndpoint(
     options?.probePath ||
     (options?.syncToken ? '/api/sync?action=status' : '/api/bootstrap');
   const headers: Record<string, string> = options?.syncToken
-    ? { 'X-Sync-Token': options.syncToken }
+    ? buildSyncAuthHeaders(options.syncToken)
     : {};
 
   // Prova prima il primo endpoint (LAN locale) con timeout rapido
@@ -280,10 +291,25 @@ export async function resolveDualServerEndpoint(
       };
     }
     if (i === ordered.length - 1) {
+      const cfSource = altRes.cloudflareAuthRequired
+        ? altRes
+        : primaryRes.cloudflareAuthRequired
+          ? primaryRes
+          : null;
       return {
         url: alt.url,
         activeEndpoint: alt.kind,
-        error: altRes.error || primaryRes.error || 'Server non raggiungibile né in LAN né su Proxy (HTTPS).',
+        error:
+          cfSource?.error ||
+          altRes.error ||
+          primaryRes.error ||
+          'Server non raggiungibile né in LAN né su Proxy (HTTPS).',
+        ...(cfSource
+          ? {
+              cloudflareAuthRequired: true,
+              cloudflareAuthUrl: cfSource.cloudflareAuthUrl || alt.url,
+            }
+          : {}),
       };
     }
   }
@@ -292,6 +318,12 @@ export async function resolveDualServerEndpoint(
     url: primary.url,
     activeEndpoint: primary.kind,
     error: primaryRes.error || 'Server non raggiungibile.',
+    ...(primaryRes.cloudflareAuthRequired
+      ? {
+          cloudflareAuthRequired: true,
+          cloudflareAuthUrl: primaryRes.cloudflareAuthUrl || primary.url,
+        }
+      : {}),
   };
 }
 
@@ -306,6 +338,8 @@ export async function testMasterServerSyncConnection(
   serverTime?: string;
   campaigns?: Array<{ id: string; name: string; setting: string; updatedAt: string }>;
   assetsCount?: number;
+  cloudflareAuthRequired?: boolean;
+  cloudflareAuthUrl?: string;
 }> {
   const syncToken = (rawToken || '').trim();
   if (!syncToken) {
@@ -325,6 +359,12 @@ export async function testMasterServerSyncConnection(
       usedUrl: resolved.url,
       activeEndpoint: resolved.activeEndpoint,
       error: resolved.error || 'Connessione o token non validi.',
+      ...(resolved.cloudflareAuthRequired
+        ? {
+            cloudflareAuthRequired: true,
+            cloudflareAuthUrl: resolved.cloudflareAuthUrl || resolved.url,
+          }
+        : {}),
     };
   }
 
@@ -341,7 +381,7 @@ export async function testMasterServerSyncConnection(
 
   const res = await platformHttpJson<any>(`${resolved.url}/api/sync?action=status`, {
     method: 'GET',
-    headers: { 'X-Sync-Token': syncToken },
+    headers: buildSyncAuthHeaders(syncToken),
     timeoutMs: 12000,
   });
 
@@ -351,6 +391,12 @@ export async function testMasterServerSyncConnection(
       usedUrl: resolved.url,
       activeEndpoint: resolved.activeEndpoint,
       error: res.error || res.data?.error || 'Connessione o token non validi.',
+      ...(res.cloudflareAuthRequired
+        ? {
+            cloudflareAuthRequired: true,
+            cloudflareAuthUrl: res.cloudflareAuthUrl || resolved.url,
+          }
+        : {}),
     };
   }
 
@@ -416,11 +462,17 @@ export async function syncMasterWithServer(
         recordsUpdated: 0,
         summary: endpoint.error || 'Server non raggiungibile né su LAN né su Proxy (HTTPS).',
         error: endpoint.error || 'Server non raggiungibile.',
+        ...(endpoint.cloudflareAuthRequired
+          ? {
+              cloudflareAuthRequired: true,
+              cloudflareAuthUrl: endpoint.cloudflareAuthUrl || endpoint.url,
+            }
+          : {}),
       };
     }
 
     const baseUrl = endpoint.url;
-    const authHeaders = { 'X-Sync-Token': syncToken };
+    const authHeaders = buildSyncAuthHeaders(syncToken);
     let assetsUploaded = 0;
     let assetsDownloaded = 0;
     let recordsInserted = 0;
@@ -449,6 +501,12 @@ export async function syncMasterWithServer(
             recordsUpdated: 0,
             summary: statusRes.error || statusRes.data?.error || 'Server non raggiungibile.',
             error: statusRes.error || statusRes.data?.error || 'Server non raggiungibile.',
+            ...(statusRes.cloudflareAuthRequired
+              ? {
+                  cloudflareAuthRequired: true,
+                  cloudflareAuthUrl: statusRes.cloudflareAuthUrl || baseUrl,
+                }
+              : {}),
           };
         }
         statusData = statusRes.data;

@@ -1,4 +1,4 @@
-import { z } from 'genkit';
+import { z } from 'zod';
 
 export const GenerateNextSessionInputSchema = z.object({
   campaignName: z.string().optional().default('Campagna D&D').describe('Il nome della campagna D&D.'),

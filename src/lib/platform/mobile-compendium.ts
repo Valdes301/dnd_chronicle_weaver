@@ -205,6 +205,8 @@ export function getMobileResolvedCompendia(params: {
     description: i.description ?? '',
     cost: i.cost ?? 'N/D',
     damage: i.damage ?? '',
+    weight: i.weight ?? '',
+    mastery: i.mastery ?? '',
     techType: i.techType ?? 'damage',
     imageUrl: i.imageUrl || '',
     source: 'created' as const,

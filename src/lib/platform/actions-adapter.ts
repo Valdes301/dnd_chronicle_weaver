@@ -169,38 +169,45 @@ export async function deletePlayerCharacterAdapter(id: string) {
   return postPlatformAction('/api/compendium', { action: 'deletePlayerCharacter', id });
 }
 
+function notifyCompendiumUpdated<T extends { success?: boolean }>(res: T): T {
+  if (typeof window !== 'undefined' && res?.success) {
+    window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+  }
+  return res;
+}
+
 export async function saveSkillAdapter(skill: any) {
-  return postPlatformAction('/api/compendium', { action: 'saveSkill', skill });
+  return notifyCompendiumUpdated(await postPlatformAction('/api/compendium', { action: 'saveSkill', skill }));
 }
 
 export async function deleteSkillAdapter(id: string) {
-  return postPlatformAction('/api/compendium', { action: 'deleteSkill', id });
+  return notifyCompendiumUpdated(await postPlatformAction('/api/compendium', { action: 'deleteSkill', id }));
 }
 
 export async function toggleItemPossessionAdapter(campaignId: string, itemName: string) {
-  return postPlatformAction('/api/compendium', { action: 'toggleItemPossession', campaignId, itemName });
+  return notifyCompendiumUpdated(await postPlatformAction('/api/compendium', { action: 'toggleItemPossession', campaignId, itemName }));
 }
 
 export async function saveMagicItemAdapter(item: any) {
-  return postPlatformAction('/api/compendium', { action: 'saveMagicItem', item });
+  return notifyCompendiumUpdated(await postPlatformAction('/api/compendium', { action: 'saveMagicItem', item }));
 }
 
 export async function deleteMagicItemAdapter(id: string) {
-  return postPlatformAction('/api/compendium', { action: 'deleteMagicItem', id });
+  return notifyCompendiumUpdated(await postPlatformAction('/api/compendium', { action: 'deleteMagicItem', id }));
 }
 
 export async function saveMonsterAdapter(monster: any) {
-  return postPlatformAction('/api/compendium', { action: 'saveMonster', monster });
+  return notifyCompendiumUpdated(await postPlatformAction('/api/compendium', { action: 'saveMonster', monster }));
 }
 
 export async function deleteMonsterAdapter(idOrName: string, name?: string, campaignId?: string) {
-  return postPlatformAction('/api/compendium', { action: 'deleteMonster', idOrName, name, campaignId });
+  return notifyCompendiumUpdated(await postPlatformAction('/api/compendium', { action: 'deleteMonster', idOrName, name, campaignId }));
 }
 
 export async function saveSpellAdapter(spell: any) {
-  return postPlatformAction('/api/compendium', { action: 'saveSpell', spell });
+  return notifyCompendiumUpdated(await postPlatformAction('/api/compendium', { action: 'saveSpell', spell }));
 }
 
 export async function deleteSpellAdapter(id: string) {
-  return postPlatformAction('/api/compendium', { action: 'deleteSpell', id });
+  return notifyCompendiumUpdated(await postPlatformAction('/api/compendium', { action: 'deleteSpell', id }));
 }

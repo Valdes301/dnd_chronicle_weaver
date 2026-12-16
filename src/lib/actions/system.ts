@@ -1221,7 +1221,16 @@ export async function unlockDeviceToMasterAction(deviceId: string, secret?: stri
         }
 
         const now = new Date().toISOString();
-        db.prepare("UPDATE Device SET mode = 'master', is_blocked = 0, last_active = ? WHERE id = ?").run(now, deviceId);
+        const existingDev = db.prepare("SELECT id FROM Device WHERE id = ?").get(deviceId) as { id: string } | undefined;
+        if (existingDev) {
+            db.prepare("UPDATE Device SET mode = 'master', is_blocked = 0, last_active = ? WHERE id = ?").run(now, deviceId);
+        } else {
+            const latestCamp = db.prepare("SELECT id FROM Campaign WHERE id != 'system' ORDER BY updatedAt DESC LIMIT 1").get() as { id: string } | undefined;
+            db.prepare(`
+                INSERT INTO Device (id, name, mode, blocked_views, blocked_npcs, blocked_locations, is_blocked, last_active, campaignId, use_custom_views)
+                VALUES (?, 'Master', 'master', '[]', '[]', '[]', 0, ?, ?, 0)
+            `).run(deviceId, now, latestCamp?.id || null);
+        }
         return actionResponse({ success: true });
     } catch (e: any) {
         console.error("Errore in unlockDeviceToMasterAction:", e);
@@ -1412,6 +1421,8 @@ export async function consolidateAllDataToDbAction() {
                         description: i.description || '',
                         cost: i.cost || 'N/D',
                         damage: i.damage || '',
+                        weight: i.weight || '',
+                        mastery: i.mastery || '',
                         techtype: i.techType || 'none',
                         imageurl: i.imageUrl || null,
                         campaignid: campaignId,
@@ -1757,11 +1768,28 @@ export async function reorderModelsAction(orderedIds: string[]) {
     }
 }
 
+async function resolveRequestOriginForNetwork(): Promise<string> {
+    try {
+        const { headers } = await import('next/headers');
+        const hdrs = await headers();
+        const host = (hdrs.get('x-forwarded-host') || hdrs.get('host') || '').split(',')[0].trim();
+        if (!host) return '';
+        const protoRaw = (hdrs.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+        const proto = protoRaw === 'https' || protoRaw === 'http'
+            ? protoRaw
+            : (/^(\d{1,3}\.|localhost|127\.|.*\.local)/i.test(host) ? 'http' : 'https');
+        return `${proto}://${host}`;
+    } catch {
+        return '';
+    }
+}
+
 export async function getSyncPairingInfoAction() {
     'use server';
     try {
         const token = getOrCreateSyncSecret();
-        const endpoints = getServerEndpointConfig();
+        const requestOrigin = await resolveRequestOriginForNetwork();
+        const endpoints = getServerEndpointConfig(requestOrigin);
         return actionResponse({
             token,
             syncToken: token,
@@ -1785,7 +1813,8 @@ export async function regenerateSyncTokenAction() {
 export async function getServerNetworkConfigAction() {
     'use server';
     try {
-        return actionResponse(getServerEndpointConfig());
+        const requestOrigin = await resolveRequestOriginForNetwork();
+        return actionResponse(getServerEndpointConfig(requestOrigin));
     } catch (e: any) {
         return actionResponse(null, e?.message || 'Errore lettura configurazione rete server.');
     }
@@ -1794,7 +1823,8 @@ export async function getServerNetworkConfigAction() {
 export async function saveServerNetworkConfigAction(localUrl: string, externalUrl: string) {
     'use server';
     try {
-        const updated = saveServerEndpointConfig(localUrl, externalUrl);
+        const requestOrigin = await resolveRequestOriginForNetwork();
+        const updated = saveServerEndpointConfig(localUrl, externalUrl, requestOrigin);
         return actionResponse(updated);
     } catch (e: any) {
         return actionResponse(null, e?.message || 'Errore salvataggio indirizzi server.');

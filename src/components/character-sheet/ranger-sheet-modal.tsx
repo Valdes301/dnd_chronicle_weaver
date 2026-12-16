@@ -228,9 +228,12 @@ export function RangerSheetModal({
   }, []);
 
   const persistBackpackPatch = useCallback(
-    async (targetItem: CharacterBackpackItem, patch: { quantity?: number; charges?: string | null }) => {
-      const updatedItem: CharacterBackpackItem = {
+    async (targetItem: CharacterBackpackItem, patch: { quantity?: number; charges?: string | number | null }) => {
+      const updatedItem = {
         ...targetItem,
+        campaignId: targetItem.campaignId || campaignId,
+        characterId: targetItem.characterId || character.id || '',
+        name: targetItem.name || 'Oggetto',
         ...(typeof patch.quantity === 'number' ? { quantity: Math.max(0, patch.quantity) } : {}),
         ...(patch.charges !== undefined ? { charges: patch.charges } : {}),
       };
@@ -247,7 +250,7 @@ export function RangerSheetModal({
         console.error('Errore sync scheda -> zaino:', e);
       }
     },
-    [isClientConnected, upsertBackpackItemToMaster]
+    [isClientConnected, upsertBackpackItemToMaster, campaignId, character.id]
   );
 
   const findLinkedZainoItem = useCallback((backpackItemId?: string, name?: string): CharacterBackpackItem | undefined => {
@@ -1918,11 +1921,11 @@ export function RangerSheetModal({
                               className="w-14 text-center bg-white border border-stone-300 py-0.5 text-black"
                               placeholder="Cariche"
                             />
-                            {c.charges && /\d+/.test(c.charges) && (
+                            {c.charges && /\d+/.test(String(c.charges)) && (
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const nextCharges = decrementChargeString(c.charges);
+                                  const nextCharges = decrementChargeString(String(c.charges));
                                   const list = [...data.consumables];
                                   list[idx].charges = nextCharges;
                                   updateField('consumables', list);

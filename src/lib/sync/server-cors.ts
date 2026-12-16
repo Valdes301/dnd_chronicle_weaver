@@ -70,9 +70,10 @@ export function buildCorsHeaders(
   const allowedOrigin = resolveAllowedCorsOrigin(req);
   if (allowedOrigin) {
     headers['Access-Control-Allow-Origin'] = allowedOrigin;
+    headers['Access-Control-Allow-Credentials'] = 'true';
     headers['Access-Control-Allow-Methods'] = methods;
     headers['Access-Control-Allow-Headers'] =
-      'Content-Type, Authorization, X-Sync-Token, X-Device-Id';
+      'Content-Type, Authorization, X-Sync-Token, X-Device-Id, CF-Access-Client-Id, CF-Access-Client-Secret';
     headers['Access-Control-Max-Age'] = '3600';
   }
 

@@ -4,8 +4,9 @@ import { useState, useMemo, useEffect, useId, useRef } from 'react';
 import Image from 'next/image';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { ShieldCheck, Swords, PlusCircle, Plus, Trash2, Pencil, ChevronDown, CheckCircle, Filter, ArrowUp, X, Sword, Shield, Heart, Beaker, Zap, Trophy, Sparkles, ImagePlus, Loader2, Package, Truck, Wrench } from 'lucide-react';
+import { ShieldCheck, Swords, PlusCircle, Plus, Trash2, Pencil, ChevronDown, CheckCircle, Filter, ArrowUp, X, Sword, Shield, Heart, Beaker, Zap, Trophy, Sparkles, ImagePlus, Loader2, Package, Truck, Wrench, Scale, Wand2, Dice5 } from 'lucide-react';
 import type { Weapon, Armor, MagicItem, TechType } from '@/lib/types';
+import { WEAPON_MASTERY_OPTIONS, getWeaponMasteryInfo, formatWeightKg, parseWeightKg } from '@/lib/weapon-utils';
 import { Accordion, AccordionContent, AccordionItem } from '@/components/ui/accordion';
 import * as AccordionPrimitive from "@radix-ui/react-accordion";
 import { Badge } from './ui/badge';
@@ -43,6 +44,8 @@ const magicItemSchema = z.object({
   description: z.string().min(1, "La descrizione è obbligatoria."),
   cost: z.string().optional(),
   damage: z.string().optional().nullable(),
+  weight: z.string().optional().nullable(),
+  mastery: z.string().optional().nullable(),
   techType: z.enum(['damage', 'defense', 'cure', 'alchemy', 'charges', 'reward', 'none']).optional(),
   imageUrl: z.string().optional().nullable(),
 });
@@ -79,9 +82,11 @@ const TechTypeSelector = ({ value, onChange }: { value?: TechType, onChange: (va
     );
 };
 
-export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { item?: Partial<MagicItem>, campaignId: string, trigger: React.ReactNode, onSave: (data: MagicItemFormData & { campaignId: string }) => void }) {
+export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { item?: Partial<MagicItem>, campaignId: string, trigger: React.ReactNode, onSave: (data: MagicItemFormData & { campaignId: string }) => Promise<any> | void }) {
     const [isOpen, setIsOpen] = useState(false);
     const [isUploading, setIsUploading] = useState(false);
+    const [isCompletingAi, setIsCompletingAi] = useState(false);
+    const [alsoSaveToSystem, setAlsoSaveToSystem] = useState(false);
     const formId = useId();
     const { toast } = useToast();
 
@@ -96,6 +101,8 @@ export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { ite
             description: item?.description ?? '',
             cost: item?.cost ?? '',
             damage: item?.damage ?? '',
+            weight: item?.weight ?? '',
+            mastery: item?.mastery ?? '',
             techType: item?.techType ?? 'damage',
             imageUrl: item?.imageUrl ?? '',
         },
@@ -103,6 +110,7 @@ export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { ite
 
     useEffect(() => {
         if(isOpen) {
+            setAlsoSaveToSystem(false);
             form.reset({
                 id: item?.id,
                 name: item?.name ?? '',
@@ -112,6 +120,8 @@ export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { ite
                 description: item?.description ?? '',
                 cost: item?.cost ?? '',
                 damage: item?.damage ?? '',
+                weight: item?.weight ?? '',
+                mastery: item?.mastery ?? '',
                 techType: item?.techType ?? 'damage',
                 imageUrl: item?.imageUrl ?? '',
             });
@@ -138,8 +148,96 @@ export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { ite
         reader.readAsDataURL(file);
     };
 
+    const handleCompleteMissingWithAi = async () => {
+        const currentValues = form.getValues();
+        if (!currentValues.name?.trim()) {
+            toast({
+                variant: 'destructive',
+                title: 'Nome mancante',
+                description: 'Inserisci almeno il nome dell’oggetto/arma/armatura prima di usare l’IA.',
+            });
+            return;
+        }
+        setIsCompletingAi(true);
+        try {
+            const res = await fetch('/api/ai/generate-equipment', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    mode: 'complete',
+                    item: currentValues,
+                }),
+            });
+            const json = await res.json();
+            if (!res.ok || !json?.success || !json?.data) {
+                throw new Error(json?.error || 'Impossibile completare i dati con l’IA.');
+            }
+            const filled = json.data;
+            const isEmpty = (v?: string | null) => !v || !v.trim() || v.trim() === '—' || v.trim().toLowerCase() === 'n/d';
+
+            if (isEmpty(currentValues.type) && filled.type) form.setValue('type', filled.type, { shouldDirty: true });
+            if (isEmpty(currentValues.rarity) && filled.rarity) form.setValue('rarity', filled.rarity, { shouldDirty: true });
+            if (isEmpty(currentValues.attunement) && filled.attunement) form.setValue('attunement', filled.attunement, { shouldDirty: true });
+            if (isEmpty(currentValues.cost) && filled.cost) form.setValue('cost', filled.cost, { shouldDirty: true });
+            if (isEmpty(currentValues.damage) && filled.damage) form.setValue('damage', filled.damage, { shouldDirty: true });
+            if (isEmpty(currentValues.weight) && filled.weight) form.setValue('weight', filled.weight, { shouldDirty: true });
+            if (isEmpty(currentValues.mastery) && filled.mastery) form.setValue('mastery', filled.mastery, { shouldDirty: true });
+            if ((!currentValues.techType || currentValues.techType === 'none') && filled.techType) {
+                form.setValue('techType', filled.techType, { shouldDirty: true });
+            }
+            if (isEmpty(currentValues.description) && filled.description) {
+                form.setValue('description', filled.description, { shouldDirty: true });
+            }
+
+            toast({
+                title: 'Dati mancanti completati!',
+                description: 'Controlla i campi compilati dall’IA (incluso il peso in Kg) e salva.',
+            });
+        } catch (err: any) {
+            toast({
+                variant: 'destructive',
+                title: 'Errore IA',
+                description: err?.message || 'Errore durante il completamento dei dati.',
+            });
+        } finally {
+            setIsCompletingAi(false);
+        }
+    };
+
     const handleSubmit = async (values: MagicItemFormData) => {
-        await onSave({ ...values, attunement: values.attunement ?? 'No', campaignId });
+        if (alsoSaveToSystem) {
+            const { id: _ignoredId, ...systemValues } = values;
+            const sysRes = await actions.saveMagicItem({
+                ...systemValues,
+                attunement: values.attunement ?? 'No',
+                target: 'system',
+                campaignId: 'system',
+            });
+            if (sysRes && sysRes.success === false) {
+                toast({
+                    variant: 'destructive',
+                    title: 'Errore salvataggio Sistema',
+                    description: sysRes.error || 'Impossibile salvare nel sistema globale.',
+                });
+                return;
+            }
+        }
+        const res: any = await onSave({ ...values, attunement: values.attunement ?? 'No', campaignId });
+        if (res && res.success === false) {
+            toast({
+                variant: 'destructive',
+                title: 'Errore salvataggio',
+                description: res.error || 'Impossibile salvare le modifiche.',
+            });
+            return;
+        }
+        if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+        }
+        toast({
+            title: 'Oggetto salvato!',
+            description: `${values.name} aggiornato nel database e disponibile nella scheda.`,
+        });
         setIsOpen(false);
     };
     
@@ -148,8 +246,24 @@ export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { ite
             <DialogTrigger asChild>{trigger}</DialogTrigger>
             <DialogContent className="grid grid-rows-[auto_1fr_auto] max-h-[92dvh] p-0 sm:max-w-xl overflow-hidden">
                 <DialogHeader className="shrink-0 p-6 pb-4">
-                    <DialogTitle>{item?.id ? 'Modifica Oggetto / Arma / Armatura' : 'Nuovo Oggetto / Arma / Armatura'}</DialogTitle>
-                    <DialogDescription>Inserisci i dettagli e la miniatura del tuo oggetto personalizzato.</DialogDescription>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pr-6">
+                        <div>
+                            <DialogTitle>{item?.id ? 'Modifica Oggetto / Arma / Armatura' : 'Nuovo Oggetto / Arma / Armatura'}</DialogTitle>
+                            <DialogDescription>Inserisci i dettagli e la miniatura del tuo oggetto personalizzato.</DialogDescription>
+                        </div>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={handleCompleteMissingWithAi}
+                            disabled={isCompletingAi}
+                            className="shrink-0 gap-1.5 border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 text-xs"
+                            title="Popola automaticamente peso (Kg), costo, danno/CA, padronanza 5e e descrizione se mancanti"
+                        >
+                            {isCompletingAi ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
+                            Completa dati con IA
+                        </Button>
+                    </div>
                 </DialogHeader>
                 <div className="min-h-0 overflow-y-auto overscroll-contain px-6 border-y" style={{ WebkitOverflowScrolling: 'touch' }}>
                     <Form {...form}>
@@ -174,13 +288,44 @@ export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { ite
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-2 gap-4">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                                 <FormField control={form.control} name="rarity" render={({ field }) => (<FormItem><FormLabel>Rarità</FormLabel><FormControl><Input placeholder="es. Comune, Non comune, Rara..." {...field} /></FormControl><FormMessage /></FormItem>)} />
                                 <FormField control={form.control} name="cost" render={({ field }) => (<FormItem><FormLabel>Costo</FormLabel><FormControl><Input placeholder="es. 500 mo" {...field} value={field.value ?? ''} /></FormControl><FormMessage /></FormItem>)} />
+                                <FormField control={form.control} name="weight" render={({ field }) => (<FormItem><FormLabel>Peso (Kg)</FormLabel><FormControl><Input placeholder="es. 1,5 kg" {...field} value={field.value ?? ''} /></FormControl><FormMessage /></FormItem>)} />
                             </div>
                             
                             <div className="p-4 bg-muted/30 rounded-lg space-y-4 border">
-                                <FormField control={form.control} name="damage" render={({ field }) => (<FormItem><FormLabel>Danno / CA / Cariche</FormLabel><FormControl><Input placeholder="es. 1d8 tagliente, CA +1, 3 cariche..." {...field} value={field.value ?? ''} /></FormControl><FormMessage /></FormItem>)} />
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    <FormField control={form.control} name="damage" render={({ field }) => (<FormItem><FormLabel>Danno / CA / Cariche</FormLabel><FormControl><Input placeholder="es. 1d8 tagliente, CA +1, 3 cariche..." {...field} value={field.value ?? ''} /></FormControl><FormMessage /></FormItem>)} />
+                                    <FormField control={form.control} name="mastery" render={({ field }) => {
+                                        const selectedInfo = getWeaponMasteryInfo(field.value);
+                                        return (
+                                            <FormItem>
+                                                <FormLabel>Padronanza Arma (5e 2024)</FormLabel>
+                                                <FormControl>
+                                                    <select
+                                                        value={field.value ?? ''}
+                                                        onChange={(e) => field.onChange(e.target.value)}
+                                                        className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                                                    >
+                                                        <option value="">Nessuna / Non applicabile</option>
+                                                        {WEAPON_MASTERY_OPTIONS.map((opt) => (
+                                                            <option key={opt.id} value={opt.label}>
+                                                                {opt.label} ({opt.englishName})
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                </FormControl>
+                                                {selectedInfo && (
+                                                    <p className="text-[11px] text-emerald-400/90 leading-snug pt-0.5">
+                                                        {selectedInfo.shortEffect}
+                                                    </p>
+                                                )}
+                                                <FormMessage />
+                                            </FormItem>
+                                        );
+                                    }} />
+                                </div>
                                 
                                 <FormField control={form.control} name="techType" render={({ field }) => (
                                     <FormItem>
@@ -195,12 +340,255 @@ export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { ite
 
                             <FormField control={form.control} name="attunement" render={({ field }) => (<FormItem><FormLabel>Sintonia</FormLabel><FormControl><Input placeholder="es. Sì, No, Sì (da un mago)..." {...field} value={field.value ?? ''} /></FormControl><FormMessage /></FormItem>)} />
                             <FormField control={form.control} name="description" render={({ field }) => (<FormItem><FormLabel>Descrizione</FormLabel><FormControl><Textarea className="min-h-[120px]" {...field} /></FormControl><FormMessage /></FormItem>)} />
+                            <div className="flex items-center space-x-2 pt-1">
+                                <Switch id={`${formId}-sys`} checked={alsoSaveToSystem} onCheckedChange={setAlsoSaveToSystem} />
+                                <Label htmlFor={`${formId}-sys`} className="text-xs text-muted-foreground cursor-pointer">
+                                    Salva anche nel Sistema globale (disponibile in tutte le campagne)
+                                </Label>
+                            </div>
                         </form>
                     </Form>
                 </div>
                 <DialogFooter className="shrink-0 p-6 pt-4">
                     <Button type="button" variant="ghost" onClick={() => setIsOpen(false)}>Annulla</Button>
                     <Button type="submit" form={formId} disabled={form.formState.isSubmitting}>{form.formState.isSubmitting ? 'Salvataggio...' : 'Salva'}</Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+function AiEquipmentGeneratorDialog({
+    campaignId,
+    sectionMode,
+    onSaveItem,
+}: {
+    campaignId: string;
+    sectionMode: 'armory' | 'magic' | 'all';
+    onSaveItem: (data: Partial<MagicItem> & { campaignId: string }) => Promise<any> | void;
+}) {
+    const [isOpen, setIsOpen] = useState(false);
+    const [prompt, setPrompt] = useState('');
+    const [categoryHint, setCategoryHint] = useState<'random' | 'weapon' | 'armor' | 'item'>(
+        sectionMode === 'armory' ? 'weapon' : sectionMode === 'magic' ? 'item' : 'random'
+    );
+    const [isGenerating, setIsGenerating] = useState(false);
+    const [generatedPreview, setGeneratedPreview] = useState<Partial<MagicItem> | null>(null);
+    const [saveToSystemToo, setSaveToSystemToo] = useState(false);
+    const { toast } = useToast();
+
+    useEffect(() => {
+        if (isOpen) {
+            setCategoryHint(sectionMode === 'armory' ? 'weapon' : sectionMode === 'magic' ? 'item' : 'random');
+        }
+    }, [isOpen, sectionMode]);
+
+    const runGenerate = async (forceRandom = false) => {
+        setIsGenerating(true);
+        try {
+            const res = await fetch('/api/ai/generate-equipment', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    mode: 'generate',
+                    prompt: forceRandom ? '' : prompt.trim(),
+                    categoryHint: forceRandom ? 'random' : categoryHint,
+                    sectionMode,
+                }),
+            });
+            const json = await res.json();
+            if (!res.ok || !json?.success || !json?.data) {
+                throw new Error(json?.error || 'Impossibile generare l’equipaggiamento con l’IA.');
+            }
+            setGeneratedPreview(json.data);
+        } catch (err: any) {
+            toast({
+                variant: 'destructive',
+                title: 'Errore generazione IA',
+                description: err?.message || 'Controlla la configurazione della chiave Gemini nella sezione Impostazioni.',
+            });
+        } finally {
+            setIsGenerating(false);
+        }
+    };
+
+    const handleConfirmSave = async () => {
+        if (!generatedPreview?.name) return;
+        if (saveToSystemToo) {
+            const { id: _ignoredId, ...sysPreview } = generatedPreview;
+            const sysRes = await actions.saveMagicItem({
+                ...sysPreview,
+                target: 'system',
+                campaignId: 'system',
+                source: 'created',
+            });
+            if (sysRes && sysRes.success === false) {
+                toast({
+                    variant: 'destructive',
+                    title: 'Errore salvataggio Sistema',
+                    description: sysRes.error || 'Impossibile salvare nel sistema globale.',
+                });
+                return;
+            }
+        }
+        const res: any = await onSaveItem({
+            ...generatedPreview,
+            campaignId,
+            source: 'created',
+        });
+        if (res && res.success === false) {
+            toast({
+                variant: 'destructive',
+                title: 'Errore salvataggio',
+                description: res.error || 'Impossibile salvare l’oggetto generato.',
+            });
+            return;
+        }
+        if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+        }
+        toast({
+            title: 'Equipaggiamento creato!',
+            description: `${generatedPreview.name} aggiunto al database.`,
+        });
+        setGeneratedPreview(null);
+        setPrompt('');
+        setIsOpen(false);
+    };
+
+    return (
+        <Dialog open={isOpen} onOpenChange={setIsOpen}>
+            <DialogTrigger asChild>
+                <Button
+                    type="button"
+                    variant="outline"
+                    className="shrink-0 gap-1.5 border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+                    title="Crea un’arma, armatura o oggetto con l’IA (prompt o casuale)"
+                >
+                    <Sparkles className="h-4 w-4" />
+                    <span className="hidden sm:inline text-xs font-bold uppercase">Crea con IA</span>
+                </Button>
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-lg max-h-[90dvh] overflow-y-auto">
+                <DialogHeader>
+                    <DialogTitle className="flex items-center gap-2">
+                        <Sparkles className="h-5 w-5 text-amber-400" />
+                        Genera Arma, Armatura o Oggetto con IA
+                    </DialogTitle>
+                    <DialogDescription>
+                        Descrivi ciò che vuoi creare oppure lascia vuoto per una generazione casuale bilanciata 5e (2024) con peso in Kg e Padronanza.
+                    </DialogDescription>
+                </DialogHeader>
+
+                <div className="space-y-4 py-2">
+                    <div className="space-y-1.5">
+                        <Label className="text-xs font-bold uppercase">Categoria</Label>
+                        <div className="flex flex-wrap gap-1.5">
+                            {[
+                                { id: 'random', label: 'Casuale' },
+                                { id: 'weapon', label: 'Arma' },
+                                { id: 'armor', label: 'Armatura / Scudo' },
+                                { id: 'item', label: 'Oggetto / Pozione' },
+                            ].map((opt) => (
+                                <Button
+                                    key={opt.id}
+                                    type="button"
+                                    size="sm"
+                                    variant={categoryHint === opt.id ? 'default' : 'outline'}
+                                    onClick={() => setCategoryHint(opt.id as any)}
+                                    className="h-8 text-xs"
+                                >
+                                    {opt.label}
+                                </Button>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                        <Label className="text-xs font-bold uppercase">Prompt personalizzato (opzionale)</Label>
+                        <Textarea
+                            value={prompt}
+                            onChange={(e) => setPrompt(e.target.value)}
+                            placeholder="Es. Spada corta elfica che emette luce lunare e rallenta i nemici, oppure pozione alchemica per scalare pareti..."
+                            className="min-h-[84px] text-sm"
+                        />
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                        <Button
+                            type="button"
+                            onClick={() => runGenerate(false)}
+                            disabled={isGenerating}
+                            className="flex-1 gap-1.5"
+                        >
+                            {isGenerating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                            {prompt.trim() ? 'Genera da Prompt' : 'Genera Categoria'}
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => runGenerate(true)}
+                            disabled={isGenerating}
+                            className="gap-1.5"
+                        >
+                            <Dice5 className="h-4 w-4" />
+                            A Caso
+                        </Button>
+                    </div>
+
+                    {generatedPreview && (
+                        <div className="rounded-lg border border-amber-500/35 bg-muted/30 p-3.5 space-y-2.5 text-xs">
+                            <div className="flex items-start justify-between gap-2">
+                                <div>
+                                    <p className="font-bold text-sm text-amber-300">{generatedPreview.name}</p>
+                                    <p className="text-muted-foreground">{generatedPreview.type}</p>
+                                </div>
+                                {generatedPreview.rarity && (
+                                    <Badge variant="outline" className="text-[10px] uppercase">{generatedPreview.rarity}</Badge>
+                                )}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                                {generatedPreview.damage && (
+                                    <Badge variant="secondary" className="font-mono text-[10px]">{generatedPreview.damage}</Badge>
+                                )}
+                                {generatedPreview.weight && (
+                                    <Badge variant="outline" className="font-mono text-[10px] gap-1">
+                                        <Scale className="h-2.5 w-2.5" />
+                                        {generatedPreview.weight}
+                                    </Badge>
+                                )}
+                                {generatedPreview.cost && (
+                                    <Badge variant="outline" className="text-[10px]">{generatedPreview.cost}</Badge>
+                                )}
+                                {generatedPreview.mastery && (
+                                    <Badge variant="outline" className="text-[10px] border-emerald-500/40 text-emerald-300 gap-1">
+                                        <Swords className="h-2.5 w-2.5" />
+                                        {generatedPreview.mastery}
+                                    </Badge>
+                                )}
+                            </div>
+                            {generatedPreview.description && (
+                                <p className="text-stone-300 leading-relaxed whitespace-pre-line">
+                                    {generatedPreview.description}
+                                </p>
+                            )}
+                            <div className="flex items-center space-x-2 pt-1 border-t border-border/50">
+                                <Switch id="ai-gen-sys" checked={saveToSystemToo} onCheckedChange={setSaveToSystemToo} />
+                                <Label htmlFor="ai-gen-sys" className="text-[11px] text-muted-foreground cursor-pointer">
+                                    Salva anche nel Sistema globale
+                                </Label>
+                            </div>
+                        </div>
+                    )}
+                </div>
+
+                <DialogFooter className="gap-2">
+                    <Button type="button" variant="ghost" onClick={() => setIsOpen(false)}>Chiudi</Button>
+                    {generatedPreview && (
+                        <Button type="button" onClick={handleConfirmSave} disabled={isGenerating}>
+                            Salva nell’Equipaggiamento
+                        </Button>
+                    )}
                 </DialogFooter>
             </DialogContent>
         </Dialog>
@@ -245,7 +633,7 @@ const TechBadge = ({ value, type }: { value?: string | null, type?: TechType }) 
     );
 };
 
-export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems = [], campaignId, possessedItems, onSaveItem, onDeleteItem, onTogglePossession, mode = 'all' }: { armor: Armor[], weapons: Weapon[], magicArmor: MagicItem[], magicWeapons: MagicItem[], allItems?: MagicItem[], campaignId: string, possessedItems: string[], onSaveItem: (item: Partial<MagicItem> & { campaignId: string }) => void, onDeleteItem: (id: string) => void, onTogglePossession: (itemName: string) => void, mode?: 'armory' | 'magic' | 'all' }) {
+export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems = [], campaignId, possessedItems, onSaveItem, onDeleteItem, onTogglePossession, mode = 'all' }: { armor: Armor[], weapons: Weapon[], magicArmor: MagicItem[], magicWeapons: MagicItem[], allItems?: MagicItem[], campaignId: string, possessedItems: string[], onSaveItem: (item: Partial<MagicItem> & { campaignId: string }) => Promise<any> | void, onDeleteItem: (id: string) => Promise<any> | void, onTogglePossession: (itemName: string) => void, mode?: 'armory' | 'magic' | 'all' }) {
   const { isClientConnected } = useLiveSession();
   const [playerMode, setPlayerMode] = useState<boolean>(() => isPlayerMode());
   const [search, setSearch] = useState('');
@@ -258,6 +646,7 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
   const [isRarityMenuOpen, setIsRarityMenuOpen] = useState(false);
   const [isSourceMenuOpen, setIsSourceMenuOpen] = useState(false);
   const canOpenMenusRef = useRef(false);
+  const { toast } = useToast();
 
   useEffect(() => {
     const syncMode = () => setPlayerMode(isPlayerMode());
@@ -363,7 +752,8 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
         a.name.toLowerCase().includes(lowerCaseSearch) ||
         (a.type && a.type.toLowerCase().includes(lowerCaseSearch)) ||
         (a.rarity && a.rarity.toLowerCase().includes(lowerCaseSearch)) ||
-        (a.properties && a.properties.toLowerCase().includes(lowerCaseSearch))
+        (a.properties && a.properties.toLowerCase().includes(lowerCaseSearch)) ||
+        (a.mastery && a.mastery.toLowerCase().includes(lowerCaseSearch))
       );
     }
 
@@ -400,18 +790,25 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
 
   const filterControls = (
      <div className="space-y-4">
-        <div className="flex justify-between items-center gap-4">
+        <div className="flex justify-between items-center gap-2 sm:gap-3">
             <Input
               placeholder="Cerca in Armeria o negli Oggetti..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="flex-1"
             />
+            {!playerMode && !isClientConnected && (
+              <AiEquipmentGeneratorDialog
+                campaignId={campaignId}
+                sectionMode={mode}
+                onSaveItem={onSaveItem}
+              />
+            )}
             <MagicItemFormDialog
                 campaignId={campaignId}
                 onSave={onSaveItem}
                 item={{ type: 'Personalizzato', techType: 'defense' }}
-                trigger={<Button size="icon" className="shrink-0"><Plus className="h-4 w-4" /></Button>}
+                trigger={<Button size="icon" className="shrink-0" title="Aggiungi oggetto manuale"><Plus className="h-4 w-4" /></Button>}
             />
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-4">
@@ -543,6 +940,9 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
                 const categoryLabel = isArmory ? 'Armeria' : 'Oggetto';
                 const isArmor = ('armorClass' in item) || (item.type && item.type.toLowerCase().includes('armatura'));
                 const isWeapon = ('properties' in item && 'damage' in item) || (item.type && item.type.toLowerCase().includes('arma'));
+                const masteryInfo = getWeaponMasteryInfo(('mastery' in item ? item.mastery : '') as string);
+                const parsedKg = parseWeightKg('weight' in item ? item.weight : undefined);
+                const weightDisplay = parsedKg > 0 ? formatWeightKg(parsedKg) : (('weight' in item && item.weight) ? String(item.weight) : '');
 
                 return (
                   <AccordionItem value={item.name} key={item.name}>
@@ -572,6 +972,18 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
                           {('source' in item && item.source === 'created') && <Badge variant="secondary" className="h-5 text-[9px] uppercase"><PlusCircle className="h-2.5 w-2.5 mr-1"/>Creato</Badge>}
                           {item.rarity && <Badge variant="outline" className="h-5 text-[9px] uppercase">{item.rarity}</Badge>}
                           <TechBadge value={('armorClass' in item ? item.armorClass : item.damage)} type={('techType' in item ? item.techType : (isArmor ? 'defense' : 'damage')) as any} />
+                          {masteryInfo && (
+                            <Badge variant="outline" className="h-5 text-[9px] uppercase gap-1 bg-emerald-500/10 text-emerald-300 border-emerald-500/30" title={masteryInfo.shortEffect}>
+                              <Swords className="h-2.5 w-2.5" />
+                              {masteryInfo.label}
+                            </Badge>
+                          )}
+                          {weightDisplay && (
+                            <Badge variant="outline" className="h-5 text-[9px] font-mono gap-1 text-stone-300 border-stone-600/50">
+                              <Scale className="h-2.5 w-2.5 opacity-70" />
+                              {weightDisplay}
+                            </Badge>
+                          )}
                         </div>
                         <ChevronDown className="h-4 w-4 shrink-0 transition-transform duration-200" />
                       </AccordionPrimitive.Trigger>
@@ -599,6 +1011,7 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
                                   description: `Classe Armatura: ${item.armorClass}\nForza Richiesta: ${item.strength}\nFurtività: ${item.stealth}\nPeso: ${item.weight}`,
                                   cost: item.cost,
                                   damage: item.armorClass,
+                                  weight: item.weight,
                                   techType: 'defense'
                                 }
                               : ('properties' in item && 'damage' in item) // It's a base Weapon
@@ -607,9 +1020,11 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
                                   type: `Arma (${item.type.replace('Arma ', '').replace('da ', '').replace('a ', '')})`,
                                   rarity: item.rarity,
                                   attunement: 'No',
-                                  description: `Danno: ${item.damage}\nProprietà: ${item.properties}\nPeso: ${item.weight}`,
+                                  description: `Danno: ${item.damage}\nProprietà: ${item.properties}\nPadronanza 5e: ${item.mastery || '—'}\nPeso: ${item.weight}`,
                                   cost: item.cost,
                                   damage: item.damage,
+                                  weight: item.weight,
+                                  mastery: item.mastery || '',
                                   techType: 'damage'
                                 }
                               : item as MagicItem // It's already a MagicItem or Siege
@@ -644,7 +1059,17 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
                                     <DetailItem label="Classe Armatura" value={item.armorClass} />
                                     <DetailItem label="Forza Richiesta" value={item.strength} />
                                     <DetailItem label="Furtività" value={item.stealth} />
-                                    <DetailItem label="Peso" value={item.weight} />
+                                    <DetailItem label="Peso" value={weightDisplay || item.weight} />
+                                  </>
+                              )}
+
+                              {isArmor && !('armorClass' in item) && (
+                                  <>
+                                    {item.damage && <DetailItem label="Classe Armatura" value={item.damage} />}
+                                    {weightDisplay && <DetailItem label="Peso" value={weightDisplay} />}
+                                    {item.attunement && item.attunement !== 'No' && <DetailItem label="Sintonia" value={item.attunement} />}
+                                    <Separator className="my-2" />
+                                    <MarkdownRenderer content={item.description || ''} className="text-sm font-serif" />
                                   </>
                               )}
                               
@@ -652,21 +1077,37 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
                                   <>
                                     <DetailItem label="Danno" value={item.damage} />
                                     {'properties' in item && <DetailItem label="Proprietà" value={item.properties} />}
-                                    {'weight' in item && <DetailItem label="Peso" value={item.weight} />}
+                                    {masteryInfo && (
+                                      <p>
+                                        <strong>Padronanza (5e):</strong>{' '}
+                                        <span className="text-emerald-300 font-semibold">{masteryInfo.label}</span>
+                                        {' — '}
+                                        {masteryInfo.description}
+                                      </p>
+                                    )}
+                                    <DetailItem label="Peso" value={weightDisplay || ('weight' in item ? item.weight : undefined)} />
+                                    {!('properties' in item) && (
+                                      <>
+                                        {item.attunement && item.attunement !== 'No' && <DetailItem label="Sintonia" value={item.attunement} />}
+                                        <Separator className="my-2" />
+                                        <MarkdownRenderer content={item.description || ''} className="text-sm font-serif" />
+                                      </>
+                                    )}
                                   </>
                               )}
 
                               {!isArmor && !isWeapon && (
                                 <>
                                   {item.damage && <DetailItem label="Effetto / Danno" value={item.damage} />}
-                                  {item.attunement && item.attunement !== 'No' && <DetailItem label="Sintonia" value={item.attunement} />}
-                                  <Separator className="my-2" />
-                                  <MarkdownRenderer content={item.description || ''} className="text-sm font-serif" />
-                                </>
-                              )}
-
-                              {(isArmor || isWeapon) && !('armorClass' in item) && !('properties' in item) && (
-                                <>
+                                  {weightDisplay && <DetailItem label="Peso" value={weightDisplay} />}
+                                  {masteryInfo && (
+                                    <p>
+                                      <strong>Padronanza (5e):</strong>{' '}
+                                      <span className="text-emerald-300 font-semibold">{masteryInfo.label}</span>
+                                      {' — '}
+                                      {masteryInfo.description}
+                                    </p>
+                                  )}
                                   {item.attunement && item.attunement !== 'No' && <DetailItem label="Sintonia" value={item.attunement} />}
                                   <Separator className="my-2" />
                                   <MarkdownRenderer content={item.description || ''} className="text-sm font-serif" />
@@ -676,7 +1117,7 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
                           </div>
                         </div>
                         {('source' in item && item.source === 'created' && item.id) && (
-                          <div className="mt-4 flex justify-end">
+                          <div className="mt-4 flex flex-wrap justify-end gap-2">
                               <AlertDialog>
                                   <AlertDialogTrigger asChild>
                                       <Button variant="destructive" size="sm"><Trash2 className="mr-2 h-4 w-4" />Elimina Oggetto</Button>

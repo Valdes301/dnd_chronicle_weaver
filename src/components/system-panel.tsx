@@ -166,11 +166,27 @@ export function SystemPanel({
         .getServerNetworkConfigAction()
         .then((res: any) => {
           if (res?.success && res.data) {
-            const lanList: string[] = Array.isArray(res.data.detectedLanUrls)
+            const origin = typeof window !== 'undefined' ? window.location.origin : '';
+            const isPrivateOrigin =
+              /^https?:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|[^/]+\.local(?::|$))/i.test(origin) &&
+              !/^https?:\/\/172\.17\./i.test(origin);
+            const serverList: string[] = Array.isArray(res.data.detectedLanUrls)
               ? res.data.detectedLanUrls
               : [];
+            const lanList = isPrivateOrigin && !serverList.includes(origin)
+              ? [origin, ...serverList]
+              : serverList;
             setDetectedLanUrls(lanList);
-            setServerLocalUrl(String(res.data.localUrl || lanList[0] || ''));
+
+            const serverLocal = String(res.data.localUrl || '').trim();
+            const isStaleBridgeUrl = /^https?:\/\/172\.17\./i.test(serverLocal);
+            const resolvedLocal =
+              (!isStaleBridgeUrl && serverLocal) ||
+              (isPrivateOrigin ? origin : '') ||
+              lanList[0] ||
+              serverLocal;
+
+            setServerLocalUrl(resolvedLocal);
             setServerExternalUrl(String(res.data.externalUrl || ''));
           }
         })

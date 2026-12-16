@@ -10,6 +10,11 @@ import {
 import { getClassTemplateById, materializeClassFeatures } from '@/lib/class-templates';
 import { DEFAULT_EXPORT_SUBFOLDER, savePdfDocument, type SavedExportResult } from '@/lib/export-utils';
 import { resolveCachedMobileAsset, warmMobileAssetCache } from '@/lib/platform/mobile-assets';
+import {
+  computeSheetTotalWeightBreakdown,
+  formatWeightKg,
+  normalizeWeaponMastery,
+} from '@/lib/weapon-utils';
 
 // ============================================================================
 // UTILITY TESTO WIN-ANSI SAFE
@@ -1028,6 +1033,14 @@ export async function exportCharacterSheetPdf(
   const atkList = (data.attacks || []).filter((a) => a.name || a.bonus || a.damage);
   atkList.slice(0, 3).forEach((atk, i) => {
     const ry = 139.6 + i * 4.2;
+    const masteryLbl = normalizeWeaponMastery(atk.mastery);
+    const noteFull = [
+      masteryLbl ? `[Padr: ${masteryLbl}]` : '',
+      atk.notes || '',
+      atk.weight ? `(${atk.weight})` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.6);
     doc.setTextColor(...INK);
@@ -1036,7 +1049,7 @@ export async function exportCharacterSheetPdf(
     doc.text(pdfSafe(atk.bonus).slice(0, 8), 52, ry);
     doc.text(pdfSafe(atk.damage).slice(0, 12), 69, ry);
     doc.text(pdfSafe(atk.type).slice(0, 12), 88, ry);
-    doc.text(pdfSafe(atk.notes).slice(0, 24), 107, ry);
+    doc.text(pdfSafe(noteFull).slice(0, 26), 107, ry);
   });
 
   // 7) PRIVILEGI DI CLASSE A 3 COLONNE (x: 4.5..205.5, y: 153..292)
@@ -1262,11 +1275,26 @@ export async function exportCharacterSheetPdf(
     doc.text(String(c.val), bx + 5.2, 26.6, { align: 'center' });
   });
 
+  const weightSummary = computeSheetTotalWeightBreakdown(data);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(5.6);
+  doc.setTextColor(...(weightSummary.isOverloaded ? CRIMSON : MUTED));
+  doc.text(
+    pdfSafe(
+      `CARICO: ${formatWeightKg(weightSummary.totalKg)} / ${formatWeightKg(weightSummary.capacityKg)}${
+        weightSummary.isOverloaded ? ' (SOVRACCARICO)' : ''
+      }`
+    ),
+    37.25,
+    31.6,
+    { align: 'center' }
+  );
+
   // Zaino
   doc.setFont('times', 'bold');
   doc.setFontSize(8.4);
   doc.setTextColor(...INK);
-  doc.text('ZAINO', 34, 34.5, { align: 'center' });
+  doc.text('ZAINO', 34, 35.4, { align: 'center' });
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(5);
   doc.text("QTA'", 63.5, 36.8, { align: 'center' });
@@ -1450,11 +1478,14 @@ export async function exportCharacterSheetPdf(
   if (weaponRows.length === 0) {
     (data.attacks || []).forEach((a) => {
       if (a.name || a.damage) {
+        const masteryLbl = normalizeWeaponMastery(a.mastery);
         weaponRows.push({
           name: a.name,
           bonus: a.bonus,
           prop: [a.damage, a.type].filter(Boolean).join(' '),
-          desc: a.notes || '',
+          desc: [masteryLbl ? `Padr: ${masteryLbl}` : '', a.notes || '', a.weight ? `(${a.weight})` : '']
+            .filter(Boolean)
+            .join(' - '),
         });
       }
     });

@@ -20,6 +20,57 @@ import { Switch } from './ui/switch';
 import { Textarea } from './ui/textarea';
 import { MarkdownRenderer } from './ui/markdown-renderer';
 import { SendToBackpackDialog } from './send-to-backpack-dialog';
+import { normalizeCompendiumName } from '@/lib/utils';
+
+const BERNARD_POTION_NAME = 'Pozione Curativa di Bernard';
+const BERNARD_POTION_FALLBACK: ShopItem = {
+  name: BERNARD_POTION_NAME,
+  type: 'Pozione',
+  rarity: 'Comune',
+  cost: '50 mo',
+  damage: '2d6+2 cura',
+  techType: 'cure',
+  description: 'Speciale pozione curativa preparata secondo la ricetta segreta di Bernard. Recupera 2d6 + 2 punti ferita.',
+  source: 'database',
+};
+
+const HEALING_POTION_FALLBACK: ShopItem = {
+  name: 'Pozione di Guarigione',
+  type: 'Pozione',
+  rarity: 'Comune',
+  cost: '50 mo',
+  damage: '2d4+2 cura',
+  techType: 'cure',
+  description: 'Recupera 2d4 + 2 punti ferita.',
+  source: 'database',
+};
+
+const isBernardPotion = (name?: string | null) =>
+  normalizeCompendiumName(name || '') === normalizeCompendiumName(BERNARD_POTION_NAME);
+
+const isPotionItem = (item: { name?: string | null; type?: string | null }) => {
+  const typeLower = (item.type || '').toLowerCase();
+  const nameLower = (item.name || '').toLowerCase();
+  return (
+    typeLower.includes('pozion') ||
+    typeLower.includes('elisir') ||
+    nameLower.includes('pozion') ||
+    nameLower.includes('elisir')
+  );
+};
+
+const isHealingPotionItem = (item: {
+  name?: string | null;
+  type?: string | null;
+  description?: string | null;
+  damage?: string | null;
+  techType?: string | null;
+}) => {
+  if (!isPotionItem(item)) return false;
+  if (item.techType === 'cure') return true;
+  const text = `${item.name || ''} ${item.damage || ''} ${item.description || ''}`.toLowerCase();
+  return /guarig|curativ|cura|punti ferita|ripristina.*pf|salute/.test(text);
+};
 
 type ShopManagerProps = {
   campaign: CampaignWithRelations;
@@ -82,6 +133,24 @@ export function ShopManager({ campaign, dbItems, savedShops }: ShopManagerProps)
     return `${discounted.toLocaleString('it-IT')} ${unitPart}`;
   };
 
+  const getEffectiveItemPrice = (item: Pick<ShopItem, 'name' | 'cost'>, applyDiscount: boolean, pct: number) => {
+    if (isBernardPotion(item.name)) {
+      return item.cost && item.cost !== 'N/D' ? item.cost : '50 mo';
+    }
+    return applyDiscount ? formatPriceWithDiscount(item.cost, pct) : (item.cost || 'N/D');
+  };
+
+  const toShopItem = (i: MagicItem): ShopItem => ({
+    name: i.name,
+    type: i.type,
+    rarity: i.rarity,
+    cost: i.cost || 'N/D',
+    damage: i.damage,
+    techType: i.techType,
+    description: i.description,
+    source: 'database',
+  });
+
   const handleGenerateShop = async () => {
     setIsGenerating(true);
     setEditingIndex(null);
@@ -95,32 +164,107 @@ export function ShopManager({ campaign, dbItems, savedShops }: ShopManagerProps)
 
       if (!aiResult.success || !aiResult.data) throw new Error(aiResult.error || "Errore IA");
 
-      const dbShopItems: ShopItem[] = [];
-      
+      const rawAiItems: ShopItem[] = (aiResult.data.customItems || []).map((i: any) => ({ ...i, source: 'ai' as const }));
+      // Evita che l'IA sovrascriva con prezzi/dadi errati la pozione firma di Bernard
+      const aiItems = rawAiItems.filter((item) => !isBernardPotion(item.name));
+
+      const seenNames = new Set<string>(aiItems.map((item) => normalizeCompendiumName(item.name)));
+      const dbPool = dbItems || [];
+
       const pickRandom = (rarity: string, count: number) => {
-        const pool = (dbItems || []).filter(i => i.rarity && i.rarity.toLowerCase() === rarity.toLowerCase());
+        const pool = dbPool.filter(
+          (i) =>
+            i.rarity &&
+            i.rarity.toLowerCase() === rarity.toLowerCase() &&
+            !isBernardPotion(i.name) &&
+            !seenNames.has(normalizeCompendiumName(i.name))
+        );
         const shuffled = [...pool].sort(() => 0.5 - Math.random());
-        return shuffled.slice(0, count).map(i => ({
-          name: i.name,
-          type: i.type,
-          rarity: i.rarity,
-          cost: i.cost || 'N/D',
-          description: i.description,
-          source: 'database' as const
-        }));
+        return shuffled.slice(0, count).map((i) => {
+          seenNames.add(normalizeCompendiumName(i.name));
+          return toShopItem(i);
+        });
       };
 
-      dbShopItems.push(...pickRandom('Comune', numCommon));
-      dbShopItems.push(...pickRandom('Non Comune', numUncommon));
-      dbShopItems.push(...pickRandom('Rara', numRare));
+      const dbShopItems: ShopItem[] = [
+        ...pickRandom('Comune', numCommon),
+        ...pickRandom('Non Comune', numUncommon),
+        ...pickRandom('Rara', numRare),
+      ];
 
-      const aiItems: ShopItem[] = (aiResult.data.customItems || []).map((i: any) => ({ ...i, source: 'ai' }));
+      // 1. Garanzia Pozione Curativa di Bernard nella bottega di Bernard (sempre a 50 mo)
+      const guaranteedTopItems: ShopItem[] = [];
+      if (isBernard) {
+        const bernardDbMatch = dbPool.find((i) => isBernardPotion(i.name));
+        const bernardItem: ShopItem = bernardDbMatch
+          ? {
+              ...toShopItem(bernardDbMatch),
+              cost: bernardDbMatch.cost && bernardDbMatch.cost !== 'N/D' ? bernardDbMatch.cost : '50 mo',
+            }
+          : { ...BERNARD_POTION_FALLBACK };
+        seenNames.add(normalizeCompendiumName(bernardItem.name));
+        guaranteedTopItems.push(bernardItem);
+      }
+
+      // 2. Garanzia di pozioni (soprattutto curative) in TUTTE le botteghe generate
+      const currentItems = [...aiItems, ...guaranteedTopItems, ...dbShopItems];
+      let healingCount = currentItems.filter((it) => isHealingPotionItem(it)).length;
+      let totalPotionCount = currentItems.filter((it) => isPotionItem(it)).length;
+
+      const guaranteedPotions: ShopItem[] = [];
+
+      const healingCandidates = dbPool
+        .filter(
+          (i) =>
+            isHealingPotionItem(i) &&
+            !isBernardPotion(i.name) &&
+            !seenNames.has(normalizeCompendiumName(i.name))
+        )
+        .sort(() => 0.5 - Math.random());
+
+      for (const candidate of healingCandidates) {
+        if (healingCount >= 2) break;
+        const norm = normalizeCompendiumName(candidate.name);
+        seenNames.add(norm);
+        guaranteedPotions.push(toShopItem(candidate));
+        healingCount++;
+        totalPotionCount++;
+      }
+
+      if (healingCount === 0 && !seenNames.has(normalizeCompendiumName(HEALING_POTION_FALLBACK.name))) {
+        seenNames.add(normalizeCompendiumName(HEALING_POTION_FALLBACK.name));
+        guaranteedPotions.push({ ...HEALING_POTION_FALLBACK });
+        healingCount++;
+        totalPotionCount++;
+      }
+
+      const extraPotionCandidates = dbPool
+        .filter(
+          (i) =>
+            isPotionItem(i) &&
+            !isBernardPotion(i.name) &&
+            !seenNames.has(normalizeCompendiumName(i.name))
+        )
+        .sort((a, b) => {
+          const aHeal = isHealingPotionItem(a) ? 0 : 1;
+          const bHeal = isHealingPotionItem(b) ? 0 : 1;
+          if (aHeal !== bHeal) return aHeal - bHeal;
+          return 0.5 - Math.random();
+        });
+
+      for (const candidate of extraPotionCandidates) {
+        if (totalPotionCount >= 3) break;
+        const norm = normalizeCompendiumName(candidate.name);
+        seenNames.add(norm);
+        guaranteedPotions.push(toShopItem(candidate));
+        totalPotionCount++;
+      }
 
       setTempShop({
         name: aiResult.data.shopName,
         owner: aiResult.data.ownerName,
         description: aiResult.data.ownerDescription,
-        items: [...aiItems, ...dbShopItems]
+        items: [...guaranteedTopItems, ...aiItems, ...guaranteedPotions, ...dbShopItems]
       });
 
       toast({ title: "Bottega Generata!", description: `${aiResult.data.shopName} ha aperto i battenti.` });
@@ -154,7 +298,7 @@ export function ShopManager({ campaign, dbItems, savedShops }: ShopManagerProps)
     if (!tempShop) return;
 
     const finalItems = isBernard 
-        ? tempShop.items.map(it => ({ ...it, cost: formatPriceWithDiscount(it.cost, discount) }))
+        ? tempShop.items.map(it => ({ ...it, cost: getEffectiveItemPrice(it, true, discount) }))
         : tempShop.items;
 
     const result = await actions.saveShop({
@@ -188,7 +332,7 @@ export function ShopManager({ campaign, dbItems, savedShops }: ShopManagerProps)
       type: item.type,
       rarity: item.rarity,
       description: item.description,
-      cost: isBernard ? formatPriceWithDiscount(item.cost, discount) : item.cost,
+      cost: getEffectiveItemPrice(item, isBernard, discount),
       campaignId: campaign.id
     });
 
@@ -322,7 +466,8 @@ export function ShopManager({ campaign, dbItems, savedShops }: ShopManagerProps)
             <h4 className="font-bold uppercase text-xs tracking-widest text-muted-foreground mb-4">Inventario Disponibile</h4>
             <Accordion type="single" collapsible className="w-full">
               {tempShop.items.map((item, idx) => {
-                const discountedPrice = isBernard ? formatPriceWithDiscount(item.cost, discount) : item.cost;
+                const exemptFromDiscount = isBernardPotion(item.name);
+                const discountedPrice = getEffectiveItemPrice(item, isBernard, discount);
                 const isEditing = editingIndex === idx;
 
                 return (
@@ -335,13 +480,13 @@ export function ShopManager({ campaign, dbItems, savedShops }: ShopManagerProps)
                           <Badge variant="outline" className="text-[10px] hidden sm:inline-flex shrink-0">{item.rarity}</Badge>
                           
                           <div className="ml-auto mr-2 flex flex-col items-end shrink-0">
-                              {isBernard && discount > 0 && item.cost !== 'N/D' ? (
+                              {isBernard && discount > 0 && item.cost !== 'N/D' && !exemptFromDiscount ? (
                                   <>
                                       <span className="text-[10px] line-through opacity-40 font-mono">{item.cost}</span>
                                       <span className="text-xs text-accent font-bold font-mono">{discountedPrice}</span>
                                   </>
                               ) : (
-                                  <span className="text-xs text-muted-foreground font-mono">{item.cost}</span>
+                                  <span className="text-xs text-muted-foreground font-mono">{discountedPrice}</span>
                               )}
                           </div>
                         </div>

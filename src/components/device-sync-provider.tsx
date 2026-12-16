@@ -73,7 +73,7 @@ export function DeviceSyncProvider({
   const [onboardingStep, setOnboardingStep] = useState<'choose' | 'master-pin' | 'player'>('choose');
   const [pgOnboardingInput, setPgOnboardingInput] = useState('');
   const [masterPinInput, setMasterPinInput] = useState('');
-  const completeMasterOnboardingRef = React.useRef<(title: string) => void>(() => {});
+  const completeMasterOnboardingRef = React.useRef<(title: string) => Promise<void>>(async () => {});
   const { setJoinDialogOpen } = useLiveSession();
   const { toast } = useToast();
 
@@ -229,6 +229,7 @@ export function DeviceSyncProvider({
   const modeEpochRef = React.useRef(0);
   const lastPcStampRef = React.useRef<string | null>(null);
   const lastPcStampCampaignRef = React.useRef<string>('');
+  const lastServerModeRef = React.useRef<string | null>(null);
   const seenServerWhisperIdsRef = React.useRef<Set<string>>(new Set());
   const firstWhisperPollDoneRef = React.useRef(false);
   const onboardingDismissedRef = React.useRef(false);
@@ -340,9 +341,15 @@ export function DeviceSyncProvider({
           setShowRoleOnboarding(false);
         }
 
-        // 5. Aggiornamento automatico schede PG su Master/Client quando cambia latest_pc_stamp
+        // 5. Aggiornamento automatico schede PG su Master/Client quando cambia latest_pc_stamp o il dispositivo passa a Master
+        const prevServerMode = lastServerModeRef.current;
+        const nextServerMode = String(device?.mode || '');
+        lastServerModeRef.current = nextServerMode;
+        const modePromotedToMaster = nextServerMode === 'master' && prevServerMode !== 'master';
+
         const campKey = campaignId || '';
         const incomingStamp = typeof latest_pc_stamp === 'string' ? latest_pc_stamp : '';
+        let triggeredBootstrapFromStamp = false;
         if (lastPcStampRef.current === null || lastPcStampCampaignRef.current !== campKey) {
           lastPcStampRef.current = incomingStamp;
           lastPcStampCampaignRef.current = campKey;
@@ -350,6 +357,7 @@ export function DeviceSyncProvider({
           const prevStamp = lastPcStampRef.current;
           lastPcStampRef.current = incomingStamp;
           triggerBootstrapReload();
+          triggeredBootstrapFromStamp = true;
           const prevCampPrefix = prevStamp.split('|')[0] || '';
           const nextCampPrefix = incomingStamp.split('|')[0] || '';
           if (device.mode === 'master' && prevCampPrefix && prevCampPrefix !== 'none' && prevCampPrefix === nextCampPrefix) {
@@ -358,6 +366,9 @@ export function DeviceSyncProvider({
               description: 'Una scheda Personaggio Giocante è stata creata o modificata.',
             });
           }
+        }
+        if (modePromotedToMaster && !triggeredBootstrapFromStamp) {
+          triggerBootstrapReload();
         }
 
         // 6. Sussurri ricevuti dal Server
@@ -553,10 +564,11 @@ export function DeviceSyncProvider({
     });
   };
 
-  const completeMasterOnboarding = (title: string) => {
+  const completeMasterOnboarding = async (title: string) => {
     setMasterDeviceAuthorized(true);
     if (typeof window !== 'undefined') {
       localStorage.setItem('dnd_role_onboarding_done', '1');
+      localStorage.setItem('dnd_device_last_mode', 'master');
     }
     onboardingDismissedRef.current = true;
     modeEpochRef.current += 1;
@@ -567,35 +579,37 @@ export function DeviceSyncProvider({
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('dnd-master-unlocked-from-onboarding'));
     }
-    void syncDevice('master');
     toast({ title });
+    await syncDevice('master');
+    triggerBootstrapReload();
   };
   completeMasterOnboardingRef.current = completeMasterOnboarding;
 
   const handleUnlockAsMasterFromModal = async () => {
     const pinOrPass = masterPinInput.trim();
-    if (!hasPopulatedCampaign || !isPinConfigured() || !isPasswordConfigured()) {
+    if (!isPinConfigured() || !isPasswordConfigured()) {
       openPinConfigDialog({ onboardingSetup: true });
       return;
     }
     if (!pinOrPass) return;
 
     const validLocal = verifyPin(pinOrPass) || verifyPassword(pinOrPass);
-    if (validLocal) {
-      completeMasterOnboarding('Accesso Dungeon Master confermato!');
+    const res = await unlockDeviceToMasterAction(deviceId, pinOrPass);
+    if (res?.success) {
+      await completeMasterOnboarding('Accesso Dungeon Master confermato!');
       return;
     }
 
-    const res = await unlockDeviceToMasterAction(deviceId, pinOrPass);
-    if (res?.success) {
-      completeMasterOnboarding('Accesso Dungeon Master confermato!');
-    } else {
-      toast({
-        variant: 'destructive',
-        title: 'PIN o Password errati',
-        description: 'Verifica il PIN o la Password di recupero del Master oppure torna indietro.',
-      });
+    if (validLocal && !res?.error) {
+      await completeMasterOnboarding('Accesso Dungeon Master confermato!');
+      return;
     }
+
+    toast({
+      variant: 'destructive',
+      title: 'PIN o Password errati',
+      description: res?.error || 'Verifica il PIN o la Password di recupero del Master oppure torna indietro.',
+    });
   };
 
   if (isBlocked) {
@@ -685,11 +699,11 @@ export function DeviceSyncProvider({
                   type="button"
                   variant="outline"
                   onClick={() => {
-                    if (!hasPopulatedCampaign || !isPinConfigured() || !isPasswordConfigured()) {
-                      openPinConfigDialog({ onboardingSetup: true });
-                    } else {
+                    if (isPinConfigured() && isPasswordConfigured()) {
                       setMasterPinInput('');
                       setOnboardingStep('master-pin');
+                    } else {
+                      openPinConfigDialog({ onboardingSetup: true });
                     }
                   }}
                   className="h-auto py-7 px-6 rounded-2xl border-amber-500/50 bg-stone-900/85 hover:bg-amber-950/70 hover:border-amber-400 text-amber-100 flex flex-col items-center justify-center gap-3 shadow-2xl transition-all whitespace-normal"

@@ -1,124 +1,120 @@
-import { clsx, type ClassValue } from "clsx"
-import { twMerge } from "tailwind-merge"
+import { type ClassValue, clsx } from 'clsx';
+import { twMerge } from 'tailwind-merge';
 
 export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs))
+  return twMerge(clsx(inputs));
 }
 
-export function actionResponse<T = any>(arg1: boolean | T | null, arg2?: any, arg3?: string | null) {
-  if (typeof arg1 === 'boolean') {
-    if (arg1 === false) {
-      return { success: false, data: null, error: (typeof arg3 === 'string' ? arg3 : (typeof arg2 === 'string' ? arg2 : 'Errore operazione')) };
-    }
-    return { success: true, data: arg2 ?? null, error: null };
-  }
-  if (arg2 && typeof arg2 === 'string') {
-    return { success: false, data: null, error: arg2 };
-  }
-  return { success: true, data: arg1, error: null };
-}
-
-export function safeJsonParse<T>(value: string | null | undefined, fallback: T): T {
-  if (!value || typeof value !== 'string' || value.trim() === '') {
-    return fallback;
-  }
-  try {
-    return JSON.parse(value) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-// --- HELPER COMPENDIO E NORMALIZZAZIONE ---
-
-export function extractBaseName(name: string): string {
+export function normalizeCompendiumName(name?: string | null): string {
   if (!name) return '';
-  // Rimuove prefissi del tipo "Demone: Mane" -> "Mane", "Spada: Spada di Fuoco" -> "Spada di Fuoco"
-  const cleaned = name.replace(/^[^:]+:\s*/, '').trim();
-  return cleaned || name.trim();
-}
-
-export function normalizeCompendiumName(name: string): string {
-  if (!name) return '';
-  let cleaned = extractBaseName(name);
-
-  const knownFuzzyMap: Record<string, string> = {
-    'herozu': 'hezrou',
-    'herzrou': 'hezrou',
-    'hezerou': 'hezrou',
-    'vrock': 'vrock',
-    'glabrezu': 'glabrezu',
-    'marilith': 'marilith',
-    'nalfeshnee': 'nalfeshnee',
-    'goristro': 'goristro',
-    'chasme': 'chasme',
-    'dretch': 'dretch',
-    'barlgura': 'barlgura',
-    'shadow demon': 'demone delle ombre',
-    'quasit': 'quasit',
-    'succubus': 'succube',
-    'incubus': 'incube'
-  };
-
-  const lower = cleaned.toLowerCase().trim();
-  if (knownFuzzyMap[lower]) {
-    cleaned = knownFuzzyMap[lower];
-  }
-
-  return cleaned
+  return String(name)
     .toLowerCase()
-    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .replace(/ck/g, 'k')
-    .replace(/[^a-z0-9]/g, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[’'`]/g, "'")
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
-export function scrollViewportToTop(el?: HTMLElement | null, blurFocused = false) {
-  if (typeof window === 'undefined') return;
-  try {
-    if (
-      blurFocused &&
-      document.activeElement instanceof HTMLElement &&
-      document.activeElement !== document.body &&
-      document.activeElement !== document.documentElement
-    ) {
-      document.activeElement.blur();
-    }
-    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-    if (document.scrollingElement) {
-      document.scrollingElement.scrollTop = 0;
-      document.scrollingElement.scrollLeft = 0;
-    }
-    document.documentElement.scrollTop = 0;
-    document.body.scrollTop = 0;
-
-    let parent: HTMLElement | null = el?.parentElement || null;
-    while (parent) {
-      if (parent.scrollTop > 0) {
-        parent.scrollTop = 0;
-      }
-      parent = parent.parentElement;
-    }
-  } catch {}
+export function extractBaseName(name?: string | null): string {
+  if (!name) return '';
+  let base = normalizeCompendiumName(name);
+  base = base
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .replace(/\s*\[[^\]]*\]\s*/g, ' ')
+    .replace(/\s*[+-]\d+\s*$/g, '')
+    .replace(/\b(semplice|base|comune|normale|standard|da mischia|da guerra|a distanza)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return base || normalizeCompendiumName(name);
 }
 
-export function scheduleScrollToTop(el?: HTMLElement | null, blurFocused = false): () => void {
+export function safeJsonParse<T>(raw: any, fallback: T): T;
+export function safeJsonParse<T = any>(raw: any): T | null;
+export function safeJsonParse<T = any>(raw: any, fallback?: T): T | null {
+  if (raw === null || raw === undefined) {
+    return fallback !== undefined ? fallback : null;
+  }
+  if (typeof raw !== 'string') {
+    return raw as T;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return fallback !== undefined ? fallback : null;
+  }
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    return fallback !== undefined ? fallback : null;
+  }
+}
+
+export function scheduleScrollToTop(
+  container?: HTMLElement | null,
+  immediate = false
+): () => void {
   if (typeof window === 'undefined') return () => {};
-  scrollViewportToTop(el, blurFocused);
-  let rafId = 0;
-  let t1: ReturnType<typeof setTimeout> | null = null;
-  let t2: ReturnType<typeof setTimeout> | null = null;
-
-  rafId = window.requestAnimationFrame(() => {
-    scrollViewportToTop(el, false);
-  });
-  t1 = setTimeout(() => scrollViewportToTop(el, false), 60);
-  t2 = setTimeout(() => scrollViewportToTop(el, false), 180);
-
+  const scrollNow = () => {
+    try {
+      if (container && typeof container.scrollTo === 'function') {
+        container.scrollTo({ top: 0, behavior: immediate ? 'auto' : 'smooth' });
+      } else {
+        window.scrollTo({ top: 0, behavior: immediate ? 'auto' : 'smooth' });
+      }
+    } catch {
+      if (container) container.scrollTop = 0;
+    }
+  };
+  if (immediate) {
+    scrollNow();
+    return () => {};
+  }
+  const raf = window.requestAnimationFrame(scrollNow);
+  const timer = window.setTimeout(scrollNow, 60);
   return () => {
-    if (rafId) window.cancelAnimationFrame(rafId);
-    if (t1) clearTimeout(t1);
-    if (t2) clearTimeout(t2);
+    window.cancelAnimationFrame(raf);
+    window.clearTimeout(timer);
   };
 }
 
+export type ActionResponsePayload<T = any> = {
+  success: boolean;
+  data: T | null;
+  error: string | null;
+};
+
+export function actionResponse<T = any>(
+  success: boolean,
+  data: T | null,
+  error?: string | null
+): ActionResponsePayload<T>;
+export function actionResponse<T = any>(
+  data: T | null,
+  error?: string | null
+): ActionResponsePayload<T>;
+export function actionResponse<T = any>(
+  arg1: boolean | T | null,
+  arg2?: T | string | null,
+  arg3?: string | null
+): ActionResponsePayload<T> {
+  if (typeof arg1 === 'boolean') {
+    return {
+      success: arg1,
+      data: (arg2 as T | null | undefined) ?? null,
+      error: arg3 ?? null,
+    };
+  }
+  if (arg2 !== undefined && arg2 !== null) {
+    const errText = typeof arg2 === 'string' ? arg2 : String(arg2);
+    return {
+      success: false,
+      data: (arg1 as T | null | undefined) ?? null,
+      error: errText || 'Errore imprevisto.',
+    };
+  }
+  return {
+    success: true,
+    data: (arg1 as T | null | undefined) ?? null,
+    error: null,
+  };
+}

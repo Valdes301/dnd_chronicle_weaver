@@ -134,7 +134,7 @@ export function CardBackgroundUploader() {
             
             const html2canvasModule = await import('html2canvas');
             const html2canvas = html2canvasModule.default || html2canvasModule;
-            const canvas = await html2canvas(printContainer, { 
+            const canvas = await (html2canvas as any)(printContainer, { 
                 scale: getOptimalPdfCaptureScale(),
                 useCORS: true,
                 width: 794,

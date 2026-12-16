@@ -58,10 +58,21 @@ export async function saveMagicItem(item: any) {
             ? (ensureSystemCampaignRow(), 'system')
             : ensureValidCampaignId(item.campaignId);
         const formattedName = formatTitleOrTag(item.name) || 'Oggetto Magico';
-        const existing = item.id
-            ? (db.prepare("SELECT id FROM MagicItem WHERE id = ?").get(item.id) as { id: string } | undefined)
-            : (db.prepare("SELECT id FROM MagicItem WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) AND campaignId = ?").get(formattedName, campaignId) as { id: string } | undefined);
-        const id = existing?.id || item.id || randomUUID();
+        const existingById = item.id
+            ? (db.prepare("SELECT id, campaignId FROM MagicItem WHERE id = ?").get(item.id) as { id: string; campaignId: string } | undefined)
+            : undefined;
+        const existingByName = db.prepare("SELECT id, campaignId FROM MagicItem WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) AND campaignId = ?").get(formattedName, campaignId) as { id: string; campaignId: string } | undefined;
+
+        let id: string;
+        if (existingById && existingById.campaignId === campaignId) {
+            id = existingByName && existingByName.id !== existingById.id ? existingByName.id : existingById.id;
+        } else if (existingByName) {
+            id = existingByName.id;
+        } else if (existingById) {
+            id = randomUUID();
+        } else {
+            id = item.id || randomUUID();
+        }
 
         let savedImageUrl = item.imageUrl || null;
         if (!savedImageUrl && item.imageData) {
@@ -89,6 +100,8 @@ export async function saveMagicItem(item: any) {
             description: item.description || '',
             cost: item.cost || 'N/D',
             damage: item.damage || '',
+            weight: item.weight || '',
+            mastery: item.mastery || '',
             techType: item.techType || 'none',
             imageUrl: savedImageUrl,
             thumbnailUrl: thumbnailUrl || null,
@@ -718,6 +731,8 @@ export async function bulkSaveImportedContentAction(inputCampaignId: string, pay
                             description: it.description || '',
                             cost: it.cost || 'N/D',
                             damage: it.damage || '',
+                            weight: it.weight || '',
+                            mastery: it.mastery || '',
                             techtype: it.techType || 'damage',
                             imageurl: finalImg,
                             campaignid: campaignId,
@@ -726,7 +741,7 @@ export async function bulkSaveImportedContentAction(inputCampaignId: string, pay
                         };
 
                         if (existing) {
-                            const updateCols = ['name', 'type', 'rarity', 'attunement', 'description', 'cost', 'damage', 'techtype', 'imageurl', 'updatedat'].filter(c => cols.includes(c));
+                            const updateCols = ['name', 'type', 'rarity', 'attunement', 'description', 'cost', 'damage', 'weight', 'mastery', 'techtype', 'imageurl', 'updatedat'].filter(c => cols.includes(c));
                             const setClause = updateCols.map(c => `${c} = ?`).join(', ');
                             db.prepare(`UPDATE MagicItem SET ${setClause} WHERE id = ?`).run(...updateCols.map(c => d[c]), id);
                         } else {

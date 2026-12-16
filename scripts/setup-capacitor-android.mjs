@@ -13,6 +13,7 @@ const androidJavaPkgDir = path.join(androidDir, 'app', 'src', 'main', 'java', 'i
 const pluginSourcePath = path.join(rootDir, 'scripts', 'android-plugins', 'NearbyConnectionsPlugin.java');
 const exportPluginSourcePath = path.join(rootDir, 'scripts', 'android-plugins', 'DeviceExportPlugin.java');
 const mtlsPluginSourcePath = path.join(rootDir, 'scripts', 'android-plugins', 'MtlsHttpPlugin.java');
+const cloudflarePluginSourcePath = path.join(rootDir, 'scripts', 'android-plugins', 'CloudflareAuthPlugin.java');
 const resXmlDir = path.join(androidDir, 'app', 'src', 'main', 'res', 'xml');
 
 function run(cmd) {
@@ -132,6 +133,9 @@ function ensureNearbyPluginFiles() {
   if (fs.existsSync(mtlsPluginSourcePath)) {
     fs.copyFileSync(mtlsPluginSourcePath, path.join(androidJavaPkgDir, 'MtlsHttpPlugin.java'));
   }
+  if (fs.existsSync(cloudflarePluginSourcePath)) {
+    fs.copyFileSync(cloudflarePluginSourcePath, path.join(androidJavaPkgDir, 'CloudflareAuthPlugin.java'));
+  }
 
   const mainActivityPath = path.join(androidJavaPkgDir, 'MainActivity.java');
   const desiredMainActivity = `package it.tessitoredicronache.app;
@@ -160,6 +164,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NearbyConnectionsPlugin.class);
         registerPlugin(DeviceExportPlugin.class);
         registerPlugin(MtlsHttpPlugin.class);
+        registerPlugin(CloudflareAuthPlugin.class);
         super.onCreate(savedInstanceState);
 
         if (getBridge() != null && getBridge().getWebView() != null) {

@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { verifyPin, verifyPassword, isPinConfigured, openPinConfigDialog, isPlayerMode } from '@/lib/pin-storage';
 import { unlockDeviceToMasterAction } from '@/lib/platform/client-actions';
+import { triggerBootstrapReload } from '@/lib/platform/actions-adapter';
 import { 
   getBackgroundSettings, 
   resolveBackgroundStyle, 
@@ -132,6 +133,7 @@ export function PinPromptDialog({
   const triggerSuccess = useCallback(() => {
     setIsSuccess(true);
     setError('');
+    triggerBootstrapReload();
     setTimeout(() => {
       onOpenChange(false);
       onSuccess();
@@ -157,30 +159,33 @@ export function PinPromptDialog({
 
     const deviceId = typeof window !== 'undefined' ? localStorage.getItem('dnd_device_id') : null;
 
-    // 1. Verifica locale immediata (attende l'aggiornamento DB per evitare race con il polling)
-    if (verifyPin(valToTest)) {
-      if (deviceId) {
-        try {
-          await unlockDeviceToMasterAction(deviceId, valToTest);
-          localStorage.setItem('dnd_device_last_mode', 'master');
-        } catch {}
-      }
-      setIsLoading(false);
-      triggerSuccess();
-      return;
-    }
-
-    // 2. Se verifica locale fallisce o non ha hash salvato, verifica sul server
     if (deviceId) {
       try {
         const res = await unlockDeviceToMasterAction(deviceId, valToTest);
-        if (res.success) {
+        if (res?.success) {
           localStorage.setItem('dnd_device_last_mode', 'master');
           setIsLoading(false);
           triggerSuccess();
           return;
         }
+        if (res?.error) {
+          setIsLoading(false);
+          setError('PIN Master non valido. Riprova.');
+          pinRef.current = '';
+          setPin('');
+          if (typeof window !== 'undefined' && 'vibrate' in navigator) {
+            navigator.vibrate?.(100);
+          }
+          return;
+        }
       } catch {}
+    }
+
+    if (verifyPin(valToTest)) {
+      localStorage.setItem('dnd_device_last_mode', 'master');
+      setIsLoading(false);
+      triggerSuccess();
+      return;
     }
 
     setIsLoading(false);
@@ -271,28 +276,28 @@ export function PinPromptDialog({
 
     const deviceId = typeof window !== 'undefined' ? localStorage.getItem('dnd_device_id') : null;
 
-    if (verifyPassword(password)) {
-      if (deviceId) {
-        try {
-          await unlockDeviceToMasterAction(deviceId, password);
-          localStorage.setItem('dnd_device_last_mode', 'master');
-        } catch {}
-      }
-      setIsLoading(false);
-      triggerSuccess();
-      return;
-    }
-
     if (deviceId) {
       try {
         const res = await unlockDeviceToMasterAction(deviceId, password);
-        if (res.success) {
+        if (res?.success) {
           localStorage.setItem('dnd_device_last_mode', 'master');
           setIsLoading(false);
           triggerSuccess();
           return;
         }
+        if (res?.error) {
+          setIsLoading(false);
+          setError('Password di emergenza del Master non corretta.');
+          return;
+        }
       } catch {}
+    }
+
+    if (verifyPassword(password)) {
+      localStorage.setItem('dnd_device_last_mode', 'master');
+      setIsLoading(false);
+      triggerSuccess();
+      return;
     }
 
     setIsLoading(false);

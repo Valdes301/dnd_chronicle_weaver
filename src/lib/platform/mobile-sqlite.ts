@@ -764,7 +764,14 @@ export async function fetchMobileBootstrapData(activeCampaignId?: string) {
 
     const magicItems = db.MagicItem.filter(
       (i) => i.campaignId === cid || i.campaignId === 'system' || !i.campaignId
-    ).map(resolveEntityImages) as MagicItem[];
+    )
+      .sort((a, b) => {
+        const aSys = !a.campaignId || a.campaignId === 'system' ? 0 : 1;
+        const bSys = !b.campaignId || b.campaignId === 'system' ? 0 : 1;
+        if (aSys !== bSys) return aSys - bSys;
+        return String(a.updatedAt || '').localeCompare(String(b.updatedAt || ''));
+      })
+      .map(resolveEntityImages) as MagicItem[];
 
     const monsters = db.Monster.filter(
       (m) => m.campaignId === cid || m.campaignId === 'system' || !m.campaignId
@@ -1665,12 +1672,15 @@ export async function mobileSaveMagicItem(item: any) {
   const now = new Date().toISOString();
   const campaignId = item.target === 'system' ? 'system' : ensureValidCampId(db, item.campaignId);
   const formattedName = formatTitleOrTag(item.name) || 'Oggetto Magico';
-  const existing = item.id
-    ? db.MagicItem.find((i) => i.id === item.id)
-    : db.MagicItem.find(
-        (i) => (i.name || '').toLowerCase().trim() === formattedName.toLowerCase().trim() && i.campaignId === campaignId
-      );
-  const id = existing?.id || item.id || makeUuid();
+  const existingById = item.id ? db.MagicItem.find((i) => i.id === item.id) : undefined;
+  const existingByName = db.MagicItem.find(
+    (i) => (i.name || '').toLowerCase().trim() === formattedName.toLowerCase().trim() && i.campaignId === campaignId
+  );
+  const existing =
+    existingById && existingById.campaignId === campaignId
+      ? (existingByName && existingByName.id !== existingById.id ? existingByName : existingById)
+      : existingByName;
+  const id = existing?.id || (existingById ? makeUuid() : item.id) || makeUuid();
 
   let savedImageUrl = item.imageUrl || null;
   if (!savedImageUrl && item.imageData) {
@@ -1707,6 +1717,8 @@ export async function mobileSaveMagicItem(item: any) {
     description: item.description || '',
     cost: item.cost || 'N/D',
     damage: item.damage || '',
+    weight: item.weight || '',
+    mastery: item.mastery || '',
     techType: item.techType || 'none',
     imageUrl: savedImageUrl,
     thumbnailUrl,
@@ -3862,8 +3874,10 @@ export async function mobileSaveWeapon(weapon: any) {
     rarity: weapon.rarity || 'Comune',
     cost: weapon.cost || 'N/D',
     damage: weapon.damage || '',
+    weight: weapon.weight || '',
+    mastery: weapon.mastery || '',
     description: weapon.properties
-      ? `Proprietà: ${weapon.properties}${weapon.weight ? ` • Peso: ${weapon.weight}` : ''}${weapon.description ? `\n\n${weapon.description}` : ''}`
+      ? `Proprietà: ${weapon.properties}${weapon.mastery ? ` • Padronanza: ${weapon.mastery}` : ''}${weapon.weight ? ` • Peso: ${weapon.weight}` : ''}${weapon.description ? `\n\n${weapon.description}` : ''}`
       : weapon.description || '',
     techType: weapon.techType || 'damage',
     target: weapon.target || 'system',
@@ -3877,6 +3891,7 @@ export async function mobileSaveArmor(armor: any) {
     rarity: armor.rarity || 'Comune',
     cost: armor.cost || 'N/D',
     damage: armor.armorClass ? `CA ${armor.armorClass}` : '',
+    weight: armor.weight || '',
     description: [
       armor.armorClass ? `CA: ${armor.armorClass}` : '',
       armor.strength ? `Forza: ${armor.strength}` : '',
@@ -4170,6 +4185,8 @@ export async function mobileSaveCharacterBackpackItem(item: any) {
     cost: item.cost || null,
     damage: item.damage || null,
     properties: item.properties || null,
+    weight: item.weight || null,
+    mastery: item.mastery || null,
     description: item.description || null,
     imageUrl: item.imageUrl || null,
     isEquipped: item.isEquipped ? 1 : 0,
@@ -4208,6 +4225,8 @@ export async function mobileSendItemToCharacterBackpack(campaignId: string, char
     cost: item.cost || null,
     damage: item.damage || null,
     properties: item.properties || null,
+    weight: item.weight || null,
+    mastery: item.mastery || null,
     description: item.description || '',
     imageUrl: item.imageUrl || null,
     isEquipped: 0,
@@ -4229,12 +4248,12 @@ export async function mobileApplyStarterKitToCharacter(
   if (!Array.isArray(db.CharacterBackpackItem)) db.CharacterBackpackItem = [];
   const now = new Date().toISOString();
   const defaultStarterItems = [
-    { name: 'Zaino da esploratore', category: 'gear', quantity: 1, description: 'Include zaino, sacco a pelo, 10 giorni di razioni e borraccia.' },
-    { name: 'Pozione di Guarigione', category: 'consumable', quantity: 2, rarity: 'Comune', charges: '2 usi', damage: '2d4+2', description: 'Recupera punti ferita quando bevuta.' },
-    { name: 'Torcia', category: 'consumable', quantity: 5, description: 'Emana luce viva per 1 ora.' },
-    { name: 'Corda di canapa (15m)', category: 'gear', quantity: 1, description: 'Corda robusta per scalate o legature.' },
-    { name: 'Razioni da viaggio (1 giorno)', category: 'consumable', quantity: 7, description: 'Cibo conservato per i viaggi.' },
-    { name: 'Frecce (faretra)', category: 'gear', quantity: 20, description: 'Faretra con frecce da caccia e combattimento.' },
+    { name: 'Zaino da esploratore', category: 'gear', quantity: 1, weight: '2,5 kg', description: 'Include zaino, sacco a pelo, 10 giorni di razioni e borraccia.' },
+    { name: 'Pozione di Guarigione', category: 'consumable', quantity: 2, rarity: 'Comune', charges: '2 usi', damage: '2d4+2', weight: '0,25 kg', description: 'Recupera punti ferita quando bevuta.' },
+    { name: 'Torcia', category: 'consumable', quantity: 5, weight: '0,5 kg', description: 'Emana luce viva per 1 ora.' },
+    { name: 'Corda di canapa (15m)', category: 'gear', quantity: 1, weight: '5 kg', description: 'Corda robusta per scalate o legature.' },
+    { name: 'Razioni da viaggio (1 giorno)', category: 'consumable', quantity: 7, weight: '1 kg', description: 'Cibo conservato per i viaggi.' },
+    { name: 'Frecce (faretra)', category: 'gear', quantity: 20, weight: '0,05 kg', description: 'Faretra con frecce da caccia e combattimento.' },
   ];
   const starterItems = Array.isArray(customItems) && customItems.length > 0
     ? customItems.filter((it) => it && String(it.name || '').trim())
@@ -4257,6 +4276,8 @@ export async function mobileApplyStarterKitToCharacter(
       cost: item.cost || null,
       damage: item.damage || null,
       properties: item.properties || null,
+      weight: item.weight || null,
+      mastery: item.mastery || null,
       description: item.description || null,
       imageUrl: null,
       isEquipped: 0,

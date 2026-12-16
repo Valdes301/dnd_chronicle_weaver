@@ -178,6 +178,107 @@ export const SHEET_MANUAL_RULES: SystemRule[] = [
 * Entrare in sintonia (o sciogliere una sintonia) richiede di concentrarsi sull'oggetto durante un **Riposo Breve** (1 ora).`,
   },
   {
+    id: 'sheet-equip-carrying-capacity',
+    title: 'Capacità di Trasporto & Peso in Kg',
+    sourceBook: 'phb',
+    chapterTitle: 'Equipaggiamento & Magia',
+    tags: ['peso', 'kg', 'trasporto', 'ingombro', 'forza', 'monete'],
+    content: `La tua **Capacità di Trasporto massima** indica quanti chilogrammi puoi portare comodamente senza subire penalità al movimento:
+
+* **Formula base (D&D 5e):** **Punteggio di Forza × 7,5 kg** (es. con Forza 14 puoi trasportare fino a **105 kg**).
+* **Modificatore Taglia:** **× 0,5** se *Minuscola*, **× 1** se *Piccola* o *Media*, **× 2** se *Grande*, **× 4** se *Enorme*, **× 8** se *Mastodontica*.
+* **Monete:** **100 monete** di qualsiasi conio pesano **1 kg** (puoi scegliere nella scheda se includerle o meno nel calcolo).
+* **Sovraccarico:** se superi la tua capacità massima di trasporto, la tua **Velocità scende a 1,5 metri** finché non alleggerisci il carico.`,
+  },
+  {
+    id: 'sheet-mastery-drenare',
+    title: 'Padronanza: Drenare (Sap / Fiaccare)',
+    sourceBook: 'phb',
+    chapterTitle: 'Padronanza delle Armi (5e 2024)',
+    tags: ['padronanza', 'drenare', 'sap', 'fiaccare', 'armi', 'svantaggio'],
+    content: `**Armi tipiche:** Lancia, Mazza, Mazzafrusto, Picco da Guerra, Spada Lunga, Stella del Mattino.
+
+* **Effetto per il Giocatore:** quando colpisci una creatura con quest'arma, essa subisce **Svantaggio al suo prossimo tiro per colpire** effettuato prima dell'inizio del tuo prossimo turno.
+* Ottima per proteggere te stesso e gli alleati in prima linea.`,
+  },
+  {
+    id: 'sheet-mastery-graffio',
+    title: 'Padronanza: Graffio (Graze)',
+    sourceBook: 'phb',
+    chapterTitle: 'Padronanza delle Armi (5e 2024)',
+    tags: ['padronanza', 'graffio', 'graze', 'armi', 'danni'],
+    content: `**Armi tipiche:** Falcione, Spadone.
+
+* **Effetto per il Giocatore:** se il tuo tiro per colpire con quest'arma **manca** una creatura, puoi comunque infliggerle danni pari al **modificatore della caratteristica** usata per effettuare l'attacco (minimo 0; il tipo di danno è lo stesso dell'arma).
+* Questo danno può essere aumentato solo aumentando il modificatore di caratteristica.`,
+  },
+  {
+    id: 'sheet-mastery-incalzare',
+    title: 'Padronanza: Incalzare (Cleave)',
+    sourceBook: 'phb',
+    chapterTitle: 'Padronanza delle Armi (5e 2024)',
+    tags: ['padronanza', 'incalzare', 'cleave', 'armi', 'attacco extra'],
+    content: `**Armi tipiche:** Alabarda, Ascia Bipenne.
+
+* **Effetto per il Giocatore:** **1 volta per turno**, quando colpisci una creatura con un attacco in mischia con quest'arma, puoi effettuare **1 attacco in mischia gratuito** con la stessa arma contro una seconda creatura entro **1,5 m** dalla prima ed entro la tua portata.
+* Se questo attacco extra colpisce, tiri i dadi danno dell'arma **senza aggiungere il tuo modificatore di caratteristica** al danno (a meno che il modificatore non sia negativo).`,
+  },
+  {
+    id: 'sheet-mastery-lentezza',
+    title: 'Padronanza: Lentezza (Slow / Rallentare)',
+    sourceBook: 'phb',
+    chapterTitle: 'Padronanza delle Armi (5e 2024)',
+    tags: ['padronanza', 'lentezza', 'slow', 'rallentare', 'armi', 'velocità'],
+    content: `**Armi tipiche:** Arco Lungo, Balestra Leggera, Fionda, Frusta, Giavellotto, Moschetto, Randello.
+
+* **Effetto per il Giocatore:** se colpisci una creatura con quest'arma e le infliggi danni, puoi ridurre la sua **Velocità di 3 metri** fino all'inizio del tuo prossimo turno.
+* Se la creatura viene colpita più volte con armi dotate di *Lentezza*, la riduzione non si somma oltre i 3 metri.`,
+  },
+  {
+    id: 'sheet-mastery-sbilanciare',
+    title: 'Padronanza: Sbilanciare (Topple)',
+    sourceBook: 'phb',
+    chapterTitle: 'Padronanza delle Armi (5e 2024)',
+    tags: ['padronanza', 'sbilanciare', 'topple', 'armi', 'prono'],
+    content: `**Armi tipiche:** Ascia da Battaglia, Bastone, Lancia da Cavaliere, Mazza Pesante, Tridente.
+
+* **Effetto per il Giocatore:** quando colpisci una creatura con quest'arma, puoi costringerla a effettuare un **Tiro Salvezza su Costituzione** (**CD = 8 + modificatore caratteristica usato per l'attacco + Bonus di Competenza**).
+* Se fallisce, la creatura cade **Prona** (concedendo Vantaggio agli attacchi in mischia contro di lei).`,
+  },
+  {
+    id: 'sheet-mastery-scalfire',
+    title: 'Padronanza: Scalfire (Nick)',
+    sourceBook: 'phb',
+    chapterTitle: 'Padronanza delle Armi (5e 2024)',
+    tags: ['padronanza', 'scalfire', 'nick', 'armi', 'leggera', 'due armi'],
+    content: `**Armi tipiche:** Falcetto, Martello Leggero, Pugnale, Scimitarra.
+
+* **Effetto per il Giocatore:** quando effettui l'attacco extra della proprietà **Leggera**, puoi eseguirlo come parte della tua **Azione di Attacco** anziché spendere la tua **Azione Bonus**!
+* Puoi applicare *Scalfire* **1 sola volta per turno** (lasciandoti l'Azione Bonus libera per incantesimi o altre manovre).`,
+  },
+  {
+    id: 'sheet-mastery-spinta',
+    title: 'Padronanza: Spinta (Push)',
+    sourceBook: 'phb',
+    chapterTitle: 'Padronanza delle Armi (5e 2024)',
+    tags: ['padronanza', 'spinta', 'push', 'armi', 'movimento'],
+    content: `**Armi tipiche:** Balestra Pesante, Martello da Guerra, Picca, Randello Pesante.
+
+* **Effetto per il Giocatore:** quando colpisci una creatura con quest'arma, puoi **spingerla fino a 3 metri** in linea retta lontano da te, purché sia di taglia **Grande o inferiore**.
+* Ottima per allontanare nemici dai compagni o spingerli in pericoli ambientali.`,
+  },
+  {
+    id: 'sheet-mastery-vessazione',
+    title: 'Padronanza: Vessazione (Vex)',
+    sourceBook: 'phb',
+    chapterTitle: 'Padronanza delle Armi (5e 2024)',
+    tags: ['padronanza', 'vessazione', 'vex', 'armi', 'vantaggio'],
+    content: `**Armi tipiche:** Arco Corto, Ascia (da mano), Balestra a Mano, Cerbottana, Dardo, Pistola, Spada Corta, Stocco.
+
+* **Effetto per il Giocatore:** quando colpisci una creatura con quest'arma e le infliggi danni, ottieni **Vantaggio al tuo prossimo tiro per colpire** contro quella stessa creatura prima della fine del tuo prossimo turno.
+* Perfetta per concatenare colpi critici o attivare l'*Attacco Furtivo* del Ladro.`,
+  },
+  {
     id: 'sheet-magic-slots',
     title: 'Lancio di Incantesimi, Slot e CD',
     sourceBook: 'phb',
@@ -214,14 +315,20 @@ export const SHEET_MANUAL_RULES: SystemRule[] = [
   },
   {
     id: 'sheet-ranger-padronanza-armi',
-    title: "Padronanza d'Armi",
+    title: "Padronanza d'Armi (5e 2024)",
     sourceBook: 'phb',
     chapterTitle: 'Classi & Privilegi: Ranger',
-    tags: ['ranger', 'padronanza', 'armi'],
-    content: `L'addestramento marziale ti consente di sfruttare le **Proprietà di Padronanza** delle armi in cui sei competente (di norma 2 armi scelte al 1° livello, modificabili dopo un Riposo Lungo):
+    tags: ['ranger', 'padronanza', 'armi', 'drenare', 'graffio', 'incalzare', 'lentezza', 'sbilanciare', 'scalfire', 'spinta', 'vessazione'],
+    content: `L'addestramento marziale ti consente di sfruttare le **Proprietà di Padronanza (Weapon Mastery)** delle armi in cui sei competente (modificabili dopo un Riposo Lungo):
 
-* **Lento (es. Arco Lungo):** se colpisci e infliggi danni, riduci di 3m la velocità del bersaglio fino all'inizio del tuo turno successivo.
-* **Incalzare / Vex / Nick:** applica l'effetto tattico riportato nelle note dell'arma.`,
+* **Drenare (Sap):** il bersaglio colpito ha *Svantaggio* al suo prossimo tiro per colpire.
+* **Graffio (Graze):** anche se manchi, infliggi danni pari al tuo modificatore di caratteristica.
+* **Incalzare (Cleave):** colpendo un nemico, fai 1 attacco extra contro un bersaglio adiacente a 1,5m (solo dado arma).
+* **Lentezza (Slow):** riduci di 3 metri la Velocità del bersaglio colpito fino al tuo prossimo turno.
+* **Sbilanciare (Topple):** il bersaglio effettua un TS Costituzione (CD 8 + Mod. Car. + Comp.) o cade *Prono*.
+* **Scalfire (Nick):** l'attacco extra dell'arma *Leggera* si compie nell'Azione di Attacco anziché nell'Azione Bonus.
+* **Spinta (Push):** spingi una creatura Grande o inferiore fino a 3 metri lontano da te.
+* **Vessazione (Vex):** colpendo ottieni *Vantaggio* al tuo prossimo tiro per colpire contro lo stesso bersaglio.`,
   },
   {
     id: 'sheet-ranger-stile-combattimento',
@@ -1494,7 +1601,7 @@ export async function loadAndSeedSheetManualRules(forceSyncMissing = false): Pro
 
       const alreadySeeded =
         typeof window !== 'undefined' &&
-        localStorage.getItem('dnd_sheet_rules_seeded_v13') === 'true';
+        localStorage.getItem('dnd_sheet_rules_seeded_v14') === 'true';
 
       const missing = SHEET_MANUAL_RULES.filter(
         (seed) =>
@@ -1508,7 +1615,7 @@ export async function loadAndSeedSheetManualRules(forceSyncMissing = false): Pro
       if (missing.length > 0 && (!alreadySeeded || forceSyncMissing)) {
         await actions.importSystemRulesAction(missing);
         if (typeof window !== 'undefined') {
-          localStorage.setItem('dnd_sheet_rules_seeded_v13', 'true');
+          localStorage.setItem('dnd_sheet_rules_seeded_v14', 'true');
         }
         const refreshed = await actions.getSystemRulesAction();
         if (refreshed?.success && Array.isArray(refreshed.data)) {
@@ -1521,7 +1628,7 @@ export async function loadAndSeedSheetManualRules(forceSyncMissing = false): Pro
       }
 
       if (typeof window !== 'undefined' && !alreadySeeded && saved.some((r) => r.id?.startsWith('sheet-'))) {
-        localStorage.setItem('dnd_sheet_rules_seeded_v13', 'true');
+        localStorage.setItem('dnd_sheet_rules_seeded_v14', 'true');
       }
 
       const merged = saved.map((r) => ({

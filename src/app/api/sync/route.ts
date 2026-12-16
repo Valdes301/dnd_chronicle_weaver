@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { buildCorsHeaders, handleCorsOptions } from '@/lib/sync/server-cors';
 import {
   applyClientSyncToServer,
+  diagnoseSyncTokenFailure,
   exportServerSyncPayload,
   extractSyncTokenFromHeaders,
   getServerSyncStatus,
@@ -22,7 +23,7 @@ export async function GET(req: NextRequest) {
 
   if (!verifySyncToken(token)) {
     return NextResponse.json(
-      { success: false, error: 'Token di sincronizzazione non valido o mancante.' },
+      { success: false, error: diagnoseSyncTokenFailure(token) },
       { status: 401, headers }
     );
   }
@@ -60,7 +61,7 @@ export async function POST(req: NextRequest) {
 
   if (!verifySyncToken(token)) {
     return NextResponse.json(
-      { success: false, error: 'Token di sincronizzazione non valido o mancante.' },
+      { success: false, error: diagnoseSyncTokenFailure(token) },
       { status: 401, headers }
     );
   }

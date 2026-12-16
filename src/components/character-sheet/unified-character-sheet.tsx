@@ -32,12 +32,26 @@ import {
   type SheetCompendiaProp,
   type SheetHelpTarget,
 } from '@/components/character-sheet/sheet-info-modal';
-import type { CharacterBackpackItem, PlayerCharacter } from '@/lib/types';
+import type { CharacterBackpackItem, MagicItem, PlayerCharacter } from '@/lib/types';
 import * as actions from '@/lib/platform/client-actions';
 import { useLiveSession } from '@/lib/live-sync/live-session-context';
 import { isPlayerMode } from '@/lib/pin-storage';
 import { useToast } from '@/hooks/use-toast';
 import { BackpackPickerModal } from '@/components/character-sheet/backpack-picker-modal';
+import {
+  WEAPON_MASTERY_OPTIONS,
+  computeSheetTotalWeightBreakdown,
+  computeWeaponAttackProfile,
+  findBestWeaponOrItemMatch,
+  formatWeightKg,
+  getWeaponMasteryInfo,
+  normalizeWeaponMastery,
+  parseWeightKg,
+  resolveItemWeightKg,
+  searchWeaponSuggestions,
+  type CompendiumMatchResult,
+  type CompendiumSearchCatalog,
+} from '@/lib/weapon-utils';
 import {
   Save,
   Plus,
@@ -66,6 +80,10 @@ import {
   Crown,
   ArrowRight,
   CheckCircle2,
+  Scale,
+  Wand2,
+  PlusCircle,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   AlertDialog,
@@ -151,6 +169,90 @@ function AutoResizeTextarea({
   );
 }
 
+function SheetNumberInput({
+  value,
+  onCommit,
+  fallbackValue = 0,
+  min = 0,
+  max,
+  className,
+  onFocus,
+  onBlur,
+  ...props
+}: Omit<
+  React.InputHTMLAttributes<HTMLInputElement>,
+  'value' | 'onChange' | 'type' | 'min' | 'max'
+> & {
+  value: number | string | undefined | null;
+  onCommit: (num: number) => void;
+  fallbackValue?: number;
+  min?: number;
+  max?: number;
+}) {
+  const formatExternal = (v: number | string | undefined | null) => {
+    if (v === undefined || v === null || v === '') return '';
+    const n = Number(v);
+    return Number.isFinite(n) ? String(Math.trunc(n)) : '';
+  };
+
+  const [isFocused, setIsFocused] = useState(false);
+  const [draft, setDraft] = useState<string>(() => formatExternal(value));
+
+  useEffect(() => {
+    if (!isFocused) {
+      setDraft(formatExternal(value));
+    }
+  }, [value, isFocused]);
+
+  const clampValue = (n: number) => {
+    let next = n;
+    if (typeof min === 'number') next = Math.max(min, next);
+    if (typeof max === 'number') next = Math.min(max, next);
+    return next;
+  };
+
+  return (
+    <input
+      {...props}
+      type="text"
+      inputMode="numeric"
+      value={isFocused ? draft : formatExternal(value)}
+      onFocus={(e) => {
+        setIsFocused(true);
+        setDraft(formatExternal(value));
+        onFocus?.(e);
+      }}
+      onChange={(e) => {
+        const allowNegative = typeof min === 'number' && min < 0;
+        const raw = e.target.value;
+        const cleaned = allowNegative
+          ? raw.replace(/(?!^)-|[^0-9-]/g, '')
+          : raw.replace(/[^0-9]/g, '');
+        const parsed = parseInt(cleaned, 10);
+        if (!Number.isNaN(parsed)) {
+          const nextVal = typeof max === 'number' ? Math.min(max, parsed) : parsed;
+          setDraft(cleaned.length > 1 && !cleaned.startsWith('-') ? String(parsed) : cleaned);
+          onCommit(nextVal);
+          return;
+        }
+        setDraft(cleaned);
+      }}
+      onBlur={(e) => {
+        setIsFocused(false);
+        const trimmed = draft.trim();
+        const parsed = parseInt(trimmed, 10);
+        const resolved = Number.isNaN(parsed) ? fallbackValue : clampValue(parsed);
+        setDraft(String(resolved));
+        if (Number.isNaN(parsed) || String(resolved) !== formatExternal(value)) {
+          onCommit(resolved);
+        }
+        onBlur?.(e);
+      }}
+      className={className}
+    />
+  );
+}
+
 async function compressPortraitToDataUri(file: File, maxDim = 640): Promise<string> {
   const rawDataUrl = await new Promise<string>((resolve, reject) => {
     const r = new FileReader();
@@ -216,7 +318,12 @@ function buildSheetDataFromCharacter(
           hitDice: {
             ...defaults.hitDice,
             ...(parsed.hitDice || {}),
-            total: Math.max(Number(parsed.hitDice?.total || 0), resolved.level),
+            total:
+              typeof parsed.hitDice?.total === 'number' &&
+              Number.isFinite(parsed.hitDice.total) &&
+              !effectivePending
+                ? parsed.hitDice.total
+                : Math.max(Number(parsed.hitDice?.total || 0), resolved.level),
           },
           header: {
             ...defaults.header,
@@ -331,6 +438,21 @@ export function UnifiedCharacterSheet({
   const [showFirstSaveLockDialog, setShowFirstSaveLockDialog] = useState(false);
   const [showLevelUpPopup, setShowLevelUpPopup] = useState(false);
   const lastShownPendingKeyRef = useRef<string>('');
+  const [focusedAttackIdx, setFocusedAttackIdx] = useState<number | null>(null);
+  const [localAddedDbItems, setLocalAddedDbItems] = useState<MagicItem[]>([]);
+  const [createWeaponDialog, setCreateWeaponDialog] = useState<{
+    attackIdx: number;
+    name: string;
+    category: string;
+    damage: string;
+    properties: string;
+    mastery: string;
+    weight: string;
+    rarity: string;
+    cost: string;
+    description: string;
+  } | null>(null);
+  const [isSavingNewWeapon, setIsSavingNewWeapon] = useState(false);
 
   const isClassLocked = Boolean(character?.id || data.classLocked);
 
@@ -639,6 +761,190 @@ export function UnifiedCharacterSheet({
   const level = Number(data.header.level) || 1;
   const pb = data.proficiencyBonus || calcProficiencyBonus(level);
 
+  const compendiumCatalog = React.useMemo<CompendiumSearchCatalog>(() => {
+    const mergedAllItems = [
+      ...localAddedDbItems,
+      ...(compendia?.allItems || []),
+      ...(compendia?.dbMagicItems || []),
+    ];
+    return {
+      allWeapons: compendia?.allWeapons || [],
+      allArmor: compendia?.allArmor || [],
+      magicWeapons: [...localAddedDbItems, ...(compendia?.magicWeapons || [])],
+      magicArmor: compendia?.magicArmor || [],
+      allItems: mergedAllItems,
+    };
+  }, [compendia, localAddedDbItems]);
+
+  const weightBreakdown = React.useMemo(
+    () => computeSheetTotalWeightBreakdown(data, compendiumCatalog),
+    [data, compendiumCatalog]
+  );
+
+  const applyCompendiumMatchToAttack = useCallback(
+    (idx: number, match: CompendiumMatchResult, overwriteName = false) => {
+      const profile = computeWeaponAttackProfile(
+        match,
+        {
+          stats: data.stats,
+          proficiencyBonus: pb,
+          proficiencies: data.proficiencies,
+        },
+        compendiumCatalog
+      );
+      setIsDirty(true);
+      setData((prev) => {
+        const list = [...(prev.attacks || [])];
+        if (!list[idx]) return prev;
+        list[idx] = {
+          ...list[idx],
+          name: overwriteName || !list[idx].name?.trim() ? profile.name : list[idx].name,
+          bonus: profile.bonus,
+          damage: profile.damage,
+          type: profile.type,
+          notes: profile.notes,
+          mastery: profile.mastery,
+          weight: profile.weight,
+        };
+        return { ...prev, attacks: list };
+      });
+      setFocusedAttackIdx(null);
+      toast({
+        title: `Arma compilata: ${profile.name}`,
+        description: [
+          `Bonus ${profile.bonus}`,
+          profile.damage ? `Danni ${profile.damage}` : null,
+          profile.mastery ? `Padronanza ${profile.mastery}` : null,
+          profile.weight ? `Peso ${profile.weight}` : null,
+        ]
+          .filter(Boolean)
+          .join(' • '),
+      });
+    },
+    [data.stats, data.proficiencies, pb, compendiumCatalog, toast]
+  );
+
+  const handleOpenCreateWeaponModal = useCallback(
+    (idx: number) => {
+      const atk = data.attacks[idx];
+      if (!atk) return;
+      setCreateWeaponDialog({
+        attackIdx: idx,
+        name: atk.name.trim(),
+        category: 'Arma da guerra in mischia',
+        damage: [atk.damage?.trim(), atk.type?.trim()].filter(Boolean).join(' ') || '1d8 tagliente',
+        properties: atk.notes?.trim() || '',
+        mastery: normalizeWeaponMastery(atk.mastery) || '',
+        weight: atk.weight?.trim() || '1 kg',
+        rarity: 'Comune',
+        cost: '15 mo',
+        description: atk.notes?.trim() || 'Arma personalizzata aggiunta dalla scheda personaggio.',
+      });
+    },
+    [data.attacks]
+  );
+
+  const handleSaveNewWeaponToDb = async () => {
+    if (!createWeaponDialog || !createWeaponDialog.name.trim()) return;
+    setIsSavingNewWeapon(true);
+    try {
+      const masteryClean = normalizeWeaponMastery(createWeaponDialog.mastery);
+      const fullDesc = [
+        createWeaponDialog.damage ? `Danno: ${createWeaponDialog.damage}` : null,
+        createWeaponDialog.properties ? `Proprietà: ${createWeaponDialog.properties}` : null,
+        masteryClean ? `Padronanza 5e: ${masteryClean}` : null,
+        createWeaponDialog.weight ? `Peso: ${createWeaponDialog.weight}` : null,
+        createWeaponDialog.description ? `\n${createWeaponDialog.description}` : null,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const newItemPayload: Partial<MagicItem> & { campaignId: string } = {
+        campaignId,
+        name: createWeaponDialog.name.trim(),
+        type: createWeaponDialog.category.trim() || 'Arma',
+        rarity: createWeaponDialog.rarity.trim() || 'Comune',
+        attunement: 'No',
+        cost: createWeaponDialog.cost.trim() || '—',
+        damage: createWeaponDialog.damage.trim() || '1d6 tagliente',
+        weight: createWeaponDialog.weight.trim() || '1 kg',
+        mastery: masteryClean || null,
+        techType: 'damage',
+        description: fullDesc,
+      };
+
+      const res = await actions.saveMagicItem(newItemPayload);
+      if (res?.success) {
+        const savedItem: MagicItem = {
+          id: (res as any)?.data?.id || `custom_weapon_${Date.now()}`,
+          campaignId,
+          name: newItemPayload.name!,
+          type: newItemPayload.type!,
+          rarity: newItemPayload.rarity!,
+          attunement: newItemPayload.attunement!,
+          cost: newItemPayload.cost!,
+          damage: newItemPayload.damage!,
+          weight: newItemPayload.weight,
+          mastery: newItemPayload.mastery,
+          techType: 'damage',
+          description: fullDesc,
+          source: 'created',
+        };
+        setLocalAddedDbItems((prev) => [
+          savedItem,
+          ...prev.filter((i) => i.name.toLowerCase() !== savedItem.name.toLowerCase()),
+        ]);
+
+        // Compila subito la riga dell'attacco con i nuovi dati
+        const profile = computeWeaponAttackProfile(
+          { kind: 'magicWeapon', item: savedItem, matchedBy: 'exact' },
+          { stats: data.stats, proficiencyBonus: pb, proficiencies: data.proficiencies },
+          compendiumCatalog
+        );
+        const targetIdx = createWeaponDialog.attackIdx;
+        setIsDirty(true);
+        setData((prev) => {
+          const list = [...(prev.attacks || [])];
+          if (list[targetIdx]) {
+            list[targetIdx] = {
+              ...list[targetIdx],
+              name: savedItem.name,
+              bonus: list[targetIdx].bonus && list[targetIdx].bonus !== '+' ? list[targetIdx].bonus : profile.bonus,
+              damage: profile.damage || list[targetIdx].damage,
+              type: profile.type || list[targetIdx].type,
+              notes: createWeaponDialog.properties.trim() || list[targetIdx].notes,
+              mastery: masteryClean || list[targetIdx].mastery,
+              weight: createWeaponDialog.weight.trim() || list[targetIdx].weight,
+            };
+          }
+          return { ...prev, attacks: list };
+        });
+
+        window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+        onCompendiaUpdated?.();
+        setCreateWeaponDialog(null);
+        toast({
+          title: 'Arma salvata nel Database!',
+          description: `"${savedItem.name}" è ora disponibile in Armeria e per tutti i giocatori.`,
+        });
+      } else {
+        toast({
+          variant: 'destructive',
+          title: 'Errore salvataggio arma',
+          description: res?.error || 'Impossibile salvare nel database.',
+        });
+      }
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Errore salvataggio arma',
+        description: err?.message || 'Errore imprevisto.',
+      });
+    } finally {
+      setIsSavingNewWeapon(false);
+    }
+  };
+
   const strMod = calcStatMod(data.stats.strength);
   const dexMod = calcStatMod(data.stats.dexterity);
   const conMod = calcStatMod(data.stats.constitution);
@@ -851,8 +1157,8 @@ export function UnifiedCharacterSheet({
         class: data.header.className || character?.class || 'Ranger',
         archetype: data.header.specialization || character?.archetype || null,
         level: resolvedSaveLevel,
-        hitPoints: Number(data.hp.max) || character?.hitPoints || 10,
-        armorClass: Number(data.armorClass) || character?.armorClass || 10,
+        hitPoints: Number.isFinite(Number(data.hp.max)) ? Number(data.hp.max) : (character?.hitPoints ?? 10),
+        armorClass: Number.isFinite(Number(data.armorClass)) ? Number(data.armorClass) : (character?.armorClass ?? 10),
         strength: Number(data.stats.strength),
         dexterity: Number(data.stats.dexterity),
         constitution: Number(data.stats.constitution),
@@ -1416,12 +1722,12 @@ export function UnifiedCharacterSheet({
                   <span className="block text-[9px] font-bold uppercase tracking-wider text-primary">
                     Livello
                   </span>
-                  <input
-                    type="number"
+                  <SheetNumberInput
                     min={1}
                     max={20}
+                    fallbackValue={1}
                     value={data.header.level}
-                    onChange={(e) => updateField('header.level', parseInt(e.target.value, 10) || 1)}
+                    onCommit={(val) => updateField('header.level', val)}
                     className="w-full text-center text-xl font-black font-mono tabular-nums bg-transparent border-0 focus:outline-none p-0 text-foreground"
                   />
                 </div>
@@ -1506,15 +1812,31 @@ export function UnifiedCharacterSheet({
                   </span>
                 </div>
 
-                {/* Velocità */}
-                <div className={cn(subPanelClass, 'text-center flex flex-col items-center justify-center h-full')}>
+                {/* Velocità & Carico */}
+                <div className={cn(subPanelClass, 'text-center flex flex-col items-center justify-center h-full gap-1')}>
                   <span className="text-[10px] font-bold uppercase text-muted-foreground">Velocità</span>
                   <input
                     value={data.speed}
                     onChange={(e) => updateField('speed', e.target.value)}
-                    className="w-full text-center text-sm font-bold font-mono bg-transparent border-0 focus:outline-none p-0 text-foreground mt-0.5"
+                    className="w-full text-center text-sm font-bold font-mono bg-transparent border-0 focus:outline-none p-0 text-foreground"
                     placeholder="9m"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('page2')}
+                    title="Peso trasportato / Capacità massima (clicca per aprire Equipaggiamento)"
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] font-mono font-bold border transition-colors cursor-pointer',
+                      weightBreakdown.isOverloaded
+                        ? 'border-rose-500/60 bg-rose-950/40 text-rose-300'
+                        : weightBreakdown.isHeavilyEncumbered
+                          ? 'border-amber-500/50 bg-amber-950/30 text-amber-300'
+                          : 'border-border/70 bg-background/60 text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    <Scale className="h-2.5 w-2.5" />
+                    {formatWeightKg(weightBreakdown.totalKg, false)}/{formatWeightKg(weightBreakdown.capacityKg)}
+                  </button>
                 </div>
               </div>
 
@@ -1678,12 +2000,11 @@ export function UnifiedCharacterSheet({
                       </div>
                       <div className="flex items-center justify-center gap-1 sm:gap-1.5 text-[10px] sm:text-xs font-semibold">
                         <span className="text-[9px] sm:text-[10px] text-muted-foreground">Punt.</span>
-                        <input
-                          type="number"
+                        <SheetNumberInput
+                          min={0}
+                          fallbackValue={0}
                           value={statVal}
-                          onChange={(e) =>
-                            updateField(`stats.${key}`, parseInt(e.target.value, 10) || 10)
-                          }
+                          onCommit={(val) => updateField(`stats.${key}`, val)}
                           className="w-9 sm:w-11 text-center font-bold font-mono tabular-nums bg-background/80 border border-border rounded h-5 sm:h-6 text-[11px] sm:text-xs text-foreground focus:outline-none focus:border-primary px-0.5"
                         />
                       </div>
@@ -1812,10 +2133,11 @@ export function UnifiedCharacterSheet({
                   }
                 />
               </div>
-              <input
-                type="number"
+              <SheetNumberInput
+                min={0}
+                fallbackValue={0}
                 value={data.armorClass}
-                onChange={(e) => updateField('armorClass', parseInt(e.target.value, 10) || 10)}
+                onCommit={(val) => updateField('armorClass', val)}
                 className="w-full text-center text-xl font-black font-mono tabular-nums bg-transparent border-0 focus:outline-none p-0 text-sky-400 my-1"
               />
               <span className="text-[10px] text-muted-foreground">Classe Armatura</span>
@@ -1842,28 +2164,31 @@ export function UnifiedCharacterSheet({
               <div className="grid grid-cols-3 gap-2 text-center">
                 <div>
                   <span className="text-[10px] font-semibold uppercase block text-muted-foreground">Max</span>
-                  <input
-                    type="number"
+                  <SheetNumberInput
+                    min={0}
+                    fallbackValue={0}
                     value={data.hp.max}
-                    onChange={(e) => updateField('hp.max', parseInt(e.target.value, 10) || 10)}
+                    onCommit={(val) => updateField('hp.max', val)}
                     className="w-full text-center font-bold font-mono tabular-nums text-sm border-b border-border/70 bg-transparent focus:border-primary focus:outline-none text-foreground py-0.5"
                   />
                 </div>
                 <div>
                   <span className="text-[10px] font-semibold uppercase block text-muted-foreground">Attuali</span>
-                  <input
-                    type="number"
+                  <SheetNumberInput
+                    min={0}
+                    fallbackValue={0}
                     value={data.hp.current}
-                    onChange={(e) => updateField('hp.current', parseInt(e.target.value, 10) || 0)}
+                    onCommit={(val) => updateField('hp.current', val)}
                     className="w-full text-center font-black font-mono tabular-nums text-sm text-rose-400 border-b border-border/70 bg-transparent focus:border-rose-400 focus:outline-none py-0.5"
                   />
                 </div>
                 <div>
                   <span className="text-[10px] font-semibold uppercase block text-muted-foreground">Temp</span>
-                  <input
-                    type="number"
+                  <SheetNumberInput
+                    min={0}
+                    fallbackValue={0}
                     value={data.hp.temp}
-                    onChange={(e) => updateField('hp.temp', parseInt(e.target.value, 10) || 0)}
+                    onCommit={(val) => updateField('hp.temp', val)}
                     className="w-full text-center font-bold font-mono tabular-nums text-sm border-b border-border/70 bg-transparent focus:border-primary focus:outline-none text-emerald-400 py-0.5"
                   />
                 </div>
@@ -1912,23 +2237,21 @@ export function UnifiedCharacterSheet({
               <div className="grid grid-cols-2 gap-1.5 text-[10px] border-t border-border/50 pt-1">
                 <div>
                   <span className="text-muted-foreground block">Tot</span>
-                  <input
-                    type="number"
+                  <SheetNumberInput
+                    min={0}
+                    fallbackValue={0}
                     value={data.hitDice.total}
-                    onChange={(e) =>
-                      updateField('hitDice.total', parseInt(e.target.value, 10) || level)
-                    }
+                    onCommit={(val) => updateField('hitDice.total', val)}
                     className="w-full text-center font-bold font-mono bg-transparent border-0 text-foreground p-0 focus:outline-none"
                   />
                 </div>
                 <div>
                   <span className="text-muted-foreground block">Spesi</span>
-                  <input
-                    type="number"
+                  <SheetNumberInput
+                    min={0}
+                    fallbackValue={0}
                     value={data.hitDice.spent}
-                    onChange={(e) =>
-                      updateField('hitDice.spent', parseInt(e.target.value, 10) || 0)
-                    }
+                    onCommit={(val) => updateField('hitDice.spent', val)}
                     className="w-full text-center font-bold font-mono bg-transparent border-0 text-foreground p-0 focus:outline-none"
                   />
                 </div>
@@ -2039,12 +2362,28 @@ export function UnifiedCharacterSheet({
             </div>
           </div>
 
-          {/* RIGA 4: ATTACCHI */}
+          {/* RIGA 4: ATTACCHI & ARMI (AUTO-COMPILAZIONE DB + PADRONANZA 5E + PESO KG) */}
           <div className={sectionCardClass}>
             <div className="flex flex-wrap items-center justify-between border-b border-border/70 pb-2 mb-2.5 gap-2">
-              <span className="font-headline font-bold text-sm uppercase tracking-wider text-primary">
-                Attacchi & Armi
-              </span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="font-headline font-bold text-sm uppercase tracking-wider text-primary">
+                  Attacchi &amp; Armi
+                </span>
+                <SheetInfoTrigger
+                  size="xs"
+                  title="Padronanza delle Armi (D&D 5e 2024)"
+                  onClick={() =>
+                    setHelpTarget({
+                      kind: 'manual',
+                      ruleId: 'sheet-ranger-padronanza-armi',
+                      ruleTitle: 'Padronanza delle Armi (D&D 5e 2024)',
+                    })
+                  }
+                />
+                <span className="text-[10px] text-muted-foreground hidden sm:inline">
+                  • Digita il nome di un&apos;arma per compilarla dal DB o aggiungerla
+                </span>
+              </div>
               <div className="flex items-center gap-1.5">
                 <Button
                   type="button"
@@ -2062,7 +2401,7 @@ export function UnifiedCharacterSheet({
                   onClick={() => {
                     updateField('attacks', [
                       ...data.attacks,
-                      { id: String(Date.now()), name: '', bonus: '+', damage: '', type: '', notes: '' },
+                      { id: String(Date.now()), name: '', bonus: '+', damage: '', type: '', notes: '', mastery: '', weight: '' },
                     ]);
                   }}
                   className="h-7 px-2 text-xs gap-1"
@@ -2072,22 +2411,47 @@ export function UnifiedCharacterSheet({
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[540px] text-xs text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-border/70 font-semibold uppercase text-[10px] text-muted-foreground">
-                    <th className="py-1.5 px-1">Attacco</th>
-                    <th className="py-1.5 px-1 w-20 text-center">Bonus</th>
-                    <th className="py-1.5 px-1 w-24 text-center">Danni</th>
-                    <th className="py-1.5 px-1 w-24 text-center">Tipo</th>
-                    <th className="py-1.5 px-1">Note</th>
-                    <th className="py-1.5 px-1 w-8"></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.attacks.map((atk, idx) => (
-                    <tr key={atk.id || idx} className="border-b border-border/40 last:border-b-0">
-                      <td className="py-1 px-1">
+            <div className="space-y-2">
+              {data.attacks.map((atk, idx) => {
+                const dbMatch = atk.name?.trim()
+                  ? findBestWeaponOrItemMatch(atk.name, compendiumCatalog)
+                  : null;
+                const isWeaponOrGearMatch =
+                  dbMatch &&
+                  (dbMatch.kind === 'weapon' ||
+                    dbMatch.kind === 'magicWeapon' ||
+                    (dbMatch.kind === 'item' &&
+                      ((dbMatch.item as MagicItem).type || '').toLowerCase().includes('arma')));
+                const effectiveMatch = isWeaponOrGearMatch ? dbMatch : null;
+                const suggestions =
+                  focusedAttackIdx === idx
+                    ? searchWeaponSuggestions(atk.name || '', compendiumCatalog, 7)
+                    : [];
+                const resolvedDbMastery = effectiveMatch
+                  ? normalizeWeaponMastery((effectiveMatch.item as any).mastery) ||
+                    inferMasteryFromWeaponNameOrType(
+                      atk.name || effectiveMatch.item.name,
+                      (effectiveMatch.item as any).type,
+                      compendiumCatalog.allWeapons
+                    )
+                  : '';
+                const displayMastery = normalizeWeaponMastery(atk.mastery) || resolvedDbMastery;
+                const masteryInfo = getWeaponMasteryInfo(displayMastery);
+                const resolvedKg = resolveItemWeightKg(atk.name, atk.weight, compendiumCatalog);
+                const matchedDamageRaw = effectiveMatch ? String((effectiveMatch.item as any).damage || '').trim() : '';
+
+                return (
+                  <div
+                    key={atk.id || idx}
+                    className={cn(
+                      subPanelClass,
+                      'p-2 space-y-1.5 relative transition-colors',
+                      effectiveMatch ? 'border-emerald-500/35' : ''
+                    )}
+                  >
+                    <div className="grid grid-cols-12 gap-1.5 items-center">
+                      {/* Nome arma + Autocomplete DB */}
+                      <div className="col-span-12 sm:col-span-4 relative">
                         <div className="flex items-center gap-1">
                           <SheetInfoTrigger
                             size="xs"
@@ -2099,6 +2463,8 @@ export function UnifiedCharacterSheet({
                                 preferredSection: 'equipaggiamento',
                                 fallbackNotes: [
                                   atk.damage ? `Danno: ${atk.damage} ${atk.type || ''}` : '',
+                                  masteryInfo ? `Padronanza 5e: ${masteryInfo.label} — ${masteryInfo.description}` : '',
+                                  atk.weight ? `Peso: ${atk.weight}` : '',
                                   atk.notes || '',
                                 ]
                                   .filter(Boolean)
@@ -2108,65 +2474,119 @@ export function UnifiedCharacterSheet({
                           />
                           <input
                             value={atk.name}
+                            onFocus={() => setFocusedAttackIdx(idx)}
+                            onBlur={() => {
+                              setTimeout(() => {
+                                setFocusedAttackIdx((curr) => (curr === idx ? null : curr));
+                              }, 180);
+                            }}
                             onChange={(e) => {
                               const list = [...data.attacks];
-                              list[idx].name = e.target.value;
+                              list[idx] = { ...list[idx], name: e.target.value };
                               updateField('attacks', list);
+                              setFocusedAttackIdx(idx);
                             }}
                             className={cn(inputClass, 'font-semibold')}
-                            placeholder="Arco Lungo"
+                            placeholder="Nome arma (es. Pugnale, Arco Lungo)..."
                           />
                         </div>
-                      </td>
-                      <td className="py-1 px-1">
+
+                        {focusedAttackIdx === idx && suggestions.length > 0 && (
+                          <div className="absolute left-0 right-0 top-full mt-1 z-50 rounded-lg border border-amber-500/40 bg-stone-950/95 backdrop-blur-md shadow-2xl max-h-52 overflow-y-auto divide-y divide-border/40">
+                            {suggestions.map((sug, sIdx) => {
+                              const sItem: any = sug.item;
+                              const sMastery = getWeaponMasteryInfo(sItem.mastery);
+                              return (
+                                <button
+                                  key={`${sug.kind}_${sItem.name}_${sIdx}`}
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    applyCompendiumMatchToAttack(idx, sug, true);
+                                  }}
+                                  className="w-full text-left px-2.5 py-1.5 hover:bg-amber-500/15 transition-colors flex items-center justify-between gap-2 text-xs cursor-pointer"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="font-semibold text-stone-100 truncate">
+                                      {sItem.name}
+                                    </div>
+                                    <div className="text-[10px] text-stone-400 truncate">
+                                      {sItem.damage || '—'}
+                                      {sMastery ? ` • Padronanza: ${sMastery.label}` : ''}
+                                      {sItem.weight ? ` • ${sItem.weight}` : ''}
+                                    </div>
+                                  </div>
+                                  <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
+                                    {sug.kind === 'weapon' ? 'Base' : 'Magica'}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Bonus */}
+                      <div className="col-span-4 sm:col-span-2">
                         <input
                           value={atk.bonus}
                           onChange={(e) => {
                             const list = [...data.attacks];
-                            list[idx].bonus = e.target.value;
+                            list[idx] = { ...list[idx], bonus: e.target.value };
                             updateField('attacks', list);
                           }}
                           className={cn(inputClass, 'text-center font-bold font-mono')}
-                          placeholder="+7"
+                          placeholder="Bonus (+7)"
+                          title="Bonus al tiro per colpire"
                         />
-                      </td>
-                      <td className="py-1 px-1">
+                      </div>
+
+                      {/* Danni */}
+                      <div className="col-span-4 sm:col-span-2">
                         <input
                           value={atk.damage}
                           onChange={(e) => {
                             const list = [...data.attacks];
-                            list[idx].damage = e.target.value;
+                            list[idx] = { ...list[idx], damage: e.target.value };
                             updateField('attacks', list);
                           }}
-                          className={cn(inputClass, 'text-center font-bold font-mono')}
-                          placeholder="1d8+4"
+                          className={cn(inputClass, 'text-center font-bold font-mono', !atk.damage && matchedDamageRaw && 'placeholder:text-emerald-300/75')}
+                          placeholder={matchedDamageRaw || 'Danni (1d8+4)'}
+                          title="Dadi e bonus danni"
                         />
-                      </td>
-                      <td className="py-1 px-1">
+                      </div>
+
+                      {/* Tipo */}
+                      <div className="col-span-4 sm:col-span-2">
                         <input
                           value={atk.type}
                           onChange={(e) => {
                             const list = [...data.attacks];
-                            list[idx].type = e.target.value;
+                            list[idx] = { ...list[idx], type: e.target.value };
                             updateField('attacks', list);
                           }}
                           className={cn(inputClass, 'text-center')}
-                          placeholder="Perf."
+                          placeholder="Tipo (Perf.)"
+                          title="Tipo di danno"
                         />
-                      </td>
-                      <td className="py-1 px-1">
-                        <input
-                          value={atk.notes}
-                          onChange={(e) => {
-                            const list = [...data.attacks];
-                            list[idx].notes = e.target.value;
-                            updateField('attacks', list);
-                          }}
-                          className={inputClass}
-                          placeholder="Gittata 45/180m, Lenta..."
-                        />
-                      </td>
-                      <td className="py-1 px-1 text-center">
+                      </div>
+
+                      {/* Peso + Elimina */}
+                      <div className="col-span-12 sm:col-span-2 flex items-center gap-1">
+                        <div className="relative flex-1 min-w-0">
+                          <Scale className="h-3 w-3 text-muted-foreground absolute left-1.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            value={atk.weight ?? ''}
+                            onChange={(e) => {
+                              const list = [...data.attacks];
+                              list[idx] = { ...list[idx], weight: e.target.value };
+                              updateField('attacks', list);
+                            }}
+                            className={cn(inputClass, 'pl-5 text-center font-mono', !atk.weight && resolvedKg > 0 && 'placeholder:text-emerald-300/80')}
+                            placeholder={resolvedKg > 0 ? formatWeightKg(resolvedKg) : 'Kg'}
+                            title="Peso arma in Kg"
+                          />
+                        </div>
                         <button
                           type="button"
                           onClick={() => {
@@ -2175,16 +2595,102 @@ export function UnifiedCharacterSheet({
                               data.attacks.filter((_, i) => i !== idx)
                             );
                           }}
-                          className="text-rose-400 hover:text-rose-300 p-1 cursor-pointer"
+                          className="text-rose-400 hover:text-rose-300 p-1 cursor-pointer shrink-0"
                           title="Rimuovi attacco"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                      </div>
+                    </div>
+
+                    {/* Riga secondaria: Note, Padronanza 5e + Compila / Aggiungi al DB */}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <input
+                        value={atk.notes}
+                        onChange={(e) => {
+                          const list = [...data.attacks];
+                          list[idx] = { ...list[idx], notes: e.target.value };
+                          updateField('attacks', list);
+                        }}
+                        className={cn(inputClass, 'flex-1 min-w-[140px] h-7 text-[11px]')}
+                        placeholder="Proprietà / Note (Accurata, Leggera, Gittata...)"
+                      />
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <select
+                          aria-label="Padronanza arma 5e"
+                          value={displayMastery}
+                          onChange={(e) => {
+                            const list = [...data.attacks];
+                            list[idx] = { ...list[idx], mastery: e.target.value };
+                            updateField('attacks', list);
+                          }}
+                          className="h-7 rounded-md border border-emerald-500/35 bg-emerald-950/25 px-2 text-[11px] font-semibold text-emerald-200 focus:outline-none focus:border-emerald-400"
+                          title="Seleziona la Padronanza 5e (2024) dell'arma"
+                        >
+                          <option value="">Padronanza 5e: —</option>
+                          {WEAPON_MASTERY_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.label}>
+                              Padronanza: {opt.label}
+                            </option>
+                          ))}
+                        </select>
+
+                        {masteryInfo && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setHelpTarget({
+                                kind: 'manual',
+                                ruleId: masteryInfo.manualRuleId,
+                                ruleTitle: `Padronanza: ${masteryInfo.label}`,
+                                fallbackTitle: `Padronanza 5e: ${masteryInfo.label} (${masteryInfo.englishName})`,
+                                fallbackContent: masteryInfo.description,
+                                defaultChapter: 'Equipaggiamento & Padronanze 5e',
+                              })
+                            }
+                            title={`${masteryInfo.label}: ${masteryInfo.shortEffect} (clicca per la spiegazione completa)`}
+                            className="h-7 px-2 rounded-md border border-emerald-500/40 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/60 text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <Info className="h-3 w-3 shrink-0" />
+                            <span className="hidden md:inline max-w-[170px] truncate">
+                              {masteryInfo.shortEffect}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+
+                      {atk.name?.trim() && (
+                        effectiveMatch ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => applyCompendiumMatchToAttack(idx, effectiveMatch, false)}
+                            title={`Compila statistiche dal database (${effectiveMatch.item.name})`}
+                            className="h-7 px-2 text-[11px] gap-1 border-emerald-500/45 bg-emerald-950/35 text-emerald-200 hover:bg-emerald-900/50 shrink-0"
+                          >
+                            <Wand2 className="h-3 w-3 shrink-0" />
+                            <span>Compila DB ({effectiveMatch.item.name})</span>
+                          </Button>
+                        ) : atk.name.trim().length >= 2 ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleOpenCreateWeaponModal(idx)}
+                            title="Arma non trovata nel database: clicca per aggiungerla all'Armeria"
+                            className="h-7 px-2 text-[11px] gap-1 border-amber-500/45 bg-amber-950/35 text-amber-200 hover:bg-amber-900/50 shrink-0"
+                          >
+                            <PlusCircle className="h-3 w-3 shrink-0" />
+                            <span>Aggiungi al DB</span>
+                          </Button>
+                        ) : null
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -2300,16 +2806,12 @@ export function UnifiedCharacterSheet({
                           <div className="flex items-center gap-1.5">
                             <div className="flex items-center gap-1 shrink-0" title="Livello di sblocco">
                               <span className="text-[10px] font-bold text-muted-foreground">Liv.</span>
-                              <input
-                                type="number"
+                              <SheetNumberInput
                                 min={1}
                                 max={20}
+                                fallbackValue={1}
                                 value={inferFeatureLevel(feat)}
-                                onChange={(e) =>
-                                  patchFeature({
-                                    level: Math.max(1, Math.min(20, parseInt(e.target.value, 10) || 1)),
-                                  })
-                                }
+                                onCommit={(val) => patchFeature({ level: val })}
                                 className="w-11 h-7 rounded border border-border bg-background px-1 text-center font-mono text-[11px] font-bold text-foreground"
                               />
                             </div>
@@ -2408,12 +2910,11 @@ export function UnifiedCharacterSheet({
                           {feat.hasUses && (
                             <div className="flex items-center gap-2 text-[11px] bg-card/60 p-1.5 rounded border border-border/50">
                               <span>Tot Usi:</span>
-                              <input
-                                type="number"
+                              <SheetNumberInput
+                                min={0}
+                                fallbackValue={0}
                                 value={feat.usesTotal ?? 1}
-                                onChange={(e) =>
-                                  patchFeature({ usesTotal: parseInt(e.target.value, 10) || 1 })
-                                }
+                                onCommit={(val) => patchFeature({ usesTotal: val })}
                                 className="w-12 text-center font-mono font-bold bg-background border border-border rounded h-6 text-xs"
                               />
                             </div>
@@ -2427,13 +2928,11 @@ export function UnifiedCharacterSheet({
                                 className={cn(inputClass, 'text-[10px] flex-1')}
                                 placeholder="Etichetta Max..."
                               />
-                              <input
-                                type="number"
+                              <SheetNumberInput
                                 min={0}
+                                fallbackValue={0}
                                 value={feat.maxCount ?? 2}
-                                onChange={(e) =>
-                                  patchFeature({ maxCount: Math.max(0, parseInt(e.target.value, 10) || 0) })
-                                }
+                                onCommit={(val) => patchFeature({ maxCount: val })}
                                 className="w-12 text-center font-mono font-bold bg-background border border-border rounded h-6 text-xs"
                               />
                             </div>
@@ -2547,15 +3046,11 @@ export function UnifiedCharacterSheet({
                                   >
                                     <Minus className="h-3 w-3" />
                                   </button>
-                                  <input
-                                    type="number"
+                                  <SheetNumberInput
                                     min={0}
+                                    fallbackValue={0}
                                     value={feat.maxCount ?? 2}
-                                    onChange={(e) =>
-                                      patchFeature({
-                                        maxCount: Math.max(0, parseInt(e.target.value, 10) || 0),
-                                      })
-                                    }
+                                    onCommit={(val) => patchFeature({ maxCount: val })}
                                     className="w-11 text-center font-bold font-mono bg-background border border-border rounded h-6 text-xs text-primary"
                                   />
                                   <button
@@ -2582,27 +3077,21 @@ export function UnifiedCharacterSheet({
                                 <div className="flex items-center gap-2.5">
                                   <div className="flex items-center gap-1">
                                     <span className="text-[11px]">Tot:</span>
-                                    <input
-                                      type="number"
+                                    <SheetNumberInput
+                                      min={0}
+                                      fallbackValue={0}
                                       value={feat.usesTotal ?? 1}
-                                      onChange={(e) =>
-                                        patchFeature({
-                                          usesTotal: parseInt(e.target.value, 10) || 0,
-                                        })
-                                      }
+                                      onCommit={(val) => patchFeature({ usesTotal: val })}
                                       className="w-10 text-center font-bold font-mono bg-background border border-border rounded h-6 text-xs text-foreground"
                                     />
                                   </div>
                                   <div className="flex items-center gap-1">
                                     <span className="text-[11px]">Att:</span>
-                                    <input
-                                      type="number"
+                                    <SheetNumberInput
+                                      min={0}
+                                      fallbackValue={0}
                                       value={feat.usesCurrent ?? 0}
-                                      onChange={(e) =>
-                                        patchFeature({
-                                          usesCurrent: parseInt(e.target.value, 10) || 0,
-                                        })
-                                      }
+                                      onCommit={(val) => patchFeature({ usesCurrent: val })}
                                       className="w-10 text-center font-bold font-mono text-rose-400 bg-background border border-border rounded h-6 text-xs"
                                     />
                                   </div>
@@ -2685,16 +3174,124 @@ export function UnifiedCharacterSheet({
                   ].map(({ key, label }) => (
                     <div key={key} className={cn(subPanelClass, 'p-1.5')}>
                       <span className="block font-bold text-[10px] text-muted-foreground">{label}</span>
-                      <input
-                        type="number"
+                      <SheetNumberInput
+                        min={0}
+                        fallbackValue={0}
                         value={(data.treasure as any)[key]}
-                        onChange={(e) =>
-                          updateField(`treasure.${key}`, parseInt(e.target.value, 10) || 0)
-                        }
+                        onCommit={(val) => updateField(`treasure.${key}`, val)}
                         className="w-full text-center font-bold font-mono tabular-nums text-sm bg-transparent border-0 focus:outline-none p-0 text-foreground mt-0.5"
                       />
                     </div>
                   ))}
+                </div>
+              </div>
+
+              {/* CAPACITÀ DI TRASPORTO (KG) */}
+              <div className={sectionCardClass}>
+                <div className="flex items-center justify-between border-b border-border/70 pb-1.5 mb-2 gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Scale className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                    <span className="font-headline font-bold text-xs uppercase text-primary">
+                      Capacità di Trasporto (Kg)
+                    </span>
+                    <SheetInfoTrigger
+                      size="xs"
+                      title="Regole Peso e Capacità di Trasporto"
+                      onClick={() =>
+                        setHelpTarget({
+                          kind: 'manual',
+                          ruleId: 'sheet-equip-carrying-capacity',
+                          ruleTitle: 'Capacità di Trasporto e Peso (Kg)',
+                        })
+                      }
+                    />
+                  </div>
+                  <span
+                    className={cn(
+                      'font-mono font-bold text-xs px-2 py-0.5 rounded border',
+                      weightBreakdown.isOverloaded
+                        ? 'border-rose-500/60 bg-rose-950/50 text-rose-300'
+                        : weightBreakdown.isHeavilyEncumbered
+                          ? 'border-amber-500/50 bg-amber-950/40 text-amber-300'
+                          : 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300'
+                    )}
+                  >
+                    {formatWeightKg(weightBreakdown.totalKg)} / {formatWeightKg(weightBreakdown.capacityKg)}
+                  </span>
+                </div>
+
+                {/* Barra progresso carico */}
+                <div className="w-full h-2 rounded-full bg-background/80 border border-border/60 overflow-hidden mb-2">
+                  <div
+                    className={cn(
+                      'h-full transition-all duration-300',
+                      weightBreakdown.isOverloaded
+                        ? 'bg-rose-500'
+                        : weightBreakdown.isHeavilyEncumbered
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-500'
+                    )}
+                    style={{ width: `${Math.min(100, Math.round(weightBreakdown.ratio * 100))}%` }}
+                  />
+                </div>
+
+                {weightBreakdown.isOverloaded && (
+                  <div className="mb-2 rounded-md border border-rose-500/50 bg-rose-950/40 px-2.5 py-1.5 text-[11px] text-rose-200 flex items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+                    <span>
+                      <strong>Sovraccarico!</strong> Superi la capacità massima (Forza × 7,5 kg): la Velocità scende a 1,5 m.
+                    </span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-3 gap-1.5 text-[10px] mb-2">
+                  <div className={cn(subPanelClass, 'p-1.5 text-center')}>
+                    <span className="text-muted-foreground block">Armi</span>
+                    <span className="font-mono font-bold text-foreground">{formatWeightKg(weightBreakdown.categories.weaponsKg)}</span>
+                  </div>
+                  <div className={cn(subPanelClass, 'p-1.5 text-center')}>
+                    <span className="text-muted-foreground block">Armatura</span>
+                    <span className="font-mono font-bold text-foreground">{formatWeightKg(weightBreakdown.categories.armorKg)}</span>
+                  </div>
+                  <div className={cn(subPanelClass, 'p-1.5 text-center')}>
+                    <span className="text-muted-foreground block">Indossato</span>
+                    <span className="font-mono font-bold text-foreground">{formatWeightKg(weightBreakdown.categories.wornKg)}</span>
+                  </div>
+                  <div className={cn(subPanelClass, 'p-1.5 text-center')}>
+                    <span className="text-muted-foreground block">Zaino</span>
+                    <span className="font-mono font-bold text-foreground">{formatWeightKg(weightBreakdown.categories.backpackKg)}</span>
+                  </div>
+                  <div className={cn(subPanelClass, 'p-1.5 text-center')}>
+                    <span className="text-muted-foreground block">Consumabili</span>
+                    <span className="font-mono font-bold text-foreground">{formatWeightKg(weightBreakdown.categories.consumablesKg)}</span>
+                  </div>
+                  <div className={cn(subPanelClass, 'p-1.5 text-center')}>
+                    <span className="text-muted-foreground block">Monete ({weightBreakdown.totalCoinsCount})</span>
+                    <span className="font-mono font-bold text-foreground">{formatWeightKg(weightBreakdown.categories.coinsKg)}</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border/50 text-[10px] text-muted-foreground">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={data.includeCoinsInWeight !== false}
+                      onChange={(e) => updateField('includeCoinsInWeight', e.target.checked)}
+                      className="h-3.5 w-3.5 accent-amber-500 rounded"
+                    />
+                    <span>Peso monete (100 = 1 kg)</span>
+                  </label>
+                  <div className="flex items-center gap-1">
+                    <span>Bonus (+Kg):</span>
+                    <SheetNumberInput
+                      min={-500}
+                      fallbackValue={0}
+                      value={data.carryingCapacityBonusKg ?? 0}
+                      onCommit={(val) => updateField('carryingCapacityBonusKg', val)}
+                      className="w-12 text-center font-mono font-bold bg-background/80 border border-border rounded h-6 text-[11px] text-foreground"
+                      title="Bonus extra capacità (es. Borsa Conservante o Forza Possente)"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -2757,12 +3354,11 @@ export function UnifiedCharacterSheet({
                         >
                           <Minus className="h-3 w-3" />
                         </button>
-                        <input
-                          type="number"
+                        <SheetNumberInput
                           min={0}
+                          fallbackValue={0}
                           value={qtyVal}
-                          onChange={(e) => {
-                            const nextQty = Math.max(0, parseInt(e.target.value, 10) || 0);
+                          onCommit={(nextQty) => {
                             const list = [...data.backpack];
                             list[idx] = { ...list[idx], quantity: nextQty };
                             updateField('backpack', list);
@@ -2817,6 +3413,24 @@ export function UnifiedCharacterSheet({
                           }}
                           className={cn(inputClass, 'flex-1 min-w-0 h-7')}
                           placeholder="Oggetto nello zaino..."
+                        />
+                        <input
+                          value={item.weight ?? ''}
+                          onChange={(e) => {
+                            const list = [...data.backpack];
+                            list[idx] = { ...list[idx], weight: e.target.value };
+                            updateField('backpack', list);
+                          }}
+                          className={cn(
+                            inputClass,
+                            'w-14 text-center font-mono h-7 shrink-0',
+                            !item.weight && resolveItemWeightKg(item.name, item.weight, compendiumCatalog) > 0 && 'placeholder:text-emerald-300/80'
+                          )}
+                          placeholder={(() => {
+                            const kg = resolveItemWeightKg(item.name, item.weight, compendiumCatalog);
+                            return kg > 0 ? formatWeightKg(kg, false) : 'Kg';
+                          })()}
+                          title="Peso unitario in Kg"
                         />
                         <button
                           type="button"
@@ -2950,7 +3564,7 @@ export function UnifiedCharacterSheet({
                             <span>Zaino</span>
                           </button>
                         </div>
-                        <div className="grid grid-cols-2 gap-1.5">
+                        <div className="grid grid-cols-12 gap-1.5">
                           <input
                             value={val.name || ''}
                             onChange={(e) =>
@@ -2961,7 +3575,7 @@ export function UnifiedCharacterSheet({
                                 description: descText,
                               })
                             }
-                            className={cn(inputClass, 'font-semibold')}
+                            className={cn(inputClass, 'col-span-5 font-semibold')}
                             placeholder="Nome..."
                           />
                           <input
@@ -2973,8 +3587,27 @@ export function UnifiedCharacterSheet({
                                 description: e.target.value,
                               })
                             }
-                            className={inputClass}
+                            className={cn(inputClass, 'col-span-5')}
                             placeholder="Effetto / Note..."
+                          />
+                          <input
+                            value={val.weight || ''}
+                            onChange={(e) =>
+                              updateField(`wornEquipment.${key}`, {
+                                ...val,
+                                weight: e.target.value,
+                              })
+                            }
+                            className={cn(
+                              inputClass,
+                              'col-span-2 text-center font-mono px-1',
+                              !val.weight && resolveItemWeightKg(val.name, val.weight, compendiumCatalog) > 0 && 'placeholder:text-emerald-300/80'
+                            )}
+                            placeholder={(() => {
+                              const kg = resolveItemWeightKg(val.name, val.weight, compendiumCatalog);
+                              return kg > 0 ? formatWeightKg(kg, false) : 'Kg';
+                            })()}
+                            title="Peso in Kg"
                           />
                         </div>
                       </div>
@@ -3022,7 +3655,7 @@ export function UnifiedCharacterSheet({
                   <input
                     value={data.armorDetails?.name || ''}
                     onChange={(e) => updateField('armorDetails.name', e.target.value)}
-                    className={cn(inputClass, 'sm:col-span-5 font-semibold')}
+                    className={cn(inputClass, 'sm:col-span-4 font-semibold')}
                     placeholder="Nome Armatura..."
                   />
                   <input
@@ -3034,9 +3667,30 @@ export function UnifiedCharacterSheet({
                   <input
                     value={data.armorDetails?.desc || ''}
                     onChange={(e) => updateField('armorDetails.desc', e.target.value)}
-                    className={cn(inputClass, 'sm:col-span-5')}
+                    className={cn(inputClass, 'sm:col-span-4')}
                     placeholder="Proprietà..."
                   />
+                  <div className="sm:col-span-2 relative">
+                    <Scale className="h-3 w-3 text-muted-foreground absolute left-1.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      value={data.armorDetails?.weight || ''}
+                      onChange={(e) => updateField('armorDetails.weight', e.target.value)}
+                      className={cn(
+                        inputClass,
+                        'pl-5 text-center font-mono',
+                        !data.armorDetails?.weight && resolveItemWeightKg(data.armorDetails?.name, data.armorDetails?.weight, compendiumCatalog) > 0 && 'placeholder:text-emerald-300/80'
+                      )}
+                      placeholder={(() => {
+                        const kg = resolveItemWeightKg(
+                          data.armorDetails?.name,
+                          data.armorDetails?.weight,
+                          compendiumCatalog
+                        );
+                        return kg > 0 ? formatWeightKg(kg) : 'Kg';
+                      })()}
+                      title="Peso armatura in Kg"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -3212,6 +3866,23 @@ export function UnifiedCharacterSheet({
 
                         <div className="flex items-center gap-1 shrink-0">
                           <input
+                            value={c.weight ?? ''}
+                            onChange={(e) => {
+                              const list = [...data.consumables];
+                              list[idx] = { ...list[idx], weight: e.target.value };
+                              updateField('consumables', list);
+                            }}
+                            className={cn(
+                              'w-14 text-center bg-background/80 border border-border rounded h-7 text-xs font-mono text-foreground',
+                              !c.weight && resolveItemWeightKg(c.name, c.weight, compendiumCatalog) > 0 && 'placeholder:text-emerald-300/80'
+                            )}
+                            placeholder={(() => {
+                              const kg = resolveItemWeightKg(c.name, c.weight, compendiumCatalog);
+                              return kg > 0 ? formatWeightKg(kg, false) : 'Kg';
+                            })()}
+                            title="Peso unitario in Kg"
+                          />
+                          <input
                             value={c.charges ?? ''}
                             onChange={(e) => {
                               const nextCharges = e.target.value;
@@ -3353,15 +4024,15 @@ export function UnifiedCharacterSheet({
                             </div>
                             <div className="flex items-center gap-1">
                               <span className="text-[11px] text-muted-foreground">Totali:</span>
-                              <input
-                                type="number"
+                              <SheetNumberInput
                                 min={0}
                                 max={4}
+                                fallbackValue={0}
                                 value={pact.total}
-                                onChange={(e) =>
+                                onCommit={(val) =>
                                   updateField('spellcasting.pactMagic', {
                                     ...pact,
-                                    total: Math.max(0, parseInt(e.target.value, 10) || 0),
+                                    total: val,
                                   })
                                 }
                                 className="w-10 text-center font-bold font-mono border border-border bg-background/80 rounded h-6 text-foreground p-0"
@@ -3412,14 +4083,12 @@ export function UnifiedCharacterSheet({
                                 <span className="font-bold text-xs w-8 text-primary">{lvl}°</span>
                                 <div className="flex items-center gap-1">
                                   <span className="text-[11px] text-muted-foreground">Tot:</span>
-                                  <input
-                                    type="number"
+                                  <SheetNumberInput
+                                    min={0}
+                                    fallbackValue={0}
                                     value={slotData.total}
-                                    onChange={(e) =>
-                                      updateField(
-                                        `spellSlots.level${lvl}.total`,
-                                        parseInt(e.target.value, 10) || 0
-                                      )
+                                    onCommit={(val) =>
+                                      updateField(`spellSlots.level${lvl}.total`, val)
                                     }
                                     className="w-10 text-center font-bold font-mono border border-border bg-background/80 rounded h-6 text-foreground p-0"
                                   />
@@ -3494,14 +4163,12 @@ export function UnifiedCharacterSheet({
                         <span className="font-bold text-xs w-8 text-primary">{label}</span>
                         <div className="flex items-center gap-1">
                           <span className="text-[11px] text-muted-foreground">Tot:</span>
-                          <input
-                            type="number"
+                          <SheetNumberInput
+                            min={0}
+                            fallbackValue={0}
                             value={slotData.total}
-                            onChange={(e) =>
-                              updateField(
-                                `spellSlots.level${lvl}.total`,
-                                parseInt(e.target.value, 10) || 0
-                              )
+                            onCommit={(val) =>
+                              updateField(`spellSlots.level${lvl}.total`, val)
                             }
                             className="w-10 text-center font-bold font-mono border border-border bg-background/80 rounded h-6 text-foreground p-0"
                           />
@@ -3575,15 +4242,11 @@ export function UnifiedCharacterSheet({
                   <span className="block text-[10px] font-bold uppercase text-muted-foreground">
                     Trucchetti
                   </span>
-                  <input
-                    type="number"
+                  <SheetNumberInput
+                    min={0}
+                    fallbackValue={0}
                     value={data.spellcasting.cantripsKnown}
-                    onChange={(e) =>
-                      updateField(
-                        'spellcasting.cantripsKnown',
-                        parseInt(e.target.value, 10) || 0
-                      )
-                    }
+                    onCommit={(val) => updateField('spellcasting.cantripsKnown', val)}
                     className="w-full text-center font-bold font-mono text-base bg-transparent p-0 text-foreground mt-0.5 focus:outline-none"
                   />
                 </div>
@@ -3591,15 +4254,11 @@ export function UnifiedCharacterSheet({
                   <span className="block text-[10px] font-bold uppercase text-muted-foreground">
                     Preparati
                   </span>
-                  <input
-                    type="number"
+                  <SheetNumberInput
+                    min={0}
+                    fallbackValue={0}
                     value={data.spellcasting.spellsPreparedCount}
-                    onChange={(e) =>
-                      updateField(
-                        'spellcasting.spellsPreparedCount',
-                        parseInt(e.target.value, 10) || 0
-                      )
-                    }
+                    onCommit={(val) => updateField('spellcasting.spellsPreparedCount', val)}
                     className="w-full text-center font-bold font-mono text-base bg-transparent p-0 text-foreground mt-0.5 focus:outline-none"
                   />
                 </div>
@@ -3719,12 +4378,14 @@ export function UnifiedCharacterSheet({
                         />
                       </td>
                       <td className="py-1 px-1">
-                        <input
-                          type="number"
+                        <SheetNumberInput
+                          min={0}
+                          max={9}
+                          fallbackValue={0}
                           value={sp.level}
-                          onChange={(e) => {
+                          onCommit={(val) => {
                             const list = [...data.spellList];
-                            list[idx].level = parseInt(e.target.value, 10) || 0;
+                            list[idx].level = val;
                             updateField('spellList', list);
                           }}
                           className={cn(inputClass, 'text-center font-bold font-mono')}
@@ -3986,17 +4647,19 @@ export function UnifiedCharacterSheet({
                   Utilizzi (Tot / Attuali)
                 </span>
                 <div className="flex items-center gap-1.5">
-                  <input
-                    type="number"
+                  <SheetNumberInput
+                    min={0}
+                    fallbackValue={0}
                     value={data.wildShape?.usesTotal ?? 2}
-                    onChange={(e) => updateField('wildShape.usesTotal', parseInt(e.target.value, 10) || 2)}
+                    onCommit={(val) => updateField('wildShape.usesTotal', val)}
                     className={cn(inputClass, 'w-16 text-center font-bold font-mono')}
                   />
                   <span className="text-muted-foreground">/</span>
-                  <input
-                    type="number"
+                  <SheetNumberInput
+                    min={0}
+                    fallbackValue={0}
                     value={data.wildShape?.usesCurrent ?? 2}
-                    onChange={(e) => updateField('wildShape.usesCurrent', parseInt(e.target.value, 10) || 2)}
+                    onCommit={(val) => updateField('wildShape.usesCurrent', val)}
                     className={cn(inputClass, 'w-16 text-center font-bold font-mono text-teal-400')}
                   />
                 </div>
@@ -4093,12 +4756,13 @@ export function UnifiedCharacterSheet({
                     <div>
                       <span className="block text-[9px] uppercase text-muted-foreground font-semibold">CA / Iniz</span>
                       <div className="flex gap-1">
-                        <input
-                          type="number"
+                        <SheetNumberInput
+                          min={0}
+                          fallbackValue={0}
                           value={beast.ac}
-                          onChange={(e) => {
+                          onCommit={(val) => {
                             const list = [...(data.wildShape?.beasts || [])];
-                            list[beastIdx].ac = parseInt(e.target.value, 10) || 10;
+                            list[beastIdx].ac = val;
                             updateField('wildShape.beasts', list);
                           }}
                           className={cn(inputClass, 'text-center font-mono')}
@@ -4126,11 +4790,11 @@ export function UnifiedCharacterSheet({
                       return (
                         <div key={statKey} className="rounded border border-border/60 bg-background/60 p-1.5 text-center">
                           <span className="text-[10px] font-bold uppercase text-muted-foreground block">{statKey.toUpperCase()}</span>
-                          <input
-                            type="number"
+                          <SheetNumberInput
+                            min={0}
+                            fallbackValue={0}
                             value={st.val}
-                            onChange={(e) => {
-                              const val = parseInt(e.target.value, 10) || 10;
+                            onCommit={(val) => {
                               const mod = calcStatMod(val);
                               const list = [...(data.wildShape?.beasts || [])];
                               list[beastIdx].stats[statKey] = { val, mod, save: mod };
@@ -4300,12 +4964,11 @@ export function UnifiedCharacterSheet({
                   <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
                     CA
                   </span>
-                  <input
-                    type="number"
+                  <SheetNumberInput
+                    min={0}
+                    fallbackValue={0}
                     value={data.companion.ac}
-                    onChange={(e) =>
-                      updateField('companion.ac', parseInt(e.target.value, 10) || 13)
-                    }
+                    onCommit={(val) => updateField('companion.ac', val)}
                     className={cn(inputClass, 'text-center font-bold font-mono')}
                   />
                 </div>
@@ -4331,34 +4994,31 @@ export function UnifiedCharacterSheet({
                   <div className="grid grid-cols-3 gap-2 text-center">
                     <div>
                       <span className="text-[10px] text-muted-foreground block">Attuali</span>
-                      <input
-                        type="number"
+                      <SheetNumberInput
+                        min={0}
+                        fallbackValue={0}
                         value={data.companion.hp.current}
-                        onChange={(e) =>
-                          updateField('companion.hp.current', parseInt(e.target.value, 10) || 0)
-                        }
+                        onCommit={(val) => updateField('companion.hp.current', val)}
                         className="w-full text-center font-bold font-mono text-sm text-rose-400 border-b border-border/70 bg-transparent py-0.5 focus:outline-none"
                       />
                     </div>
                     <div>
                       <span className="text-[10px] text-muted-foreground block">Max</span>
-                      <input
-                        type="number"
+                      <SheetNumberInput
+                        min={0}
+                        fallbackValue={0}
                         value={data.companion.hp.max}
-                        onChange={(e) =>
-                          updateField('companion.hp.max', parseInt(e.target.value, 10) || 20)
-                        }
+                        onCommit={(val) => updateField('companion.hp.max', val)}
                         className="w-full text-center font-bold font-mono text-sm border-b border-border/70 bg-transparent py-0.5 text-foreground focus:outline-none"
                       />
                     </div>
                     <div>
                       <span className="text-[10px] text-muted-foreground block">Temp</span>
-                      <input
-                        type="number"
+                      <SheetNumberInput
+                        min={0}
+                        fallbackValue={0}
                         value={data.companion.hp.temp}
-                        onChange={(e) =>
-                          updateField('companion.hp.temp', parseInt(e.target.value, 10) || 0)
-                        }
+                        onCommit={(val) => updateField('companion.hp.temp', val)}
                         className="w-full text-center font-bold font-mono text-sm border-b border-border/70 bg-transparent py-0.5 text-emerald-400 focus:outline-none"
                       />
                     </div>
@@ -4387,11 +5047,11 @@ export function UnifiedCharacterSheet({
                           <span className="font-bold text-[10px] text-muted-foreground block">
                             {label}
                           </span>
-                          <input
-                            type="number"
+                          <SheetNumberInput
+                            min={0}
+                            fallbackValue={0}
                             value={s.val}
-                            onChange={(e) => {
-                              const val = parseInt(e.target.value, 10) || 10;
+                            onCommit={(val) => {
                               const mod = calcStatMod(val);
                               updateField(`companion.stats.${key}`, { val, mod, save: mod });
                             }}
@@ -4541,15 +5201,25 @@ export function UnifiedCharacterSheet({
           onSelect={(bp) => {
             if (!pickerContext) return;
             if (pickerContext.target === 'attack') {
+              const dbMatch = findBestWeaponOrItemMatch(bp.name, compendiumCatalog);
+              const computed = dbMatch
+                ? computeWeaponAttackProfile(
+                    dbMatch,
+                    { stats: data.stats, proficiencyBonus: pb, proficiencies: data.proficiencies },
+                    compendiumCatalog
+                  )
+                : null;
               updateField('attacks', [
                 ...data.attacks,
                 {
                   id: String(Date.now()),
                   name: bp.name,
-                  bonus: '+',
-                  damage: bp.damage || '',
-                  type: bp.properties || '',
-                  notes: bp.description || '',
+                  bonus: computed?.bonus || '+',
+                  damage: computed?.damage || bp.damage || '',
+                  type: computed?.type || bp.properties || '',
+                  notes: computed?.notes || bp.description || '',
+                  mastery: normalizeWeaponMastery(bp.mastery) || computed?.mastery || '',
+                  weight: bp.weight || computed?.weight || '',
                   backpackItemId: bp.id,
                 },
               ]);
@@ -4561,6 +5231,7 @@ export function UnifiedCharacterSheet({
                   ...list[existingIdx],
                   name: bp.name,
                   quantity: bp.quantity ?? 1,
+                  weight: bp.weight || list[existingIdx].weight || '',
                   backpackItemId: bp.id,
                 };
                 updateField('backpack', list);
@@ -4571,6 +5242,7 @@ export function UnifiedCharacterSheet({
                     id: String(Date.now()),
                     name: bp.name,
                     quantity: bp.quantity ?? 1,
+                    weight: bp.weight || '',
                     backpackItemId: bp.id,
                   },
                 ]);
@@ -4587,6 +5259,7 @@ export function UnifiedCharacterSheet({
                   desc: bp.description || '',
                   description: bp.description || '',
                   charges: bp.charges || '',
+                  weight: bp.weight || list[existingIdx].weight || '',
                   backpackItemId: bp.id,
                 };
                 updateField('consumables', list);
@@ -4601,6 +5274,7 @@ export function UnifiedCharacterSheet({
                     desc: bp.description || '',
                     description: bp.description || '',
                     charges: bp.charges || '',
+                    weight: bp.weight || '',
                     backpackItemId: bp.id,
                   },
                 ]);
@@ -4610,6 +5284,7 @@ export function UnifiedCharacterSheet({
                 name: bp.name,
                 bonus: bp.damage || '',
                 desc: bp.description || bp.properties || '',
+                weight: bp.weight || '',
                 backpackItemId: bp.id,
               });
             } else if (pickerContext.target === 'worn' && pickerContext.wornKey) {
@@ -4618,6 +5293,7 @@ export function UnifiedCharacterSheet({
                 name: bp.name,
                 desc: slotDesc,
                 description: slotDesc,
+                weight: bp.weight || '',
                 attuned: false,
                 backpackItemId: bp.id,
               });
@@ -4630,7 +5306,11 @@ export function UnifiedCharacterSheet({
         onClose={() => setHelpTarget(null)}
         campaignId={campaignId}
         manualRules={manualRules}
-        compendia={compendia}
+        compendia={{
+          ...compendia,
+          magicWeapons: compendiumCatalog.magicWeapons,
+          allItems: compendiumCatalog.allItems,
+        }}
         onNavigateToSection={onNavigateToSection}
         onRulesUpdated={() => {
           void refreshManualRules();
@@ -4836,6 +5516,190 @@ export function UnifiedCharacterSheet({
                 >
                   <Sparkles className="h-3.5 w-3.5 mr-1.5" />
                   Aggiorna ora la scheda
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale rapida: Aggiungi Arma non riconosciuta al Database (Armeria) */}
+      <Dialog
+        open={Boolean(createWeaponDialog)}
+        onOpenChange={(open) => {
+          if (!open) setCreateWeaponDialog(null);
+        }}
+      >
+        <DialogContent className="w-[calc(100%-1.5rem)] max-w-lg max-h-[92dvh] flex flex-col p-0 overflow-hidden border-amber-500/40">
+          {createWeaponDialog && (
+            <>
+              <DialogHeader className="shrink-0 p-4 sm:p-5 border-b bg-muted/20 text-left">
+                <DialogTitle className="flex items-center gap-2 font-headline text-lg">
+                  <PlusCircle className="h-5 w-5 text-amber-400 shrink-0" />
+                  <span>Aggiungi Arma al Database</span>
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  Salva questa arma nell&apos;Armeria della campagna per poterla riutilizzare e compilare automaticamente in futuro.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div
+                className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-3 text-xs"
+                style={{ WebkitOverflowScrolling: 'touch' }}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold uppercase text-muted-foreground">Nome Arma *</label>
+                    <input
+                      value={createWeaponDialog.name}
+                      onChange={(e) =>
+                        setCreateWeaponDialog((prev) => (prev ? { ...prev, name: e.target.value } : prev))
+                      }
+                      className={inputClass}
+                      placeholder="Es. Lancia del Crepuscolo"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold uppercase text-muted-foreground">Categoria / Tipo</label>
+                    <select
+                      value={createWeaponDialog.category}
+                      onChange={(e) =>
+                        setCreateWeaponDialog((prev) => (prev ? { ...prev, category: e.target.value } : prev))
+                      }
+                      className={inputClass}
+                    >
+                      <option value="Arma semplice in mischia">Arma semplice in mischia</option>
+                      <option value="Arma semplice a distanza">Arma semplice a distanza</option>
+                      <option value="Arma da guerra in mischia">Arma da guerra in mischia</option>
+                      <option value="Arma da guerra a distanza">Arma da guerra a distanza</option>
+                      <option value="Arma magica">Arma magica</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold uppercase text-muted-foreground">Danno e Tipo</label>
+                    <input
+                      value={createWeaponDialog.damage}
+                      onChange={(e) =>
+                        setCreateWeaponDialog((prev) => (prev ? { ...prev, damage: e.target.value } : prev))
+                      }
+                      className={inputClass}
+                      placeholder="Es. 1d8 tagliente"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold uppercase text-muted-foreground">Peso (Kg)</label>
+                    <input
+                      value={createWeaponDialog.weight}
+                      onChange={(e) =>
+                        setCreateWeaponDialog((prev) => (prev ? { ...prev, weight: e.target.value } : prev))
+                      }
+                      className={inputClass}
+                      placeholder="Es. 1,5 kg"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold uppercase text-muted-foreground">Padronanza 5e</label>
+                    <select
+                      value={createWeaponDialog.mastery}
+                      onChange={(e) =>
+                        setCreateWeaponDialog((prev) => (prev ? { ...prev, mastery: e.target.value } : prev))
+                      }
+                      className={inputClass}
+                    >
+                      <option value="">Nessuna</option>
+                      {WEAPON_MASTERY_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.label}>
+                          {opt.label} ({opt.englishName})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {getWeaponMasteryInfo(createWeaponDialog.mastery) && (
+                  <div className="rounded-md border border-emerald-500/35 bg-emerald-950/25 px-3 py-2 text-[11px] text-emerald-200">
+                    <strong>{getWeaponMasteryInfo(createWeaponDialog.mastery)!.label}:</strong>{' '}
+                    {getWeaponMasteryInfo(createWeaponDialog.mastery)!.description}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1 sm:col-span-2">
+                    <label className="text-[11px] font-bold uppercase text-muted-foreground">Proprietà</label>
+                    <input
+                      value={createWeaponDialog.properties}
+                      onChange={(e) =>
+                        setCreateWeaponDialog((prev) => (prev ? { ...prev, properties: e.target.value } : prev))
+                      }
+                      className={inputClass}
+                      placeholder="Es. Accurata, Leggera, Lancio (6/18)"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold uppercase text-muted-foreground">Costo</label>
+                    <input
+                      value={createWeaponDialog.cost}
+                      onChange={(e) =>
+                        setCreateWeaponDialog((prev) => (prev ? { ...prev, cost: e.target.value } : prev))
+                      }
+                      className={inputClass}
+                      placeholder="Es. 15 mo"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold uppercase text-muted-foreground">Rarità</label>
+                  <select
+                    value={createWeaponDialog.rarity}
+                    onChange={(e) =>
+                      setCreateWeaponDialog((prev) => (prev ? { ...prev, rarity: e.target.value } : prev))
+                    }
+                    className={inputClass}
+                  >
+                    <option value="Comune">Comune</option>
+                    <option value="Non comune">Non comune</option>
+                    <option value="Rara">Rara</option>
+                    <option value="Molto rara">Molto rara</option>
+                    <option value="Leggendaria">Leggendaria</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold uppercase text-muted-foreground">Descrizione / Note</label>
+                  <textarea
+                    value={createWeaponDialog.description}
+                    onChange={(e) =>
+                      setCreateWeaponDialog((prev) => (prev ? { ...prev, description: e.target.value } : prev))
+                    }
+                    className={cn(inputClass, 'min-h-[80px]')}
+                    placeholder="Descrivi caratteristiche speciali o aspetti narrativi..."
+                  />
+                </div>
+              </div>
+
+              <DialogFooter className="shrink-0 p-4 border-t bg-muted/15 gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setCreateWeaponDialog(null)}
+                  disabled={isSavingNewWeapon}
+                >
+                  Annulla
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleSaveNewWeaponToDb}
+                  disabled={isSavingNewWeapon || !createWeaponDialog.name.trim()}
+                  className="gap-1.5"
+                >
+                  {isSavingNewWeapon ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                  Salva in Armeria &amp; Compila
                 </Button>
               </DialogFooter>
             </>

@@ -8,12 +8,14 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import {
+  AlertTriangle,
   ArrowDownToLine,
   ArrowLeftRight,
   ArrowUpFromLine,
   Bluetooth,
   Camera,
   Check,
+  ChevronDown,
   CloudCog,
   Copy,
   Download,
@@ -44,8 +46,13 @@ import {
   saveServerNetworkConfigAction,
 } from '@/lib/platform/client-actions';
 import {
+  authenticateCloudflareAccess,
+  clearCloudflareAuth,
   clearMtlsClientCertificate,
+  getCloudflareCookieStatus,
+  getCloudflareServiceToken,
   getMtlsCertificateStatus,
+  saveCloudflareServiceToken,
   selectMtlsClientCertificate,
   type MtlsCertStatus,
 } from '@/lib/platform/http-client';
@@ -113,6 +120,13 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
   });
   const [isSelectingMtls, setIsSelectingMtls] = useState(false);
 
+  // Cloudflare Access OTP & Service Token state
+  const [cfCookieHas, setCfCookieHas] = useState(false);
+  const [cfAuthenticating, setCfAuthenticating] = useState(false);
+  const [showCfServiceTokenBox, setShowCfServiceTokenBox] = useState(false);
+  const [cfServiceId, setCfServiceId] = useState(() => getCloudflareServiceToken().clientId);
+  const [cfServiceSecret, setCfServiceSecret] = useState(() => getCloudflareServiceToken().clientSecret);
+
   // Camera scanner for Master pairing QR
   const [isScanningSyncQr, setIsScanningSyncQr] = useState(false);
   const syncVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -130,7 +144,18 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
       if (isCapacitorApp) {
         void getMtlsCertificateStatus().then(setMtlsStatus).catch(() => {});
       }
-      return;
+      const targetCfUrl = cfg.externalUrl || cfg.serverUrl;
+      void getCloudflareCookieStatus(targetCfUrl).then((st) => setCfCookieHas(st.hasCookie)).catch(() => {});
+      const handleCfChanged = () => {
+        const latestCfg = getMasterServerSyncConfig();
+        void getCloudflareCookieStatus(latestCfg.externalUrl || latestCfg.serverUrl)
+          .then((st) => setCfCookieHas(st.hasCookie))
+          .catch(() => {});
+      };
+      window.addEventListener('dnd-cloudflare-auth-changed', handleCfChanged);
+      return () => {
+        window.removeEventListener('dnd-cloudflare-auth-changed', handleCfChanged);
+      };
     }
 
     const handleServerNetUpdated = (e: any) => {
@@ -156,23 +181,34 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
         const tok = String(res.data.syncToken || res.data.token || '');
         if (tok) setServerSyncToken(tok);
 
-        const lanList: string[] = Array.isArray(res.data.detectedLanUrls)
-          ? res.data.detectedLanUrls
-          : [];
-        setDetectedLanUrls(lanList);
-
         const origin = typeof window !== 'undefined' ? window.location.origin : '';
+        const isPrivateOrigin =
+          /^https?:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|[^/]+\.local(?::|$))/i.test(origin) &&
+          !/^https?:\/\/172\.17\./i.test(origin);
         const isCurrentOriginPublic =
           /^https:\/\/(?!localhost|127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(origin);
+
+        const serverList: string[] = Array.isArray(res.data.detectedLanUrls)
+          ? res.data.detectedLanUrls
+          : [];
+        const lanList = isPrivateOrigin && !serverList.includes(origin)
+          ? [origin, ...serverList]
+          : serverList;
+        setDetectedLanUrls(lanList);
+
         const savedLegacy =
           typeof window !== 'undefined' ? localStorage.getItem('dnd_live_host_docker_url') || '' : '';
 
+        const serverLocal = String(res.data.localUrl || '').trim();
+        const isStaleBridgeUrl = /^https?:\/\/172\.17\./i.test(serverLocal);
         const resolvedLocal =
-          String(res.data.localUrl || '').trim() ||
+          (!isStaleBridgeUrl && serverLocal) ||
+          (isPrivateOrigin ? origin : '') ||
           lanList[0] ||
           (!isCurrentOriginPublic && /^https?:\/\//i.test(origin) && !origin.includes('localhost')
             ? origin
             : savedLegacy) ||
+          serverLocal ||
           'http://192.168.1.50:3000';
         const resolvedExternal =
           String(res.data.externalUrl || '').trim() ||
@@ -347,7 +383,16 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
   };
 
   const applyPairingString = (raw: string): boolean => {
-    const parsed = parseServerSyncPairingInput(raw);
+    const trimmed = (raw || '').trim();
+    if (trimmed.startsWith('tessitore://join')) {
+      toast({
+        variant: 'destructive',
+        title: 'QR Giocatore (Sezione 3) rilevato',
+        description: 'Questo QR è per i Giocatori. Per sincronizzare il Master usa il QR Perenne della Sezione 4 sul Server.',
+      });
+      return false;
+    }
+    const parsed = parseServerSyncPairingInput(trimmed);
     if (!parsed) return false;
     const next = saveMasterServerSyncConfig({
       serverUrl: parsed.serverUrl,
@@ -462,11 +507,61 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
     toast({ title: 'Certificato mTLS rimosso' });
   };
 
+  const handleAuthenticateCloudflare = async () => {
+    const targetUrl = (mobileSyncCfg.externalUrl || mobileSyncCfg.serverUrl || '').trim();
+    if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+      toast({
+        variant: 'destructive',
+        title: 'Indirizzo HTTPS mancante',
+        description: 'Inserisci prima l’indirizzo Internet Proxy (HTTPS) protetto da Cloudflare.',
+      });
+      return false;
+    }
+    setCfAuthenticating(true);
+    try {
+      const res = await authenticateCloudflareAccess(targetUrl);
+      const st = await getCloudflareCookieStatus(targetUrl);
+      setCfCookieHas(st.hasCookie);
+      if (res.authenticated) {
+        toast({
+          title: 'Cloudflare Access Autenticato',
+          description: 'Sessione OTP salvata. Ora puoi collegarti e sincronizzare tramite Proxy (HTTPS).',
+        });
+        return true;
+      }
+      if (!res.cancelled && res.error) {
+        toast({
+          variant: 'destructive',
+          title: 'Autenticazione Cloudflare',
+          description: res.error,
+        });
+      }
+      return false;
+    } finally {
+      setCfAuthenticating(false);
+    }
+  };
+
+  const handleClearCloudflare = async () => {
+    const targetUrl = (mobileSyncCfg.externalUrl || mobileSyncCfg.serverUrl || '').trim();
+    await clearCloudflareAuth(targetUrl || undefined);
+    setCfCookieHas(false);
+    toast({ title: 'Sessione Cloudflare rimossa' });
+  };
+
   const hasAnyMasterEndpoint = Boolean(
     mobileSyncCfg.localUrl.trim() || mobileSyncCfg.externalUrl.trim() || mobileSyncCfg.serverUrl.trim()
   );
 
-  const handleTestServerConnection = async () => {
+  const trimmedMobileToken = mobileSyncCfg.syncToken.trim();
+  const looksLikeWrongPlayerToken = Boolean(
+    trimmedMobileToken &&
+      (/^[A-Z2-7]{16,32}$/.test(trimmedMobileToken) ||
+        /^TAV-/i.test(trimmedMobileToken) ||
+        trimmedMobileToken.startsWith('tessitore://join'))
+  );
+
+  const handleTestServerConnection = async (cfRetryDone = false) => {
     setIsTestingServerSync(true);
     setServerSyncTestMsg(null);
     try {
@@ -487,6 +582,23 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
         const msg = `Connesso via ${routeTag}! ${campaignsCount} campagne e ${res.assetsCount ?? 0} immagini sul server.`;
         setServerSyncTestMsg(msg);
         toast({ title: 'Connessione al Server Riuscita', description: msg });
+      } else if (res.cloudflareAuthRequired && !cfRetryDone && isCapacitorApp) {
+        const cfUrl = res.cloudflareAuthUrl || mobileSyncCfg.externalUrl || mobileSyncCfg.serverUrl;
+        const authed = await authenticateCloudflareAccess(cfUrl);
+        const st = await getCloudflareCookieStatus(cfUrl);
+        setCfCookieHas(st.hasCookie);
+        if (authed.authenticated) {
+          await handleTestServerConnection(true);
+          return;
+        }
+        setServerSyncTestMsg(authed.error || res.error || 'Autenticazione Cloudflare richiesta.');
+        if (!authed.cancelled) {
+          toast({
+            variant: 'destructive',
+            title: 'Accesso Cloudflare richiesto',
+            description: authed.error || res.error || 'Completa il codice OTP Cloudflare.',
+          });
+        }
       } else {
         setServerSyncTestMsg(res.error || 'Connessione fallita.');
         toast({ variant: 'destructive', title: 'Test Fallito', description: res.error || 'Verifica URL, Token o certificato mTLS.' });
@@ -496,7 +608,7 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
     }
   };
 
-  const handleRunMasterSync = async (direction: MasterServerSyncDirection) => {
+  const handleRunMasterSync = async (direction: MasterServerSyncDirection, cfRetryDone = false) => {
     setActiveSyncDir(direction);
     try {
       const res = await syncMasterWithServer(direction, {
@@ -508,6 +620,22 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
       setMobileSyncCfg(getMasterServerSyncConfig());
       if (res.success) {
         toast({ title: 'Sincronizzazione Completata', description: res.summary });
+      } else if (res.cloudflareAuthRequired && !cfRetryDone && isCapacitorApp) {
+        const cfUrl = res.cloudflareAuthUrl || mobileSyncCfg.externalUrl || mobileSyncCfg.serverUrl;
+        const authed = await authenticateCloudflareAccess(cfUrl);
+        const st = await getCloudflareCookieStatus(cfUrl);
+        setCfCookieHas(st.hasCookie);
+        if (authed.authenticated) {
+          await handleRunMasterSync(direction, true);
+          return;
+        }
+        if (!authed.cancelled) {
+          toast({
+            variant: 'destructive',
+            title: 'Accesso Cloudflare richiesto',
+            description: authed.error || res.error || res.summary,
+          });
+        }
       } else {
         toast({ variant: 'destructive', title: 'Sincronizzazione Fallita', description: res.error || res.summary });
       }
@@ -1057,39 +1185,122 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
                 </div>
               </div>
 
+              {looksLikeWrongPlayerToken && (
+                <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-500/45 text-[11px] text-amber-200 flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    Attenzione: il valore inserito sembra un <strong>token QR Giocatore (Sezione 3)</strong> o codice stanza, non il <strong>Token Segreto Sync del Server (Sezione 4)</strong>. Copia o scansiona il QR della Sezione 4 dal Server.
+                  </span>
+                </div>
+              )}
+
               {isCapacitorApp && (
-                <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-stone-950/60 border border-stone-800 text-xs">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <ShieldCheck className={`h-4 w-4 shrink-0 ${mtlsStatus.hasAlias ? 'text-emerald-400' : 'text-violet-400'}`} />
-                    <span className="text-stone-300 truncate">
-                      {mtlsStatus.hasAlias
-                        ? `Certificato mTLS (.p12): ${mtlsStatus.alias}`
-                        : 'Proxy (HTTPS) mTLS (.p12): Nessun certificato client selezionato'}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={isSelectingMtls}
-                      onClick={() => void handleSelectMtlsCert()}
-                      className="h-7 text-[11px] gap-1 border-violet-500/40 text-violet-200"
-                    >
-                      {isSelectingMtls ? <Loader2 className="h-3 w-3 animate-spin" /> : <KeyRound className="h-3 w-3" />}
-                      {mtlsStatus.hasAlias ? 'Cambia (.p12)' : 'Seleziona (.p12)'}
-                    </Button>
-                    {mtlsStatus.hasAlias && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-stone-950/60 border border-stone-800 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ShieldCheck className={`h-4 w-4 shrink-0 ${mtlsStatus.hasAlias ? 'text-emerald-400' : 'text-violet-400'}`} />
+                      <span className="text-stone-300 truncate">
+                        {mtlsStatus.hasAlias
+                          ? `Certificato mTLS (.p12): ${mtlsStatus.alias}`
+                          : 'Proxy (HTTPS) mTLS (.p12): Nessun certificato client selezionato'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
                       <Button
                         type="button"
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => void handleClearMtlsCert()}
-                        className="h-7 w-7 text-rose-300 hover:bg-rose-950/30"
-                        title="Rimuovi certificato mTLS"
+                        size="sm"
+                        variant="outline"
+                        disabled={isSelectingMtls}
+                        onClick={() => void handleSelectMtlsCert()}
+                        className="h-7 text-[11px] gap-1 border-violet-500/40 text-violet-200"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        {isSelectingMtls ? <Loader2 className="h-3 w-3 animate-spin" /> : <KeyRound className="h-3 w-3" />}
+                        {mtlsStatus.hasAlias ? 'Cambia (.p12)' : 'Seleziona (.p12)'}
                       </Button>
+                      {mtlsStatus.hasAlias && (
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => void handleClearMtlsCert()}
+                          className="h-7 w-7 text-rose-300 hover:bg-rose-950/30"
+                          title="Rimuovi certificato mTLS"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-2.5 rounded-lg bg-stone-950/60 border border-stone-800 text-xs space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Globe className={`h-4 w-4 shrink-0 ${cfCookieHas || (cfServiceId && cfServiceSecret) ? 'text-emerald-400' : 'text-amber-400'}`} />
+                        <span className="text-stone-300 truncate">
+                          Cloudflare Access (Email OTP):{' '}
+                          <strong className={cfCookieHas ? 'text-emerald-300' : 'text-stone-400'}>
+                            {cfCookieHas ? 'Autenticato (Cookie attivo)' : 'Non autenticato'}
+                          </strong>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={cfAuthenticating || !(mobileSyncCfg.externalUrl.trim() || mobileSyncCfg.serverUrl.trim())}
+                          onClick={() => void handleAuthenticateCloudflare()}
+                          className="h-7 text-[11px] gap-1 border-amber-500/40 text-amber-200 hover:bg-amber-950/30"
+                        >
+                          {cfAuthenticating ? <Loader2 className="h-3 w-3 animate-spin" /> : <KeyRound className="h-3 w-3" />}
+                          {cfCookieHas ? 'Riautentica OTP' : 'Autentica Cloudflare (OTP)'}
+                        </Button>
+                        {cfCookieHas && (
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            onClick={() => void handleClearCloudflare()}
+                            className="h-7 w-7 text-rose-300 hover:bg-rose-950/30"
+                            title="Rimuovi sessione Cloudflare"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowCfServiceTokenBox((prev) => !prev)}
+                      className="flex items-center gap-1 text-[10px] text-stone-400 hover:text-stone-200"
+                    >
+                      <ChevronDown className={`h-3 w-3 transition-transform ${showCfServiceTokenBox ? 'rotate-180' : ''}`} />
+                      Opzionale: Cloudflare Service Token (Bypass OTP senza email)
+                    </button>
+
+                    {showCfServiceTokenBox && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                        <Input
+                          value={cfServiceId}
+                          onChange={(e) => {
+                            setCfServiceId(e.target.value);
+                            saveCloudflareServiceToken(e.target.value, cfServiceSecret);
+                          }}
+                          placeholder="CF-Access-Client-Id"
+                          className="h-7 text-[11px] font-mono bg-stone-950 border-stone-800"
+                        />
+                        <Input
+                          type="password"
+                          value={cfServiceSecret}
+                          onChange={(e) => {
+                            setCfServiceSecret(e.target.value);
+                            saveCloudflareServiceToken(cfServiceId, e.target.value);
+                          }}
+                          placeholder="CF-Access-Client-Secret"
+                          className="h-7 text-[11px] font-mono bg-stone-950 border-stone-800"
+                        />
+                      </div>
                     )}
                   </div>
                 </div>

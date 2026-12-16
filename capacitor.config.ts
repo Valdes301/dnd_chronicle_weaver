@@ -10,7 +10,7 @@ const config: CapacitorConfig = {
     hostname: 'localhost',
   },
   android: {
-    allowMixedContent: false,
+    allowMixedContent: true,
     webContentsDebuggingEnabled: false,
   },
 };

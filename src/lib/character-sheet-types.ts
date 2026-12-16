@@ -138,6 +138,8 @@ export interface RangerSheetData {
     damage: string;
     type: string;
     notes: string;
+    mastery?: string;
+    weight?: string;
     backpackItemId?: string;
   }>;
 
@@ -185,29 +187,32 @@ export interface RangerSheetData {
     gp: number; // Oro (MO)
     pp: number; // Platino (MP)
   };
+  includeCoinsInWeight?: boolean;
+  carryingCapacityBonusKg?: number;
 
   backpack: Array<{
     id: string;
     name: string;
     quantity: number;
     qty?: string | number;
+    weight?: string;
     backpackItemId?: string;
   }>;
 
   wornEquipment: {
-    face: { name: string; description: string; desc?: string; attuned: boolean; backpackItemId?: string };
-    head: { name: string; description: string; desc?: string; attuned: boolean; backpackItemId?: string };
-    neck: { name: string; description: string; desc?: string; attuned: boolean; backpackItemId?: string };
-    back: { name: string; description: string; desc?: string; attuned: boolean; backpackItemId?: string };
-    body: { name: string; description: string; desc?: string; attuned: boolean; backpackItemId?: string };
-    torso: { name: string; description: string; desc?: string; attuned: boolean; backpackItemId?: string };
-    arms: { name: string; description: string; desc?: string; attuned: boolean; backpackItemId?: string };
-    hands: { name: string; description: string; desc?: string; attuned: boolean; backpackItemId?: string };
-    ringLeft: { name: string; description: string; desc?: string; attuned: boolean; backpackItemId?: string };
-    ringRight: { name: string; description: string; desc?: string; attuned: boolean; backpackItemId?: string };
-    ring1?: { name: string; description?: string; desc?: string; attuned?: boolean; backpackItemId?: string };
-    ring2?: { name: string; description?: string; desc?: string; attuned?: boolean; backpackItemId?: string };
-    feet: { name: string; description: string; desc?: string; attuned: boolean; backpackItemId?: string };
+    face: { name: string; description: string; desc?: string; attuned: boolean; weight?: string; backpackItemId?: string };
+    head: { name: string; description: string; desc?: string; attuned: boolean; weight?: string; backpackItemId?: string };
+    neck: { name: string; description: string; desc?: string; attuned: boolean; weight?: string; backpackItemId?: string };
+    back: { name: string; description: string; desc?: string; attuned: boolean; weight?: string; backpackItemId?: string };
+    body: { name: string; description: string; desc?: string; attuned: boolean; weight?: string; backpackItemId?: string };
+    torso: { name: string; description: string; desc?: string; attuned: boolean; weight?: string; backpackItemId?: string };
+    arms: { name: string; description: string; desc?: string; attuned: boolean; weight?: string; backpackItemId?: string };
+    hands: { name: string; description: string; desc?: string; attuned: boolean; weight?: string; backpackItemId?: string };
+    ringLeft: { name: string; description: string; desc?: string; attuned: boolean; weight?: string; backpackItemId?: string };
+    ringRight: { name: string; description: string; desc?: string; attuned: boolean; weight?: string; backpackItemId?: string };
+    ring1?: { name: string; description?: string; desc?: string; attuned?: boolean; weight?: string; backpackItemId?: string };
+    ring2?: { name: string; description?: string; desc?: string; attuned?: boolean; weight?: string; backpackItemId?: string };
+    feet: { name: string; description: string; desc?: string; attuned: boolean; weight?: string; backpackItemId?: string };
   };
 
   armors: Array<{
@@ -215,12 +220,14 @@ export interface RangerSheetData {
     name: string;
     bonus: string;
     description: string;
+    weight?: string;
   }>;
 
   armorDetails?: {
     name: string;
     bonus: string;
     desc: string;
+    weight?: string;
     backpackItemId?: string;
   };
 
@@ -230,6 +237,8 @@ export interface RangerSheetData {
     bonus: string;
     properties: string;
     description: string;
+    mastery?: string;
+    weight?: string;
   }>;
 
   consumables: Array<{
@@ -239,7 +248,8 @@ export interface RangerSheetData {
     name: string;
     description?: string;
     desc?: string;
-    charges?: string;
+    charges?: string | number;
+    weight?: string;
     backpackItemId?: string;
   }>;
 
@@ -389,7 +399,8 @@ export interface RangerSheetData {
 }
 
 export function calcStatMod(val: number): number {
-  return Math.floor(((val || 10) - 10) / 2);
+  const n = Number(val);
+  return Math.floor(((Number.isFinite(n) ? n : 10) - 10) / 2);
 }
 
 export function calcProficiencyBonus(level: number): number {

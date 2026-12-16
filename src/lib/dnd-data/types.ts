@@ -17,6 +17,7 @@ export interface Weapon {
   damage: string;
   weight: string;
   properties: string;
+  mastery?: string;
   rarity: string;
 }
 
@@ -28,6 +29,10 @@ export interface MagicItem {
   rarity: string;
   attunement?: string;
   description: string;
+  cost?: string | null;
+  damage?: string | null;
+  weight?: string | null;
+  mastery?: string | null;
   source?: 'base' | 'created';
 }
 

@@ -80,8 +80,81 @@ function normalizeServerUrlInput(raw?: string | null): string {
   return clean;
 }
 
-export function detectServerLanUrls(port = process.env.PORT || '3000'): string[] {
+function isLocalhostHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+}
+
+function isPrivateLanHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  if (!h || isLocalhostHostname(h)) return false;
+  if (h.endsWith('.local')) return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  const m172 = h.match(/^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (m172) {
+    const oct = Number(m172[1]);
+    return oct >= 16 && oct <= 31;
+  }
+  return false;
+}
+
+function isDockerBridgeUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return /^172\.17\.\d{1,3}\.\d{1,3}$/.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function isPrivateShareableOrigin(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return isPrivateLanHostname(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function isPublicHttpsOrigin(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:') return false;
+    return !isLocalhostHostname(u.hostname) && !isPrivateLanHostname(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function detectServerLanUrls(
+  port = process.env.PORT || '3000',
+  requestOrigin?: string
+): string[] {
   const urls: string[] = [];
+  const pushUnique = (u?: string) => {
+    const clean = normalizeServerUrlInput(u);
+    if (!clean || urls.includes(clean)) return;
+    urls.push(clean);
+  };
+
+  const envLan = normalizeServerUrlInput(process.env.LAN_URL);
+  if (envLan && isPrivateShareableOrigin(envLan)) {
+    pushUnique(envLan);
+  }
+
+  const normalizedReq = normalizeServerUrlInput(requestOrigin);
+  let effectivePort = port;
+  if (normalizedReq && isPrivateShareableOrigin(normalizedReq) && !isDockerBridgeUrl(normalizedReq)) {
+    pushUnique(normalizedReq);
+    try {
+      const reqParsed = new URL(normalizedReq);
+      if (reqParsed.port) {
+        effectivePort = reqParsed.port;
+      }
+    } catch {}
+  }
+
   try {
     const nets = os.networkInterfaces();
     const candidates: Array<{ address: string; priority: number }> = [];
@@ -96,38 +169,54 @@ export function detectServerLanUrls(port = process.env.PORT || '3000'): string[]
         if (iface.address.startsWith('192.168.')) priority = 0;
         else if (iface.address.startsWith('10.')) priority = 1;
         else if (/^172\.(1[6-9]|2\d|3[01])\./.test(iface.address)) {
-          // Deprioritize default Docker bridge 172.17.x.x if a LAN interface exists
           priority = iface.address.startsWith('172.17.') ? 4 : 2;
         }
         candidates.push({ address: iface.address, priority });
       }
     }
     candidates.sort((a, b) => a.priority - b.priority);
-    const portSuffix = port && port !== '80' ? `:${port}` : '';
+    const hasPreferredRealLan = urls.length > 0 || candidates.some((c) => c.priority < 4);
+    const portSuffix = effectivePort && effectivePort !== '80' ? `:${effectivePort}` : '';
     for (const c of candidates) {
-      const candidateUrl = `http://${c.address}${portSuffix}`;
-      if (!urls.includes(candidateUrl)) urls.push(candidateUrl);
+      if (c.priority === 4 && hasPreferredRealLan) {
+        continue;
+      }
+      pushUnique(`http://${c.address}${portSuffix}`);
     }
   } catch {}
   return urls;
 }
 
-export function getServerEndpointConfig(): {
+export function getServerEndpointConfig(requestOrigin?: string): {
   localUrl: string;
   externalUrl: string;
   detectedLanUrls: string[];
 } {
-  const detectedLanUrls = detectServerLanUrls();
+  const detectedLanUrls = detectServerLanUrls(process.env.PORT || '3000', requestOrigin);
   const savedLocal = normalizeServerUrlInput(getAppSetting(SERVER_LOCAL_URL_KEY));
   const savedExternal = normalizeServerUrlInput(getAppSetting(SERVER_EXTERNAL_URL_KEY));
+  const normalizedReq = normalizeServerUrlInput(requestOrigin);
+  const envPublic = normalizeServerUrlInput(process.env.PUBLIC_URL || process.env.APP_URL);
+
+  const nonBridgeLan = detectedLanUrls.find((u) => !isDockerBridgeUrl(u)) || '';
+  const localUrl =
+    savedLocal && (!isDockerBridgeUrl(savedLocal) || !nonBridgeLan)
+      ? savedLocal
+      : nonBridgeLan || detectedLanUrls[0] || '';
+
+  const externalUrl =
+    savedExternal ||
+    (isPublicHttpsOrigin(envPublic) ? envPublic : '') ||
+    (isPublicHttpsOrigin(normalizedReq) ? normalizedReq : '');
+
   return {
-    localUrl: savedLocal || detectedLanUrls[0] || '',
-    externalUrl: savedExternal,
+    localUrl,
+    externalUrl,
     detectedLanUrls,
   };
 }
 
-export function saveServerEndpointConfig(localUrl: string, externalUrl: string) {
+export function saveServerEndpointConfig(localUrl: string, externalUrl: string, requestOrigin?: string) {
   const cleanLocal = localUrl.trim() ? normalizeServerUrlInput(localUrl) : '';
   const cleanExternal = externalUrl.trim() ? normalizeServerUrlInput(externalUrl) : '';
   if (localUrl.trim() && !cleanLocal) {
@@ -138,7 +227,7 @@ export function saveServerEndpointConfig(localUrl: string, externalUrl: string) 
   }
   setAppSetting(SERVER_LOCAL_URL_KEY, cleanLocal);
   setAppSetting(SERVER_EXTERNAL_URL_KEY, cleanExternal);
-  return getServerEndpointConfig();
+  return getServerEndpointConfig(requestOrigin);
 }
 
 export function extractSyncTokenFromHeaders(headers: Headers): string {
@@ -159,6 +248,17 @@ export function verifySyncToken(candidateToken: string): boolean {
   const b = Buffer.from(stored, 'utf8');
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
+}
+
+export function diagnoseSyncTokenFailure(candidateToken: string): string {
+  const clean = (candidateToken || '').trim();
+  if (!clean) {
+    return 'Token di sincronizzazione mancante nella richiesta.';
+  }
+  if (/^TAV-/i.test(clean) || /^[A-Z2-7]{16,32}$/.test(clean)) {
+    return 'Token non valido: sembra un codice/QR per Giocatori (Sezione 1 o 3). Usa il Token o QR della Sezione 4 (Sync Master Android ↔ Server).';
+  }
+  return 'Token di sincronizzazione non valido o rigenerato sul Server. Verifica o riscansiona il Token dalla Sezione 4 del Server.';
 }
 
 export function canonicalizeAssetReference(rawUrl?: string | null): string | null | undefined {

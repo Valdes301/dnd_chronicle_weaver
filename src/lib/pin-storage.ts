@@ -6,6 +6,8 @@
 const STORAGE_KEYS = {
   PIN_HASH: 'dnd_master_pin_hash',
   PASSWORD_HASH: 'dnd_master_pwd_hash',
+  PIN_CONFIGURED_FLAG: 'dnd_master_pin_configured',
+  PASSWORD_CONFIGURED_FLAG: 'dnd_master_pwd_configured',
   IS_LOCKED: 'dnd_master_is_locked',
   AUTOLOCK_MINUTES: 'dnd_master_autolock_min',
   LAST_ACTIVITY: 'dnd_master_last_activity',
@@ -46,12 +48,18 @@ export function getPinConfig(): { isConfigured: boolean; autoLockMinutes: number
 
 export function isPinConfigured(): boolean {
   if (typeof window === 'undefined') return false;
-  return Boolean(localStorage.getItem(STORAGE_KEYS.PIN_HASH));
+  return (
+    Boolean(localStorage.getItem(STORAGE_KEYS.PIN_HASH)) ||
+    localStorage.getItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG) === 'true'
+  );
 }
 
 export function isPasswordConfigured(): boolean {
   if (typeof window === 'undefined') return false;
-  return Boolean(localStorage.getItem(STORAGE_KEYS.PASSWORD_HASH));
+  return (
+    Boolean(localStorage.getItem(STORAGE_KEYS.PASSWORD_HASH)) ||
+    localStorage.getItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG) === 'true'
+  );
 }
 
 export function isSecurityConfigured(): boolean {
@@ -60,7 +68,7 @@ export function isSecurityConfigured(): boolean {
 
 export function getIsLocked(): boolean {
   if (typeof window === 'undefined') return false;
-  if (!isPinConfigured()) return false;
+  if (!localStorage.getItem(STORAGE_KEYS.PIN_HASH)) return false;
   return localStorage.getItem(STORAGE_KEYS.IS_LOCKED) === 'true';
 }
 
@@ -99,6 +107,8 @@ export function configurePinAndPass(pin: string, password: string, autoLockMinut
 
   localStorage.setItem(STORAGE_KEYS.PIN_HASH, pinHash);
   localStorage.setItem(STORAGE_KEYS.PASSWORD_HASH, pwdHash);
+  localStorage.setItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG, 'true');
+  localStorage.setItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG, 'true');
   localStorage.setItem(STORAGE_KEYS.AUTOLOCK_MINUTES, String(autoLockMinutes));
   // Salva come Master e sblocca lo schermo quando si configura il PIN
   localStorage.setItem(STORAGE_KEYS.IS_PLAYER_MODE, 'false');
@@ -123,7 +133,12 @@ export function configurePinAndPass(pin: string, password: string, autoLockMinut
 export function verifyPin(enteredPin: string): boolean {
   if (typeof window === 'undefined') return false;
   const storedHash = localStorage.getItem(STORAGE_KEYS.PIN_HASH);
-  if (!storedHash) return true; // Se non c'è PIN, è sbloccato
+  if (!storedHash) {
+    if (localStorage.getItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG) === 'true') {
+      return false; // PIN configurato sul server: delega la verifica al server
+    }
+    return true; // Se non c'è PIN, è sbloccato
+  }
   return hashSecret(enteredPin) === storedHash;
 }
 
@@ -141,6 +156,8 @@ export function removePinProtection(currentPinOrPassword: string): { success: bo
   }
   localStorage.removeItem(STORAGE_KEYS.PIN_HASH);
   localStorage.removeItem(STORAGE_KEYS.PASSWORD_HASH);
+  localStorage.removeItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG);
+  localStorage.removeItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG);
   localStorage.removeItem(STORAGE_KEYS.IS_LOCKED);
 
   // Rimuovi dal DB centralizzato
@@ -158,6 +175,8 @@ export function clearLocalPinProtection(): void {
   if (typeof window === 'undefined') return;
   localStorage.removeItem(STORAGE_KEYS.PIN_HASH);
   localStorage.removeItem(STORAGE_KEYS.PASSWORD_HASH);
+  localStorage.removeItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG);
+  localStorage.removeItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG);
   localStorage.removeItem(STORAGE_KEYS.IS_LOCKED);
   window.dispatchEvent(new CustomEvent('dnd-pin-config-changed'));
   window.dispatchEvent(new CustomEvent('dnd-lock-state-changed', { detail: { isLocked: false } }));
@@ -424,13 +443,48 @@ export function syncFromDatabase(dbSettings: Record<string, string>): void {
   
   let changed = false;
   
-  if (dbSettings.master_pin_hash && localStorage.getItem(STORAGE_KEYS.PIN_HASH) !== dbSettings.master_pin_hash) {
-    localStorage.setItem(STORAGE_KEYS.PIN_HASH, dbSettings.master_pin_hash);
-    changed = true;
+  if (dbSettings.master_pin_hash) {
+    if (localStorage.getItem(STORAGE_KEYS.PIN_HASH) !== dbSettings.master_pin_hash) {
+      localStorage.setItem(STORAGE_KEYS.PIN_HASH, dbSettings.master_pin_hash);
+      changed = true;
+    }
+    if (localStorage.getItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG) !== 'true') {
+      localStorage.setItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG, 'true');
+      changed = true;
+    }
+  } else if (dbSettings.master_pin_configured === 'true') {
+    if (localStorage.getItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG) !== 'true') {
+      localStorage.setItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG, 'true');
+      changed = true;
+    }
+  } else if (dbSettings.master_pin_configured === 'false') {
+    if (localStorage.getItem(STORAGE_KEYS.PIN_HASH) || localStorage.getItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG)) {
+      localStorage.removeItem(STORAGE_KEYS.PIN_HASH);
+      localStorage.removeItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG);
+      changed = true;
+    }
   }
-  if (dbSettings.master_password_hash && localStorage.getItem(STORAGE_KEYS.PASSWORD_HASH) !== dbSettings.master_password_hash) {
-    localStorage.setItem(STORAGE_KEYS.PASSWORD_HASH, dbSettings.master_password_hash);
-    changed = true;
+
+  if (dbSettings.master_password_hash) {
+    if (localStorage.getItem(STORAGE_KEYS.PASSWORD_HASH) !== dbSettings.master_password_hash) {
+      localStorage.setItem(STORAGE_KEYS.PASSWORD_HASH, dbSettings.master_password_hash);
+      changed = true;
+    }
+    if (localStorage.getItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG) !== 'true') {
+      localStorage.setItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG, 'true');
+      changed = true;
+    }
+  } else if (dbSettings.master_password_configured === 'true') {
+    if (localStorage.getItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG) !== 'true') {
+      localStorage.setItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG, 'true');
+      changed = true;
+    }
+  } else if (dbSettings.master_password_configured === 'false') {
+    if (localStorage.getItem(STORAGE_KEYS.PASSWORD_HASH) || localStorage.getItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG)) {
+      localStorage.removeItem(STORAGE_KEYS.PASSWORD_HASH);
+      localStorage.removeItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG);
+      changed = true;
+    }
   }
   if (dbSettings.visible_views && localStorage.getItem('dnd_master_visible_views') !== dbSettings.visible_views) {
     localStorage.setItem('dnd_master_visible_views', dbSettings.visible_views);

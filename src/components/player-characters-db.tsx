@@ -860,11 +860,11 @@ export function PlayerCharactersDb({ campaignId, initialCharacters, compendia, o
                             <div className="grid grid-cols-2 gap-2 mt-4">
                                 <div className="bg-primary/5 rounded p-1.5 text-center border border-border/50">
                                     <span className="text-[8px] uppercase font-bold text-muted-foreground block">Punti Ferita</span>
-                                    <span className="text-sm font-bold text-red-500">{char.hitPoints || '—'}</span>
+                                    <span className="text-sm font-bold text-red-500">{char.hitPoints ?? '—'}</span>
                                 </div>
                                 <div className="bg-primary/5 rounded p-1.5 text-center border border-border/50">
                                     <span className="text-[8px] uppercase font-bold text-muted-foreground block">Classe Armatura</span>
-                                    <span className="text-sm font-bold text-sky-500">{char.armorClass || '—'}</span>
+                                    <span className="text-sm font-bold text-sky-500">{char.armorClass ?? '—'}</span>
                                 </div>
                             </div>
 
@@ -879,7 +879,7 @@ export function PlayerCharactersDb({ campaignId, initialCharacters, compendia, o
                                 ].map((s) => (
                                     <div key={s.label} className="bg-muted/30 rounded py-1 px-1 text-center border border-border/30">
                                         <span className="text-[7px] font-bold text-muted-foreground block leading-none mb-0.5">{s.label}</span>
-                                        <span className="text-[11px] font-semibold leading-none">{s.val || '—'}</span>
+                                        <span className="text-[11px] font-semibold leading-none">{s.val ?? '—'}</span>
                                     </div>
                                 ))}
                             </div>

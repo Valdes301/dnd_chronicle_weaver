@@ -1,92 +1,76 @@
-'use server';
+import { z, shopAi } from '@/ai/genkit';
+import type { GenerateTreasureInput, TreasureItem } from '@/lib/types';
+import { formatNarrativeText, formatTitleOrTag } from '@/lib/formatter';
 
-/**
- * @fileOverview Un flusso per generare tesori e bottini per D&D 5e.
- */
-
-import { shopAi as ai } from '@/ai/genkit';
-import { z } from 'genkit';
-
-const TreasureItemSchema = z.object({
-  name: z.string().describe("Nome dell'oggetto o del gruppo di monete."),
-  type: z.string().describe("Categoria: 'Monete', 'Gioiello', 'Oggetto Magico', 'Arma', 'Mondano'."),
-  rarity: z.string().describe("Rarità (Comune, Non Comune, ecc.)."),
-  description: z.string().describe("Descrizione narrativa e meccanica (dadi di danno, bonus, ecc.)."),
-  cost: z.string().describe("Valore stimato (es. '100 mo')."),
-  isCursed: z.boolean().describe("Se l'oggetto è maledetto."),
-  techType: z.enum(['damage', 'defense', 'cure', 'alchemy', 'charges', 'reward', 'none']).describe("L'icona tecnica da usare."),
-});
-
-const GenerateTreasureInputSchema = z.object({
-  location: z.string().describe("Dove viene trovato (es. 'Corpo di un Orco', 'Scomparto Segreto')."),
-  valueType: z.enum(['Random (Scarso)', 'Random (Medio)', 'Random (Ricco)', 'Specifico']).describe("Metodo di calcolo del valore."),
-  specificGold: z.number().optional().describe("Valore in oro specifico se richiesto."),
-  allowedTypes: z.array(z.string()).describe("Tipi permessi: 'Monete', 'Gioielli', 'Oggetti Magici', 'Maledetti'."),
-  quantity: z.number().min(1).max(10).describe("Numero di elementi da generare."),
-  campaignSummary: z.string().optional().describe("Contesto della campagna per la coerenza."),
-  homebrewRules: z.string().optional().describe("Regole personalizzate da rispettare."),
-  systemOverride: z.string().optional().describe("Sovrascrittura delle istruzioni di sistema."),
-});
-
-export type GenerateTreasureInput = z.infer<typeof GenerateTreasureInputSchema>;
-
-const GenerateTreasureOutputSchema = z.object({
-  title: z.string().describe("Titolo del bottino (es. 'Il Tesoro del Capovalle')."),
-  items: z.array(TreasureItemSchema).describe("Gli elementi del tesoro."),
-});
-
-export type GenerateTreasureOutput = z.infer<typeof GenerateTreasureOutputSchema>;
-
-export async function generateTreasure(input: GenerateTreasureInput): Promise<GenerateTreasureOutput> {
-  return generateTreasureFlow(input);
+export interface GenerateTreasureOutput {
+  title: string;
+  items: TreasureItem[];
 }
 
-const prompt = ai.definePrompt({
+const GenerateTreasureInputSchema = z.object({
+  location: z.string(),
+  valueType: z.string(),
+  specificGold: z.number().optional(),
+  allowedTypes: z.array(z.string()),
+  quantity: z.number(),
+  campaignSummary: z.string().optional(),
+  homebrewRules: z.string().optional(),
+  systemOverride: z.string().optional(),
+  selectedModel: z.string().optional(),
+});
+
+const TreasureItemSchema = z.object({
+  name: z.string(),
+  type: z.string(),
+  rarity: z.string(),
+  description: z.string(),
+  cost: z.string(),
+  weight: z.string().optional(),
+  isCursed: z.boolean().optional(),
+  techType: z.enum(['damage', 'defense', 'cure', 'alchemy', 'charges', 'reward', 'none']).optional(),
+});
+
+const GenerateTreasureOutputSchema = z.object({
+  title: z.string(),
+  items: z.array(TreasureItemSchema),
+});
+
+const generateTreasurePrompt = shopAi.definePrompt({
   name: 'generateTreasurePrompt',
   input: { schema: GenerateTreasureInputSchema },
   output: { schema: GenerateTreasureOutputSchema },
-  prompt: `{{#if systemOverride}}{{{systemOverride}}}{{else}}Sei un Maestro dei Tesori per D&D 5e. Devi generare un bottino memorabile e coerente.{{/if}}
+  prompt: (input: GenerateTreasureInput) => `${
+    input.systemOverride ||
+    'Sei il Maestro dei Tesori di Dungeons & Dragons 5e. Generi bottini coerenti, evocativi e bilanciati in italiano, includendo sempre pesi realistici in Kg (es. "0.5 kg", "1.5 kg").'
+  }
 
-**Parametri del Ritrovamento:**
-- **Luogo:** {{{location}}}
-- **Valore Richiesto:** {{{valueType}}} {{#if specificGold}}({{{specificGold}}} mo){{/if}}
-- **Tipi ammessi:** {{{allowedTypes}}}
-- **Quantità elementi:** {{{quantity}}}
+**SPECIFICHE BOTTINO:**
+- **Luogo / Contenitore / Mostro:** ${input.location}
+- **Fascia di Valore / Tier:** ${input.valueType}${input.specificGold ? ` (Budget target circa ${input.specificGold} mo)` : ''}
+- **Tipologie Consentite:** ${(input.allowedTypes || []).join(', ') || 'Tutte'}
+- **Quantità Esatta Oggetti:** ${Math.max(1, input.quantity || 3)}
+${input.campaignSummary ? `- **Contesto Campagna:** ${input.campaignSummary}` : ''}
+${input.homebrewRules ? `- **Regole Homebrew Attive:** ${input.homebrewRules}` : ''}
 
-{{#if homebrewRules}}
-**REGOLE DELLA CASA / VALORI PERSONALIZZATI:**
-{{{homebrewRules}}}
-{{/if}}
-
-{{#if campaignSummary}}
-**Contesto Campagna:**
-{{{campaignSummary}}}
-{{/if}}
-
-**Istruzioni:**
-1. **Coerenza**: Se il tesoro è in un sacchetto, non generare una corazza di piastre. Se è su un cadavere, gli oggetti dovrebbero avere senso per quella creatura.
-2. **Monete e Gioielli**: Se permessi, devono essere descritti in modo evocativo (es. "Una borsa di seta contenente 50 mo con l'effigie del Re"). Rispetta i valori monetari homebrew se presenti.
-3. **Oggetti Magici**: Includi statistiche 5e chiare (es. **+1 ai tiri per colpire**).
-4. **Oggetti Maledetti**: Se inclusi, la maledizione deve essere interessante ma non rompere il gioco. Scrivila alla fine della descrizione tra parentesi [MALEDIZIONE].
-5. **Icone (techType)**:
-   - 'damage' per armi.
-   - 'defense' per armature/scudi.
-   - 'cure' per pozioni di cura.
-   - 'alchemy' per pergamene/altre pozioni.
-   - 'reward' per monete, gioielli o oggetti di valore.
-   - 'charges' per bacchette.
-
-Fornisci l'output in italiano.`
+Restituisci un JSON con:
+- "title": Titolo del bottino
+- "items": Array esatto di ${Math.max(1, input.quantity || 3)} oggetti con "name", "type", "rarity", "cost" (in mo), "weight" (in kg, es. "0.5 kg"), "techType", "isCursed", "description".`,
 });
 
-const generateTreasureFlow = ai.defineFlow(
-  {
-    name: 'generateTreasureFlow',
-    inputSchema: GenerateTreasureInputSchema,
-    outputSchema: GenerateTreasureOutputSchema,
-  },
-  async (input) => {
-    const { output } = await prompt(input);
-    return output!;
-  }
-);
+export async function generateTreasure(input: GenerateTreasureInput): Promise<GenerateTreasureOutput> {
+  const { output } = await generateTreasurePrompt(input);
+  const rawItems = Array.isArray(output?.items) ? output.items : [];
+  return {
+    title: formatTitleOrTag(output?.title || `Tesoro: ${input.location}`),
+    items: rawItems.map((item: any) => ({
+      name: formatTitleOrTag(item?.name || 'Oggetto Prezioso'),
+      type: formatTitleOrTag(item?.type || 'Tesoro'),
+      rarity: formatTitleOrTag(item?.rarity || 'Comune'),
+      description: formatNarrativeText(item?.description || ''),
+      cost: String(item?.cost || '25 mo').trim(),
+      weight: item?.weight ? String(item.weight).trim() : '0.5 kg',
+      isCursed: Boolean(item?.isCursed),
+      techType: item?.techType || 'none',
+    })),
+  };
+}

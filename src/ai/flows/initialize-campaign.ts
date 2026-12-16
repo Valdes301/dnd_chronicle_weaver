@@ -1,71 +1,42 @@
-'use server';
+import { z, summaryAi } from '@/ai/genkit';
+import { formatNarrativeText } from '@/lib/formatter';
 
-/**
- * @fileOverview Inizializza una nuova campagna D&D 5e con spunti narrativi generati dall'IA.
- *
- * - initializeCampaign - Funzione che genera il sommario iniziale della campagna.
- * - CampaignInput - Tipo di input per la creazione della campagna.
- * - CampaignOutput - Tipo di output strutturato restituito dall'IA.
- */
-
-import {storyAi as ai} from '@/ai/genkit';
-import {z} from 'genkit';
-
-const CampaignInputSchema = z.object({
-  campaignName: z.string().describe('Il nome della campagna D&D 5e.'),
-  setting: z.string().describe("L'ambientazione (es. Forgotten Realms, Eberron o mondo custom)."),
-  description: z.string().optional().describe('Una breve descrizione o tema centrale.'),
+const InitializeCampaignInputSchema = z.object({
+  campaignName: z.string(),
+  setting: z.string(),
+  description: z.string().optional(),
+  selectedModel: z.string().optional(),
 });
-export type CampaignInput = z.infer<typeof CampaignInputSchema>;
 
-const CampaignOutputSchema = z.object({
-  initial_summary: z.string().describe('Un testo narrativo coinvolgente che descrive luoghi, PNG e misteri iniziali.'),
-  progress: z.string().describe('Un breve riassunto di una frase su ciò che è stato creato.'),
+const InitializeCampaignOutputSchema = z.object({
+  initial_summary: z.string(),
 });
-export type CampaignOutput = z.infer<typeof CampaignOutputSchema>;
 
-export async function initializeCampaign(input: CampaignInput): Promise<CampaignOutput> {
-  return initializeCampaignFlow(input);
-}
+export type InitializeCampaignInput = z.infer<typeof InitializeCampaignInputSchema>;
+export type InitializeCampaignOutput = z.infer<typeof InitializeCampaignOutputSchema>;
 
-const prompt = ai.definePrompt({
+const initializePrompt = summaryAi.definePrompt({
   name: 'initializeCampaignPrompt',
-  input: { schema: CampaignInputSchema },
-  output: { schema: CampaignOutputSchema },
-  config: {
-    temperature: 0.7,
-    safetySettings: [
-      { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_CIVIC_INTEGRITY', threshold: 'BLOCK_NONE' },
-    ],
-  },
-  prompt: `Sei un Dungeon Master leggendario. Il tuo compito è dare vita a una nuova campagna di D&D 5e.
+  input: { schema: InitializeCampaignInputSchema },
+  output: { schema: InitializeCampaignOutputSchema },
+  prompt: (input: InitializeCampaignInput) => `Sei un esperto Dungeon Master e narratore di Dungeons & Dragons 5e.
+Genera una sinossi iniziale epica, evocativa e ben strutturata in italiano per la seguente campagna.
 
-    Dati di base forniti:
-    - Nome Campagna: {{{campaignName}}}
-    - Ambientazione: {{{setting}}}
-    {{#if description}}- Tema/Descrizione: {{{description}}}{{/if}}
+- **Nome Campagna:** ${input.campaignName}
+- **Ambientazione:** ${input.setting}
+- **Premessa / Descrizione:** ${input.description || 'Avventura fantasy classica ricca di misteri, fazioni e pericoli.'}
 
-    Istruzioni:
-    Genera un sommario introduttivo epico in italiano. 
-    Includi almeno 1 luogo unico, 1 PNG memorabile con il suo ruolo e due spunti di trama (ganci) per iniziare l'avventura immediatamente.
-    Sii creativo e solenne nel tono.`,
+Scrivi una sinossi chiara che introduca l'atmosfera del mondo, le tensioni principali e gli spunti iniziali per il gruppo di avventurieri.
+Restituisci un oggetto JSON con la chiave "initial_summary".`,
 });
 
-const initializeCampaignFlow = ai.defineFlow(
-  {
-    name: 'initializeCampaignFlow',
-    inputSchema: CampaignInputSchema,
-    outputSchema: CampaignOutputSchema,
-  },
-  async (input) => {
-    const {output} = await prompt(input);
-    if (!output) {
-      throw new Error("L'IA non è riuscita a generare il contenuto. Verifica la tua configurazione API.");
-    }
-    return output;
-  }
-);
+export async function initializeCampaign(
+  input: InitializeCampaignInput
+): Promise<InitializeCampaignOutput> {
+  const { output } = await initializePrompt(input);
+  return {
+    initial_summary: formatNarrativeText(
+      output?.initial_summary || `Campagna "${input.campaignName}" ambientata in ${input.setting}.`
+    ),
+  };
+}

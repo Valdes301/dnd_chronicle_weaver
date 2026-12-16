@@ -1,28 +1,19 @@
 import { GoogleGenAI } from '@google/genai';
 import { getAppSetting } from '@/lib/db';
-import { log } from '@/lib/logger';
-import { logApiUsage } from '@/lib/db';
 import {
   AI_SERVICE_DEFINITIONS,
+  AI_SERVICE_ENV_MAP,
   GLOBAL_API_KEY_SLOT,
   type AiServiceId,
   type ApiKeySlotId,
   type ApiKeySlotStatus,
+  type ApiKeySource,
 } from '@/lib/ai-services';
 
+export const DEFAULT_FLASH_MODEL = 'gemini-4-hydrogen';
 export const DISABLED_API_KEY_MARKER = '__DISABLED__';
 
-const ENV_KEY_CANDIDATES_BY_SLOT: Record<ApiKeySlotId, string[]> = {
-  GLOBAL: ['GEMINI_API_KEY', 'GOOGLE_GENAI_API_KEY', 'GOOGLE_API_KEY'],
-  STORY: ['GEMINI_API_KEY_STORY'],
-  SUMMARY: ['GEMINI_API_KEY_SUMMARY'],
-  WORLD: ['GEMINI_API_KEY_WORLD'],
-  SHOPS: ['GEMINI_API_KEY_SHOPS'],
-  EXTRACTION: ['GEMINI_API_KEY_EXTRACTION'],
-  IMPORT: ['GEMINI_API_KEY_IMPORT'],
-};
-
-const KNOWN_SERVICES = new Set<AiServiceId>([
+const VALID_SERVICE_SLOTS = new Set<AiServiceId>([
   'STORY',
   'SUMMARY',
   'WORLD',
@@ -31,436 +22,342 @@ const KNOWN_SERVICES = new Set<AiServiceId>([
   'IMPORT',
 ]);
 
-export function isValidGeminiKeyString(raw?: string | null): boolean {
-  if (!raw) return false;
-  const clean = raw.trim();
-  if (!clean || clean === DISABLED_API_KEY_MARKER) return false;
-  if (clean.length < 20 || /\s/.test(clean)) return false;
+let activeAbortController: AbortController | null = null;
 
-  const lower = clean.toLowerCase();
-  const invalidValues = [
-    '',
-    'undefined',
-    'null',
-    'tua_chiave_qui',
-    'your_key_here',
-    '<your_key_here>',
-    'insert_key_here',
-    'aizasy_placeholder',
-  ];
-  if (invalidValues.includes(lower) || clean.startsWith('YOUR_')) {
+export function normalizeSlotId(slot?: string | null): ApiKeySlotId {
+  if (!slot) return 'GLOBAL';
+  const upper = String(slot).trim().toUpperCase();
+  if (upper === 'GLOBAL' || upper === 'GEMINI_API_KEY') return 'GLOBAL';
+
+  for (const [serviceId, envVar] of Object.entries(AI_SERVICE_ENV_MAP)) {
+    if (upper === serviceId || upper === envVar.toUpperCase()) {
+      return serviceId as AiServiceId;
+    }
+  }
+  if (VALID_SERVICE_SLOTS.has(upper as AiServiceId)) {
+    return upper as AiServiceId;
+  }
+  return 'GLOBAL';
+}
+
+export function isValidGeminiKeyString(key?: string | null): boolean {
+  if (!key || typeof key !== 'string') return false;
+  const trimmed = key.trim();
+  if (!trimmed || trimmed === DISABLED_API_KEY_MARKER) return false;
+  if (/\s/.test(trimmed)) return false;
+  if (trimmed.length < 20) return false;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.includes('your_') ||
+    lower.includes('placeholder') ||
+    lower.includes('example') ||
+    lower === 'undefined' ||
+    lower === 'null'
+  ) {
     return false;
   }
   return true;
 }
 
 export function maskServerGeminiKey(key?: string | null): string {
-  const clean = (key || '').trim();
-  if (!clean || !isValidGeminiKeyString(clean)) return 'Non configurata';
-  if (clean.length <= 10) return '••••••••';
-  return `${clean.slice(0, 6)}••••••${clean.slice(-4)}`;
-}
-
-export function normalizeSlotId(serviceOrEnv?: string | null): ApiKeySlotId {
-  const upper = (serviceOrEnv || '').trim().toUpperCase();
-  if (!upper || upper === 'GLOBAL' || upper === 'GEMINI_API_KEY' || upper === 'GOOGLE_GENAI_API_KEY') {
-    return 'GLOBAL';
-  }
-  if (upper.startsWith('GEMINI_API_KEY_')) {
-    const suffix = upper.replace('GEMINI_API_KEY_', '') as AiServiceId;
-    if (KNOWN_SERVICES.has(suffix)) return suffix;
-  }
-  if (KNOWN_SERVICES.has(upper as AiServiceId)) return upper as AiServiceId;
-  return 'GLOBAL';
+  if (!key || !isValidGeminiKeyString(key)) return '';
+  const trimmed = key.trim();
+  if (trimmed.length <= 10) return `${trimmed.slice(0, 3)}...`;
+  return `${trimmed.slice(0, 6)}...${trimmed.slice(-4)}`;
 }
 
 function readEnvKeyForSlot(slot: ApiKeySlotId): string | null {
-  for (const envName of ENV_KEY_CANDIDATES_BY_SLOT[slot]) {
-    const val = process.env[envName];
-    if (isValidGeminiKeyString(val)) {
-      return val!.trim();
+  if (slot === 'GLOBAL') {
+    const candidates = [
+      process.env.GEMINI_API_KEY,
+      process.env.GOOGLE_GENAI_API_KEY,
+      process.env.GOOGLE_API_KEY,
+    ];
+    for (const c of candidates) {
+      if (isValidGeminiKeyString(c)) return c!.trim();
     }
+    return null;
   }
-  return null;
+  const envVar = AI_SERVICE_ENV_MAP[slot];
+  const val = process.env[envVar];
+  return isValidGeminiKeyString(val) ? val!.trim() : null;
 }
 
-function readDbOverrideForSlot(slot: ApiKeySlotId): string | null {
+function readDbOverrideRaw(slot: ApiKeySlotId): string | null {
   try {
-    const explicit = getAppSetting(`api_key_override_${slot}`);
-    if (explicit !== null && explicit !== undefined && explicit !== '') {
-      return explicit.trim();
-    }
+    const direct = getAppSetting(`api_key_override_${slot}`);
+    if (direct && direct.trim()) return direct.trim();
     if (slot === 'GLOBAL') {
       const legacy = getAppSetting('gemini_api_key');
-      if (legacy && isValidGeminiKeyString(legacy)) {
-        return legacy.trim();
-      }
+      if (legacy && legacy.trim()) return legacy.trim();
     }
-  } catch {}
+  } catch {
+    // Ignore DB errors during early boot
+  }
   return null;
 }
 
-export function resolveServerSlotKey(slot: ApiKeySlotId): {
-  activeKey: string | null;
-  ownKey: string | null;
-  source: ApiKeySlotStatus['source'];
+export function resolveServerSlotKey(slotInput: string): {
+  slot: ApiKeySlotId;
+  envVar: string;
+  key: string | null;
   envKey: string | null;
+  overrideKey: string | null;
+  source: ApiKeySource;
+  configured: boolean;
+  ownConfigured: boolean;
 } {
+  const slot = normalizeSlotId(slotInput);
+  const envVar = slot === 'GLOBAL' ? GLOBAL_API_KEY_SLOT.envVar : AI_SERVICE_ENV_MAP[slot];
   const envKey = readEnvKeyForSlot(slot);
-  const dbRaw = readDbOverrideForSlot(slot);
+  const rawOverride = readDbOverrideRaw(slot);
 
-  if (dbRaw === DISABLED_API_KEY_MARKER) {
-    return {
-      activeKey: null,
-      ownKey: null,
-      source: 'disabled',
-      envKey,
-    };
+  let ownKey: string | null = null;
+  let source: ApiKeySource = 'missing';
+  let ownDisabled = false;
+
+  if (rawOverride === DISABLED_API_KEY_MARKER) {
+    ownDisabled = true;
+    source = 'disabled';
+  } else if (isValidGeminiKeyString(rawOverride)) {
+    ownKey = rawOverride!.trim();
+    source = 'database';
+  } else if (envKey) {
+    ownKey = envKey;
+    source = 'env';
   }
 
-  if (dbRaw && isValidGeminiKeyString(dbRaw)) {
-    return {
-      activeKey: dbRaw,
-      ownKey: dbRaw,
-      source: 'database',
-      envKey,
-    };
-  }
-
-  if (envKey) {
-    return {
-      activeKey: envKey,
-      ownKey: envKey,
-      source: 'env',
-      envKey,
-    };
+  let effectiveKey: string | null = ownKey;
+  if (!effectiveKey && slot !== 'GLOBAL' && !ownDisabled) {
+    const globalResolved = resolveServerSlotKey('GLOBAL');
+    if (globalResolved.key) {
+      effectiveKey = globalResolved.key;
+      source = 'global_fallback';
+    }
   }
 
   return {
-    activeKey: null,
-    ownKey: null,
-    source: 'missing',
-    envKey: null,
+    slot,
+    envVar,
+    key: effectiveKey,
+    envKey,
+    overrideKey: rawOverride && rawOverride !== DISABLED_API_KEY_MARKER ? rawOverride : null,
+    source,
+    configured: Boolean(effectiveKey),
+    ownConfigured: Boolean(ownKey),
   };
 }
 
-/**
- * Trova la chiave API Gemini valida per un servizio specifico o per lo slot globale.
- * Nessun placeholder fittizio: se non configurata, ritorna null.
- */
-export function getActiveGeminiApiKey(preferredEnvOrService?: string): string | null {
-  const slot = normalizeSlotId(preferredEnvOrService);
-  if (slot !== 'GLOBAL') {
-    const dedicated = resolveServerSlotKey(slot);
-    if (dedicated.activeKey) return dedicated.activeKey;
-  }
-
-  const globalResolved = resolveServerSlotKey('GLOBAL');
-  if (globalResolved.activeKey) return globalResolved.activeKey;
-
-  if (!preferredEnvOrService) {
-    for (const svc of AI_SERVICE_DEFINITIONS) {
-      const svcResolved = resolveServerSlotKey(svc.id);
-      if (svcResolved.activeKey) return svcResolved.activeKey;
-    }
-  }
-
-  return null;
-}
-
-export function getAllValidGeminiApiKeys(preferredEnvOrService?: string): string[] {
-  const keys: string[] = [];
-  const pushUnique = (k?: string | null) => {
-    if (k && isValidGeminiKeyString(k) && !keys.includes(k.trim())) {
-      keys.push(k.trim());
-    }
-  };
-
-  const slot = normalizeSlotId(preferredEnvOrService);
-  if (slot !== 'GLOBAL') {
-    pushUnique(resolveServerSlotKey(slot).activeKey);
-  }
-  pushUnique(resolveServerSlotKey('GLOBAL').activeKey);
-
-  for (const svc of AI_SERVICE_DEFINITIONS) {
-    pushUnique(resolveServerSlotKey(svc.id).activeKey);
-  }
-
-  return keys;
-}
-
-export function getServerApiKeysOverview(): ApiKeySlotStatus[] {
-  const globalRes = resolveServerSlotKey('GLOBAL');
-  const globalModel = getActiveFlashModel();
-
-  const slots: ApiKeySlotStatus[] = [
-    {
-      slot: 'GLOBAL',
-      envVar: GLOBAL_API_KEY_SLOT.envVar,
-      label: GLOBAL_API_KEY_SLOT.label,
-      description: GLOBAL_API_KEY_SLOT.description,
-      configured: Boolean(globalRes.activeKey),
-      ownConfigured: Boolean(globalRes.ownKey),
-      source: globalRes.source,
-      maskedPreview: globalRes.activeKey
-        ? maskServerGeminiKey(globalRes.activeKey)
-        : globalRes.source === 'disabled' && globalRes.envKey
-          ? `Disattivata (.env rilevata: ${maskServerGeminiKey(globalRes.envKey)})`
-          : 'Non configurata',
-      envDetected: Boolean(globalRes.envKey),
-      envMaskedPreview: globalRes.envKey ? maskServerGeminiKey(globalRes.envKey) : null,
-      activeModel: globalModel,
-    },
-  ];
-
-  for (const svc of AI_SERVICE_DEFINITIONS) {
-    const res = resolveServerSlotKey(svc.id);
-    const activeModel = getActiveFlashModel(svc.id);
-    const isUsingGlobalFallback = res.source === 'missing' && Boolean(globalRes.activeKey);
-    const configured = Boolean(res.activeKey) || isUsingGlobalFallback;
-    const source: ApiKeySlotStatus['source'] =
-      res.ownKey
-        ? res.source
-        : isUsingGlobalFallback
-          ? 'global_fallback'
-          : res.source;
-
-    const maskedPreview = res.activeKey
-      ? maskServerGeminiKey(res.activeKey)
-      : isUsingGlobalFallback
-        ? `Fallback globale (${maskServerGeminiKey(globalRes.activeKey)})`
-        : res.source === 'disabled' && res.envKey
-          ? `Disattivata (.env rilevata: ${maskServerGeminiKey(res.envKey)})`
-          : 'Non configurata';
-
-    slots.push({
-      slot: svc.id,
-      envVar: svc.envVar,
-      label: svc.label,
-      description: svc.description,
-      configured,
-      ownConfigured: Boolean(res.ownKey),
-      source,
-      maskedPreview,
-      envDetected: Boolean(res.envKey),
-      envMaskedPreview: res.envKey ? maskServerGeminiKey(res.envKey) : null,
-      activeModel,
-    });
-  }
-
-  return slots;
-}
-
-let inMemoryFallbackModel: string | null = null;
-
-export function sanitizeModelName(modelName: string): string {
-  if (!modelName) return 'gemini-3.8-flash';
-  const clean = modelName.trim().replace(/^googleai\//i, '');
-  return clean || 'gemini-3.8-flash';
-}
-
-/**
- * Recupera dinamicamente il modello Flash attivo configurato dall'utente (da SQLite o da ENV).
- * Supporta la selezione del modello per singola sezione (es. STORY, WORLD, SHOPS, IMPORT, EXTRACTION).
- */
 export function getActiveFlashModel(serviceName?: string): string {
+  const cleanModel = (raw?: string | null) =>
+    raw ? raw.trim().replace(/^googleai\//i, '') : '';
+
   if (serviceName) {
     try {
-      const sectionSaved = getAppSetting(`model_service_${serviceName}`);
-      if (sectionSaved && sectionSaved.trim() && sectionSaved.trim().toLowerCase() !== 'default') {
-        return sanitizeModelName(sectionSaved.trim());
+      const slot = normalizeSlotId(serviceName);
+      if (slot !== 'GLOBAL') {
+        const sectionSaved = cleanModel(getAppSetting(`model_service_${slot}`));
+        if (sectionSaved && sectionSaved.toLowerCase() !== 'default') {
+          return sectionSaved;
+        }
       }
     } catch {}
   }
-  if (inMemoryFallbackModel) {
-    return sanitizeModelName(inMemoryFallbackModel);
-  }
+
   try {
-    const saved = getAppSetting('active_ai_model');
-    if (saved && saved.trim()) {
-      return sanitizeModelName(saved.trim());
+    const saved = cleanModel(getAppSetting('active_ai_model'));
+    if (saved && !saved.toLowerCase().includes('default')) {
+      return saved;
     }
   } catch {}
-  return sanitizeModelName(process.env.GEMINI_FLASH_MODEL || 'gemini-4-hydrogen');
+
+  const envModel = cleanModel(process.env.GEMINI_FLASH_MODEL);
+  return envModel || DEFAULT_FLASH_MODEL;
 }
 
-export const DEFAULT_FLASH_MODEL = 'gemini-4-hydrogen';
+export function getServerApiKeysOverview(): ApiKeySlotStatus[] {
+  const globalResolved = resolveServerSlotKey('GLOBAL');
+  const globalStatus: ApiKeySlotStatus = {
+    slot: 'GLOBAL',
+    envVar: GLOBAL_API_KEY_SLOT.envVar,
+    label: GLOBAL_API_KEY_SLOT.label,
+    description: GLOBAL_API_KEY_SLOT.description,
+    configured: globalResolved.configured,
+    ownConfigured: globalResolved.ownConfigured,
+    source: globalResolved.source,
+    maskedPreview: globalResolved.key ? maskServerGeminiKey(globalResolved.key) : '',
+    envDetected: Boolean(globalResolved.envKey),
+    envMaskedPreview: globalResolved.envKey ? maskServerGeminiKey(globalResolved.envKey) : null,
+    activeModel: getActiveFlashModel(),
+  };
 
-let activeOperationsAbortFlag = false;
+  const serviceStatuses: ApiKeySlotStatus[] = AI_SERVICE_DEFINITIONS.map((def) => {
+    const res = resolveServerSlotKey(def.id);
+    return {
+      slot: def.id,
+      envVar: def.envVar,
+      label: def.label,
+      description: def.description,
+      configured: res.configured,
+      ownConfigured: res.ownConfigured,
+      source: res.source,
+      maskedPreview: res.key ? maskServerGeminiKey(res.key) : '',
+      envDetected: Boolean(res.envKey),
+      envMaskedPreview: res.envKey ? maskServerGeminiKey(res.envKey) : null,
+      activeModel: getActiveFlashModel(def.id),
+    };
+  });
+
+  return [globalStatus, ...serviceStatuses];
+}
+
+export function getActiveGeminiApiKey(preferredEnvOrService?: string): string | null {
+  if (preferredEnvOrService) {
+    const resolved = resolveServerSlotKey(preferredEnvOrService);
+    if (resolved.key) return resolved.key;
+  }
+  return resolveServerSlotKey('GLOBAL').key;
+}
 
 export function abortActiveAiOperations() {
-  activeOperationsAbortFlag = true;
-  log(`[GenAI] Ricevuto segnale di abort immediato da parte dell'utente.`);
-  setTimeout(() => {
-    activeOperationsAbortFlag = false;
-  }, 4000);
+  if (activeAbortController) {
+    try {
+      activeAbortController.abort();
+    } catch {}
+    activeAbortController = null;
+  }
 }
 
-export function isAiOperationAborted(): boolean {
-  return activeOperationsAbortFlag;
+export function getGenAI(preferredEnv?: string, explicitKey?: string): GoogleGenAI {
+  const apiKey =
+    (explicitKey && isValidGeminiKeyString(explicitKey) ? explicitKey.trim() : null) ||
+    getActiveGeminiApiKey(preferredEnv);
+  if (!apiKey) {
+    throw new Error(
+      'Nessuna chiave API Gemini configurata. Aggiungine una nelle Impostazioni API.'
+    );
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
 }
 
-/**
- * Esegue generateContent con fallback e retries intelligenti sui modelli attivi supportati.
- */
+export function isTransientGeminiError(err: unknown): boolean {
+  const raw = String((err as any)?.message || err || '').toLowerCase();
+  return (
+    raw.includes('503') ||
+    raw.includes('unavailable') ||
+    raw.includes('high demand') ||
+    raw.includes('overloaded') ||
+    raw.includes('429') ||
+    raw.includes('resource_exhausted') ||
+    raw.includes('quota exceeded') ||
+    raw.includes('temporarily') ||
+    raw.includes('econnreset') ||
+    raw.includes('etimedout') ||
+    raw.includes('fetch failed')
+  );
+}
+
+export function formatGeminiErrorMessage(err: unknown): string {
+  const raw = String((err as any)?.message || err || '').trim();
+  if (!raw) return 'Errore imprevisto durante la chiamata al modello IA.';
+
+  let parsedCode: number | undefined;
+  let parsedStatus = '';
+  let parsedMessage = raw;
+
+  try {
+    const jsonStart = raw.indexOf('{');
+    if (jsonStart !== -1) {
+      const parsed = JSON.parse(raw.slice(jsonStart));
+      if (parsed?.error) {
+        parsedCode = Number(parsed.error.code) || undefined;
+        parsedStatus = String(parsed.error.status || '');
+        if (parsed.error.message) parsedMessage = String(parsed.error.message);
+      }
+    }
+  } catch {
+    // Non JSON: mantieni raw
+  }
+
+  const lower = `${parsedStatus} ${parsedMessage} ${raw}`.toLowerCase();
+  if (
+    parsedCode === 503 ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded')
+  ) {
+    return 'Il modello IA è temporaneamente sovraccarico (503). Riprova tra qualche secondo oppure seleziona un altro modello in Sistema → Modelli IA.';
+  }
+  if (parsedCode === 429 || lower.includes('resource_exhausted') || lower.includes('quota')) {
+    return 'Limite temporaneo di richieste Gemini raggiunto (429). Attendi qualche secondo e riprova.';
+  }
+  if (parsedCode === 401 || parsedCode === 403 || lower.includes('api_key_invalid') || lower.includes('permission_denied')) {
+    return 'Chiave API Gemini non valida o non autorizzata. Verifica la chiave nelle Impostazioni API.';
+  }
+
+  return parsedMessage;
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function safeGenerateContent(
   genAi: GoogleGenAI,
   params: Parameters<GoogleGenAI['models']['generateContent']>[0],
-  serviceName?: string
+  _serviceName?: string
 ) {
-  if (isAiOperationAborted()) {
-    throw new Error("Operazione IA interrotta dall'utente.");
-  }
+  const controller = new AbortController();
+  activeAbortController = controller;
+  const externalSignal = (params.config as any)?.abortSignal as AbortSignal | undefined;
+  const cleanModel = typeof params.model === 'string' ? params.model.trim().replace(/^googleai\//i, '') : params.model;
+  const maxAttempts = 2;
 
-  const activeModel = getActiveFlashModel(serviceName);
-  const rawRequested = sanitizeModelName(params.model || activeModel);
-
-  const baseOrder = [
-    'gemini-4-hydrogen',
-    'gemini-3.1-flash-lite',
-    'gemini-3.8-flash',
-    'gemini-2.5-flash',
-  ];
-
-  let modelsToTry: string[];
-  if (rawRequested && rawRequested !== 'gemini-2.5-flash') {
-    modelsToTry = Array.from(new Set([rawRequested, ...baseOrder]));
-  } else {
-    modelsToTry = [...baseOrder];
-  }
-
-  const apiKeys = getAllValidGeminiApiKeys(serviceName);
-  if (apiKeys.length === 0) {
-    throw new Error(
-      'Nessuna chiave API Gemini configurata. Vai in Sistema → IA & Chiavi API per inserirne almeno una.'
-    );
-  }
-
-  let lastError: any = null;
-  let totalAttempts = 0;
-  const MAX_TOTAL_ATTEMPTS = 6;
-  const startedAt = Date.now();
-  const MAX_ELAPSED_MS = 48000;
-
-  for (const model of modelsToTry) {
-    if (isAiOperationAborted()) {
-      throw new Error("Operazione IA interrotta dall'utente.");
-    }
-    if (totalAttempts >= MAX_TOTAL_ATTEMPTS || Date.now() - startedAt > MAX_ELAPSED_MS) {
-      break;
-    }
-
-    for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
-      if (isAiOperationAborted()) {
-        throw new Error("Operazione IA interrotta dall'utente.");
+  try {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (controller.signal.aborted || externalSignal?.aborted) {
+        throw new Error('Operazione IA annullata dall’utente.');
       }
-      if (totalAttempts >= MAX_TOTAL_ATTEMPTS || Date.now() - startedAt > MAX_ELAPSED_MS) {
-        break;
-      }
-
-      totalAttempts++;
-      const apiKey = apiKeys[keyIdx];
-      const client = keyIdx === 0 ? genAi : new GoogleGenAI({ apiKey });
-
-      log(`[GenAI] Tentativo ${totalAttempts}/${MAX_TOTAL_ATTEMPTS} con modello ${model}, chiave API #${keyIdx + 1}`);
-
-      if (totalAttempts > 1) {
-        for (let waited = 0; waited < 300; waited += 100) {
-          if (isAiOperationAborted()) {
-            throw new Error("Operazione IA interrotta dall'utente.");
-          }
-          await new Promise((resolve) => setTimeout(resolve, 100));
-        }
-      }
-
       try {
-        const generatePromise = client.models.generateContent({
+        const response = await genAi.models.generateContent({
           ...params,
-          model: model,
+          model: cleanModel,
+          config: {
+            ...(params.config || {}),
+            abortSignal: externalSignal || controller.signal,
+          },
         });
-
-        let timerId: any = null;
-        const timeoutPromise = new Promise((_, reject) => {
-          timerId = setTimeout(() => {
-            reject(new Error(`Timeout chiamata IA su modello ${model} superato (18s)`));
-          }, 18000);
-          if (timerId?.unref) timerId.unref();
-        });
-
-        const res = (await Promise.race([generatePromise, timeoutPromise])) as any;
-        clearTimeout(timerId);
-
-        log(`[GenAI] Successo con modello ${model}`);
-        await logApiUsage(serviceName || 'IMPORT', 'success');
-        return res;
-      } catch (err: any) {
-        lastError = err;
-        await logApiUsage(serviceName || 'IMPORT', 'error');
-
-        let msg = '';
-        try {
-          msg = err?.message || JSON.stringify(err);
-        } catch {
-          msg = String(err);
+        return response;
+      } catch (err) {
+        lastErr = err;
+        if (
+          attempt < maxAttempts - 1 &&
+          isTransientGeminiError(err) &&
+          !controller.signal.aborted &&
+          !externalSignal?.aborted
+        ) {
+          await sleepMs(1000 * (attempt + 1));
+          continue;
         }
-
-        log(`[GenAI] Errore con modello ${model}, chiave API #${keyIdx + 1}: ${msg}`);
-
-        const is503 =
-          msg.includes('503') ||
-          msg.toLowerCase().includes('high demand') ||
-          msg.toLowerCase().includes('unavailable') ||
-          msg.toLowerCase().includes('overloaded');
-        const isTimeout = msg.toLowerCase().includes('timeout');
-        const isQuotaError =
-          msg.includes('429') ||
-          msg.toLowerCase().includes('quota') ||
-          msg.toLowerCase().includes('too many requests') ||
-          msg.toLowerCase().includes('resource_exhausted') ||
-          msg.toLowerCase().includes('resource exhausted') ||
-          msg.toLowerCase().includes('exceeded') ||
-          err?.status === 'RESOURCE_EXHAUSTED' ||
-          err?.code === 429;
-
-        if (isQuotaError) {
-          log(`[GenAI] Quota esaurita sul modello ${model}. Failover immediato al modello successivo...`);
-          break;
-        } else if (is503 || isTimeout) {
-          log(`[GenAI Failover Immediato] Modello ${model} sovraccarico o lento (${is503 ? '503 High Demand' : 'Timeout'}). Passaggio al modello successivo...`);
-          break;
-        }
+        throw err;
       }
     }
+    throw lastErr;
+  } finally {
+    if (activeAbortController === controller) {
+      activeAbortController = null;
+    }
   }
-
-  const rawErrorMsg = lastError?.message || (typeof lastError === 'object' ? JSON.stringify(lastError) : String(lastError));
-  log(`[GenAI Error] Tutti i tentativi esauriti (${totalAttempts}/${MAX_TOTAL_ATTEMPTS}): ${rawErrorMsg}`);
-
-  const is503 =
-    rawErrorMsg.includes('503') ||
-    rawErrorMsg.toLowerCase().includes('service unavailable') ||
-    rawErrorMsg.toLowerCase().includes('high demand') ||
-    rawErrorMsg.toLowerCase().includes('overloaded');
-  const isTimeout = rawErrorMsg.includes('524') || rawErrorMsg.toLowerCase().includes('timeout');
-  const is429 =
-    rawErrorMsg.includes('429') ||
-    rawErrorMsg.toLowerCase().includes('quota') ||
-    rawErrorMsg.toLowerCase().includes('resource_exhausted');
-
-  if (isTimeout) {
-    throw new Error("Servizio IA troppo lento (Timeout / 524). Riprova dopo aver ridotto la complessità dell'operazione.");
-  } else if (is503) {
-    throw new Error('Servizio IA temporaneamente occupato (Service Unavailable / 503). Riprova tra qualche secondo.');
-  } else if (is429) {
-    throw new Error('Quota IA momentaneamente esaurita (Rate Limit / 429). Riprova tra poco.');
-  }
-
-  throw new Error(rawErrorMsg || 'Tutti i tentativi con il modello IA sono falliti.');
 }
 
-/**
- * Testa la connettività e la latenza di un modello o di una specifica chiave API Gemini.
- */
 export async function testGeminiModel(
   modelName: string,
   explicitKey?: string,
@@ -468,112 +365,24 @@ export async function testGeminiModel(
 ): Promise<{ success: boolean; latencyMs?: number; message?: string; error?: string }> {
   const startTime = Date.now();
   try {
-    const cleanExplicit = explicitKey?.trim();
-    const apiKey =
-      cleanExplicit && isValidGeminiKeyString(cleanExplicit)
-        ? cleanExplicit
-        : getActiveGeminiApiKey(preferredServiceOrEnv);
-
-    if (!apiKey) {
-      throw new Error(
-        'Nessuna chiave API Gemini configurata per questa sezione. Inserisci una chiave valida o imposta la chiave Globale.'
-      );
-    }
-
-    const testClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        timeout: 20000,
-        retryOptions: { attempts: 1 },
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
+    const ai = getGenAI(preferredServiceOrEnv, explicitKey);
+    const cleanModel =
+      modelName.trim().replace(/^googleai\//i, '') || getActiveFlashModel(preferredServiceOrEnv);
+    await ai.models.generateContent({
+      model: cleanModel,
+      contents: 'Rispondi esclusivamente con la parola "OK".',
     });
-
-    const cleanModel = modelName.trim().replace(/^googleai\//i, '');
-
-    const callModel = async () => {
-      const controller = new AbortController();
-      let timerId: any = null;
-      const timeoutPromise = new Promise((_, reject) => {
-        timerId = setTimeout(() => {
-          controller.abort();
-          reject(new Error(`Timeout test connessione su "${cleanModel}" superato (22s).`));
-        }, 22000);
-        if (timerId?.unref) timerId.unref();
-      });
-
-      const req: Parameters<GoogleGenAI['models']['generateContent']>[0] = {
-        model: cleanModel,
-        contents: 'Rispondi esclusivamente con la parola "OK".',
-        config: {
-          abortSignal: controller.signal,
-        },
-      };
-
-      const generatePromise = testClient.models.generateContent(req);
-      try {
-        return (await Promise.race([generatePromise, timeoutPromise])) as any;
-      } finally {
-        if (timerId) clearTimeout(timerId);
-      }
-    };
-
-    const response = await callModel();
     const latencyMs = Date.now() - startTime;
-    const text = response?.text || '';
     return {
       success: true,
       latencyMs,
-      message: `Modello ${cleanModel} operativo! Risposta ricevuta in ${latencyMs}ms ("${text.trim().substring(0, 30) || 'OK'}")`,
+      message: `Modello ${cleanModel} operativo in ${latencyMs}ms`,
     };
   } catch (err: any) {
-    const latencyMs = Date.now() - startTime;
-    const rawMsg = err?.message || String(err);
-    const lower = rawMsg.toLowerCase();
-    let friendlyError = rawMsg;
-
-    if (rawMsg.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota')) {
-      if (lower.includes('limit: 0') || lower.includes('free_tier')) {
-        friendlyError = `Modello "${modelName}" bloccato su Free Tier (quota gratuita = 0, codice 429). Questo modello richiede una API Key con fatturazione attiva (Paid Tier).`;
-      } else {
-        friendlyError = `Quota momentaneamente esaurita per "${modelName}" (429). Riprova tra qualche secondo.`;
-      }
-    } else if (rawMsg.includes('503') || lower.includes('unavailable') || lower.includes('overloaded') || lower.includes('high demand')) {
-      friendlyError = `Modello "${modelName}" momentaneamente sovraccarico (503 High Demand). Riprova tra poco.`;
-    } else if (rawMsg.includes('404') || lower.includes('not_found') || lower.includes('not found')) {
-      friendlyError = `Modello "${modelName}" non trovato o non disponibile sull'API Gemini (404). Verifica l'identificativo esatto.`;
-    } else if (rawMsg.includes('403') || rawMsg.includes('401') || lower.includes('permission_denied') || lower.includes('api_key_invalid')) {
-      friendlyError = `Chiave API non autorizzata o non valida per "${modelName}". Verifica la chiave configurata.`;
-    }
-
     return {
       success: false,
-      latencyMs,
-      error: friendlyError,
+      latencyMs: Date.now() - startTime,
+      error: err?.message || String(err),
     };
   }
-}
-
-/**
- * Ottiene un'istanza GoogleGenAI configurata con la chiave corretta (senza mutare process.env).
- */
-export function getGenAI(preferredEnv?: string): GoogleGenAI {
-  const key = getActiveGeminiApiKey(preferredEnv);
-  if (!key) {
-    throw new Error(
-      'Nessuna chiave API Gemini configurata. Vai su Sistema → IA & Chiavi API per inserirne una valida.'
-    );
-  }
-
-  return new GoogleGenAI({
-    apiKey: key,
-    httpOptions: {
-      retryOptions: { attempts: 1 },
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
 }

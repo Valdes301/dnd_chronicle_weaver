@@ -1,111 +1,91 @@
-'use server';
+import { z, worldAi } from '@/ai/genkit';
+import { formatNarrativeText, formatTitleOrTag } from '@/lib/formatter';
 
-/**
- * @fileOverview Flow per estrarre e strutturare informazioni di lore (città, storia, personaggi) da testi o video YouTube.
- */
-
-import { fetchYouTubeDetails } from '@/lib/youtube-helper';
-import { getGenAI, DEFAULT_FLASH_MODEL, safeGenerateContent } from '@/ai/genai-client';
-import { Type } from '@google/genai';
+export type LoreCategory = 'citta' | 'storia' | 'personaggio' | 'fazione' | 'generale';
 
 export interface ExtractLoreInput {
   rawText?: string;
   youtubeUrl?: string;
   promptInstruction?: string;
-  systemOverride?: string;
+  campaignId?: string;
+  model?: string;
+  selectedModel?: string;
 }
 
 export interface ExtractLoreOutput {
   title: string;
-  category: 'citta' | 'storia' | 'personaggio' | 'fazione' | 'generale';
+  category: LoreCategory;
   subtitle: string;
   content: string;
   tags: string;
 }
 
-export async function extractLore(input: ExtractLoreInput): Promise<ExtractLoreOutput> {
-  // Pre-process YouTube URL if present
-  let enrichedRawText = input.rawText || '';
-  let videoInfoText = '';
+const VALID_CATEGORIES: LoreCategory[] = [
+  'citta',
+  'storia',
+  'personaggio',
+  'fazione',
+  'generale',
+];
 
-  if (input.youtubeUrl && input.youtubeUrl.trim()) {
-    try {
-      const ytInfo = await fetchYouTubeDetails(input.youtubeUrl);
-      if (ytInfo.rawText) {
-        videoInfoText = ytInfo.rawText;
-        enrichedRawText = enrichedRawText 
-          ? `${enrichedRawText}\n\n---\n[Dati estratti dal video YouTube]:\n${ytInfo.rawText}`
-          : ytInfo.rawText;
-      }
-    } catch (err) {
-      console.warn('[extractLore] Errore nel recupero automatico dati YouTube:', err);
-    }
+function normalizeCategory(raw?: string): LoreCategory {
+  const low = (raw || '').toLowerCase().trim();
+  if (VALID_CATEGORIES.includes(low as LoreCategory)) {
+    return low as LoreCategory;
   }
-
-  const genAi = getGenAI('GEMINI_API_KEY_WORLD');
-
-  const systemPrompt = input.systemOverride || `Sei il Grande Archivista di Candlekeep e un rigoroso storico dei Forgotten Realms per D&D 5e. Il tuo compito è estrarre e organizzare informazioni da fonti ufficiali, link YouTube o appunti grezzi per creare un Dossier di Campagna impeccabile.
-
-REGOLE TASSATIVE (ANTI-INVENZIONE / FONTI UFFICIALI E CANONICHE):
-1. DIVIETO ASSOLUTO DI INVENTARE: Non inventare MAI dettagli, nomi, date, fazioni o avvenimenti di fantasia. Tutte le informazioni devono essere rigorosamente verificate o provenienti unicamente da fonti ufficiali di D&D 5e (manuali e avventure WotC, Forgotten Realms Wiki ufficiale) e dal materiale/video fornito dall'utente.
-2. ZERO ALLUCINAZIONI O SPECULAZIONI: Se una data o un dettaglio non è documentato nel canone ufficiale o nel video, NON inventarlo. Riporta solo fatti accertati e conformi alla cronologia ufficiale (DR - Dalereckoning).
-3. STRUTTURA RICCA E PROFESSIONALE: Organizza il dossier in sezioni Markdown chiare ed esaustive (es. ### Origini & Storia Ufficiale, ### Geografia & Luoghi Canonici, ### Fazioni & Poteri Ufficiali, ### Figure Storiche & PNG Canonici, ### Segreti & Eventi Documentati).
-4. CATEGORIA: Seleziona la categoria più attinente tra: 'citta', 'storia', 'personaggio', 'fazione', 'generale'.
-5. LINGUA & TONO: Rispondi in italiano con un registro colto, enciclopedico, suggestivo e fedele alle fonti.`;
-
-  const promptParts: string[] = [];
-  if (input.youtubeUrl) {
-    promptParts.push(`Fonte Video YouTube: ${input.youtubeUrl}`);
-  }
-  if (videoInfoText) {
-    promptParts.push(`Dettagli e trascrizione estratti dal video:\n${videoInfoText}`);
-  }
-  if (enrichedRawText && enrichedRawText !== videoInfoText) {
-    promptParts.push(`Testo / Note grezze fornite:\n${enrichedRawText}`);
-  }
-  if (input.promptInstruction) {
-    promptParts.push(`Istruzioni Aggiuntive del Dungeon Master:\n${input.promptInstruction}`);
-  }
-
-  if (promptParts.length === 0) {
-    promptParts.push("Crea una guida di ambientazione per una città memorabile dei Forgotten Realms per D&D 5e.");
-  }
-
-  const response = await safeGenerateContent(genAi, {
-    model: DEFAULT_FLASH_MODEL,
-    contents: promptParts.join('\n\n'),
-    config: {
-      systemInstruction: systemPrompt,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          title: { type: Type.STRING, description: 'Titolo del dossier' },
-          category: { 
-            type: Type.STRING, 
-            enum: ['citta', 'storia', 'personaggio', 'fazione', 'generale'], 
-            description: 'Categoria del dossier' 
-          },
-          subtitle: { type: Type.STRING, description: 'Sottotitolo descrittivo' },
-          content: { type: Type.STRING, description: 'Contenuto completo formattato in Markdown' },
-          tags: { type: Type.STRING, description: 'Tag separati da virgola (es. Neverwinter, Costa della Spada, Fazioni)' },
-        },
-        required: ['title', 'category', 'subtitle', 'content', 'tags'],
-      }
-    }
-  });
-
-  const responseText = response.text;
-  if (!responseText) {
-    throw new Error("Nessun contenuto generato dall'IA. Riprova con un testo o link più dettagliato.");
-  }
-
-  try {
-    const parsed = JSON.parse(responseText) as ExtractLoreOutput;
-    return parsed;
-  } catch (parseErr) {
-    const cleanJson = responseText.replace(/^```json\s*/i, '').replace(/\s*```$/, '').trim();
-    return JSON.parse(cleanJson) as ExtractLoreOutput;
-  }
+  if (low.includes('citt') || low.includes('luog') || low.includes('regn')) return 'citta';
+  if (low.includes('stori') || low.includes('event') || low.includes('era')) return 'storia';
+  if (low.includes('personag') || low.includes('png') || low.includes('eroe') || low.includes('divinit')) return 'personaggio';
+  if (low.includes('fazion') || low.includes('gild') || low.includes('ordin')) return 'fazione';
+  return 'generale';
 }
 
+const ExtractLoreInputSchema = z.object({
+  rawText: z.string().optional(),
+  youtubeUrl: z.string().optional(),
+  promptInstruction: z.string().optional(),
+  campaignId: z.string().optional(),
+  selectedModel: z.string().optional(),
+});
+
+const ExtractLoreOutputSchema = z.object({
+  title: z.string(),
+  category: z.enum(['citta', 'storia', 'personaggio', 'fazione', 'generale']),
+  subtitle: z.string(),
+  content: z.string(),
+  tags: z.string(),
+});
+
+const extractLorePrompt = worldAi.definePrompt({
+  name: 'extractLorePrompt',
+  input: { schema: ExtractLoreInputSchema },
+  output: { schema: ExtractLoreOutputSchema },
+  prompt: (input: ExtractLoreInput) => `Sei l'Archivista Supremo di Dungeons & Dragons (Forgotten Realms / D&D 5e).
+Analizza il materiale fornito e sintetizzalo in un dossier di lore enciclopedico, ordinato in Markdown e scritto in un italiano evocativo e preciso.
+
+${input.rawText ? `**TESTO GREZZO / APPUNTI FORNITI:**\n${input.rawText}\n` : ''}
+${input.youtubeUrl ? `**FONTE VIDEO / URL CITATO:** ${input.youtubeUrl}\n` : ''}
+${input.promptInstruction ? `**ISTRUZIONI AGGIUNTIVE DEL DM:** ${input.promptInstruction}\n` : ''}
+
+Restituisci ESCLUSIVAMENTE un JSON con:
+- "title": Titolo canonico dell'argomento
+- "category": Una tra "citta", "storia", "personaggio", "fazione", "generale"
+- "subtitle": Breve sottotitolo descrittivo (es. "Città Portuale sulla Costa della Spada")
+- "content": Testo Markdown ben strutturato con paragrafi e sotto-sezioni (es. ### Origini, ### Punti Chiave, ### Segreti e Spunti per il DM)
+- "tags": Parole chiave separate da virgola (es. "Costa della Spada, Commercio, Intrighi").`,
+});
+
+export async function extractLore(input: ExtractLoreInput): Promise<ExtractLoreOutput> {
+  const normalizedInput: ExtractLoreInput = {
+    ...input,
+    selectedModel: input.selectedModel || input.model,
+  };
+  const { output } = await extractLorePrompt(normalizedInput);
+  return {
+    title: formatTitleOrTag(output?.title || 'Nuovo Dossier di Lore'),
+    category: normalizeCategory(output?.category),
+    subtitle: formatTitleOrTag(output?.subtitle || ''),
+    content: formatNarrativeText(output?.content || input.rawText || ''),
+    tags: formatTitleOrTag(output?.tags || ''),
+  };
+}

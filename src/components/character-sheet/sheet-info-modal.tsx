@@ -18,6 +18,13 @@ import { MarkdownRenderer } from '@/components/ui/markdown-renderer';
 import type { SystemRule } from '@/components/manuale-db';
 import type { Armor, MagicItem, Skill, Spell, TechType, Weapon } from '@/lib/types';
 import { findManualRule } from '@/lib/sheet-help-rules';
+import {
+  WEAPON_MASTERY_OPTIONS,
+  findBestWeaponOrItemMatch,
+  formatWeightKg,
+  getWeaponMasteryInfo,
+  parseWeightKg,
+} from '@/lib/weapon-utils';
 import * as actions from '@/lib/platform/client-actions';
 import { useLiveSession } from '@/lib/live-sync/live-session-context';
 import { getBlockedViews, isPlayerMode } from '@/lib/pin-storage';
@@ -31,7 +38,9 @@ import {
   Package,
   Pencil,
   Save,
+  Scale,
   Sword,
+  Swords,
   Wand,
   X,
 } from 'lucide-react';
@@ -206,6 +215,8 @@ export function SheetInfoModal({
   const [draftAttunement, setDraftAttunement] = useState('No');
   const [draftCost, setDraftCost] = useState('');
   const [draftDamage, setDraftDamage] = useState('');
+  const [draftWeight, setDraftWeight] = useState('');
+  const [draftMastery, setDraftMastery] = useState('');
 
   useEffect(() => {
     const sync = () => setPlayerMode(isPlayerMode());
@@ -292,32 +303,43 @@ export function SheetInfoModal({
     }
 
     // kind === 'item'
-    const norm = target.itemName.trim().toLowerCase();
     const allMagic: MagicItem[] = [
       ...(compendia?.allItems || []),
       ...(compendia?.magicWeapons || []),
       ...(compendia?.magicArmor || []),
       ...(compendia?.dbMagicItems || []),
     ];
-    const createdMagic = allMagic.filter((i) => i.source === 'created');
-    const orderedMagic = [...createdMagic, ...allMagic];
-
-    const matchedMagic = norm
-      ? orderedMagic.find((i) => (i.name || '').toLowerCase().trim() === norm) ||
-        orderedMagic.find((i) => (i.name || '').toLowerCase().includes(norm))
+    const normExact = target.itemName.trim().toLowerCase();
+    const createdExact = normExact
+      ? allMagic.find(
+          (i) => i.source === 'created' && (i.name || '').toLowerCase().trim() === normExact
+        )
       : undefined;
 
-    const matchedWeapon =
-      !matchedMagic && norm
-        ? (compendia?.allWeapons || []).find((w) => (w.name || '').toLowerCase().trim() === norm) ||
-          (compendia?.allWeapons || []).find((w) => (w.name || '').toLowerCase().includes(norm))
-        : undefined;
+    const smartMatch = createdExact
+      ? { kind: 'item' as const, item: createdExact, matchedBy: 'exact' as const }
+      : findBestWeaponOrItemMatch(target.itemName, {
+          allWeapons: compendia?.allWeapons,
+          allArmor: compendia?.allArmor,
+          magicWeapons: compendia?.magicWeapons,
+          magicArmor: compendia?.magicArmor,
+          allItems: [
+            ...(compendia?.allItems || []),
+            ...(compendia?.dbMagicItems || []),
+          ],
+        });
 
-    const matchedArmor =
-      !matchedMagic && !matchedWeapon && norm
-        ? (compendia?.allArmor || []).find((a) => (a.name || '').toLowerCase().trim() === norm) ||
-          (compendia?.allArmor || []).find((a) => (a.name || '').toLowerCase().includes(norm))
+    const matchedMagic =
+      smartMatch &&
+      (smartMatch.kind === 'magicWeapon' ||
+        smartMatch.kind === 'magicArmor' ||
+        smartMatch.kind === 'item')
+        ? (smartMatch.item as MagicItem)
         : undefined;
+    const matchedWeapon =
+      smartMatch && smartMatch.kind === 'weapon' ? (smartMatch.item as Weapon) : undefined;
+    const matchedArmor =
+      smartMatch && smartMatch.kind === 'armor' ? (smartMatch.item as Armor) : undefined;
 
     let displayItem: {
       id?: string;
@@ -328,6 +350,8 @@ export function SheetInfoModal({
       attunement: string;
       cost: string;
       damage: string;
+      weight: string;
+      mastery: string;
       techType: TechType;
       description: string;
     };
@@ -342,6 +366,8 @@ export function SheetInfoModal({
         attunement: matchedMagic.attunement || 'No',
         cost: matchedMagic.cost || '',
         damage: matchedMagic.damage || '',
+        weight: matchedMagic.weight || '',
+        mastery: matchedMagic.mastery || '',
         techType: (matchedMagic.techType as TechType) || 'none',
         description: matchedMagic.description || target.fallbackNotes || '',
       };
@@ -354,8 +380,10 @@ export function SheetInfoModal({
         attunement: 'No',
         cost: matchedWeapon.cost || '',
         damage: matchedWeapon.damage || '',
+        weight: matchedWeapon.weight || '',
+        mastery: matchedWeapon.mastery || '',
         techType: 'damage',
-        description: `Danno: ${matchedWeapon.damage || '—'}\nProprietà: ${matchedWeapon.properties || '—'}\nPeso: ${matchedWeapon.weight || '—'}`,
+        description: `Danno: ${matchedWeapon.damage || '—'}\nProprietà: ${matchedWeapon.properties || '—'}${matchedWeapon.mastery ? `\nPadronanza 5e: ${matchedWeapon.mastery}` : ''}\nPeso: ${matchedWeapon.weight || '—'}`,
       };
     } else if (matchedArmor) {
       displayItem = {
@@ -366,6 +394,8 @@ export function SheetInfoModal({
         attunement: 'No',
         cost: matchedArmor.cost || '',
         damage: matchedArmor.armorClass || '',
+        weight: matchedArmor.weight || '',
+        mastery: '',
         techType: 'defense',
         description: `Classe Armatura: ${matchedArmor.armorClass || '—'}\nForza Richiesta: ${matchedArmor.strength || '—'}\nFurtività: ${matchedArmor.stealth || '—'}\nPeso: ${matchedArmor.weight || '—'}`,
       };
@@ -377,6 +407,8 @@ export function SheetInfoModal({
         attunement: 'No',
         cost: '',
         damage: '',
+        weight: '',
+        mastery: '',
         techType: target.preferredSection === 'equipaggiamento' ? 'damage' : 'none',
         description:
           target.fallbackNotes ||
@@ -431,6 +463,8 @@ export function SheetInfoModal({
       setDraftAttunement(it.attunement);
       setDraftCost(it.cost);
       setDraftDamage(it.damage);
+      setDraftWeight(it.weight || '');
+      setDraftMastery(it.mastery || '');
       setDraftContent(it.description);
     }
     setIsEditing(true);
@@ -517,6 +551,8 @@ export function SheetInfoModal({
           attunement: draftAttunement.trim() || 'No',
           cost: draftCost.trim() || 'N/D',
           damage: draftDamage.trim(),
+          weight: draftWeight.trim() || null,
+          mastery: draftMastery.trim() || null,
           techType: it.techType || 'none',
           description: draftContent,
         });
@@ -628,6 +664,20 @@ export function SheetInfoModal({
                     <Badge variant="outline" className="text-[10px]">
                       {resolved.displayItem.rarity}
                     </Badge>
+                    {resolved.displayItem.weight && (
+                      <Badge variant="outline" className="text-[10px] font-mono gap-1">
+                        <Scale className="h-2.5 w-2.5" />
+                        {parseWeightKg(resolved.displayItem.weight) > 0
+                          ? formatWeightKg(parseWeightKg(resolved.displayItem.weight))
+                          : resolved.displayItem.weight}
+                      </Badge>
+                    )}
+                    {getWeaponMasteryInfo(resolved.displayItem.mastery) && (
+                      <Badge variant="outline" className="text-[10px] gap-1 border-emerald-500/40 bg-emerald-950/30 text-emerald-300">
+                        <Swords className="h-2.5 w-2.5" />
+                        Padronanza: {getWeaponMasteryInfo(resolved.displayItem.mastery)!.label}
+                      </Badge>
+                    )}
                   </>
                 )}
               </div>
@@ -798,7 +848,7 @@ export function SheetInfoModal({
                       <Input value={draftType} onChange={(e) => setDraftType(e.target.value)} />
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     <div className="space-y-1">
                       <Label className="text-xs">Rarità</Label>
                       <Input value={draftRarity} onChange={(e) => setDraftRarity(e.target.value)} />
@@ -814,6 +864,29 @@ export function SheetInfoModal({
                     <div className="space-y-1">
                       <Label className="text-xs">Danno / CA</Label>
                       <Input value={draftDamage} onChange={(e) => setDraftDamage(e.target.value)} />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">Peso (Kg)</Label>
+                      <Input
+                        value={draftWeight}
+                        onChange={(e) => setDraftWeight(e.target.value)}
+                        placeholder="es. 1,5 kg"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">Padronanza (5e)</Label>
+                      <select
+                        value={draftMastery}
+                        onChange={(e) => setDraftMastery(e.target.value)}
+                        className="flex h-9 w-full rounded-md border border-input bg-background px-2.5 py-1 text-xs ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <option value="">Nessuna</option>
+                        {WEAPON_MASTERY_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.label}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
                   <div className="space-y-1">
@@ -863,13 +936,25 @@ export function SheetInfoModal({
                 </div>
               )}
 
-              {resolved.kind === 'item' && (
+              {resolved.kind === 'item' && (() => {
+                const masteryInfo = getWeaponMasteryInfo(resolved.displayItem.mastery);
+                const parsedWeight = parseWeightKg(resolved.displayItem.weight);
+                const weightLabel = parsedWeight > 0
+                  ? formatWeightKg(parsedWeight)
+                  : resolved.displayItem.weight;
+                return (
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                     {resolved.displayItem.damage && (
                       <div className="rounded-lg border bg-background/60 p-2">
                         <span className="text-[10px] uppercase text-muted-foreground block">Danno / CA</span>
                         <span className="font-semibold font-mono">{resolved.displayItem.damage}</span>
+                      </div>
+                    )}
+                    {weightLabel && (
+                      <div className="rounded-lg border bg-background/60 p-2">
+                        <span className="text-[10px] uppercase text-muted-foreground block">Peso</span>
+                        <span className="font-semibold font-mono">{weightLabel}</span>
                       </div>
                     )}
                     {resolved.displayItem.cost && (
@@ -883,9 +968,21 @@ export function SheetInfoModal({
                       <span className="font-semibold">{resolved.displayItem.attunement || 'No'}</span>
                     </div>
                   </div>
+                  {masteryInfo && (
+                    <div className="rounded-lg border border-emerald-500/35 bg-emerald-950/25 p-3 space-y-1">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                        <Swords className="h-3.5 w-3.5" />
+                        Padronanza 5e (2024): {masteryInfo.label} ({masteryInfo.englishName})
+                      </div>
+                      <p className="text-xs text-stone-200 leading-relaxed">
+                        {masteryInfo.description}
+                      </p>
+                    </div>
+                  )}
                   <MarkdownRenderer content={resolved.displayItem.description} className="text-sm whitespace-pre-line" />
                 </div>
-              )}
+                );
+              })()}
             </div>
           )}
         </div>

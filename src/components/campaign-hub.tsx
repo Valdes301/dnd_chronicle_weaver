@@ -28,12 +28,6 @@ import {
   DropdownMenuTrigger,
 } from './ui/dropdown-menu';
 import { MarkdownRenderer } from './ui/markdown-renderer';
-import { SidebarTriggerIcon } from './sidebar-trigger-icon';
-import { PlayerModeToggle } from './player-mode-toggle';
-import { QuickLockButton } from './quick-lock-button';
-import { LiveStatusBadge } from './live-status-badge';
-import { WhisperInboxButton } from './whisper-inbox-button';
-import { MasterCommsHeaderButton } from './table-comms-center';
 import { useLiveSession } from '@/lib/live-sync/live-session-context';
 import { pcMatchesPolicy } from '@/lib/live-sync/payload-filter';
 import { 
@@ -156,6 +150,7 @@ type CampaignHubProps = {
   onSelectCampaign?: (id: string) => void;
   onToggleSidebar?: () => void;
   onOpenPinConfig?: () => void;
+  topOffset?: number;
 };
 
 export function CampaignHub({ 
@@ -165,8 +160,7 @@ export function CampaignHub({
   onEditCampaign,
   campaigns = [],
   onSelectCampaign,
-  onToggleSidebar,
-  onOpenPinConfig
+  topOffset = 0,
 }: CampaignHubProps) {
   const { isClientConnected, clientPolicy, playerCharacterName, localDeviceId } = useLiveSession();
   const [boardBgConfig, setBoardBgConfig] = useState<BackgroundConfig>(DEFAULT_BACKGROUND_SETTINGS.dashboard);
@@ -261,6 +255,7 @@ export function CampaignHub({
     <div 
       id="tavern-notice-board"
       className="relative w-full min-h-screen rounded-none overflow-hidden border-0 shadow-none bg-transparent text-stone-100 px-4 pb-8 pt-0 sm:px-8 sm:pb-12 animate-in fade-in duration-500 flex flex-col"
+      style={topOffset > 0 ? { paddingTop: topOffset } : undefined}
     >
       {/* Sfondo personalizzabile autentico in legno/sughero/illustrazione */}
       <div 
@@ -304,39 +299,6 @@ export function CampaignHub({
       </div>
       <div className="absolute bottom-2 right-2 w-8 h-8 pointer-events-none border-b-2 border-r-2 border-amber-600/70 p-1 flex items-end justify-end">
         <div className="w-1.5 h-1.5 rounded-full bg-stone-900 border border-amber-600/80 shadow-sm" />
-      </div>
-
-      {/* Top bar integrata con i bottoni nella bacheca */}
-      <div className="relative z-20 flex items-center justify-between pt-1 pb-2 border-b border-amber-800/30">
-        <div className="flex items-center gap-2">
-          {onToggleSidebar && (
-            <Button 
-                type="button"
-                variant="ghost" 
-                size="icon" 
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleSidebar();
-                }}
-                onTouchEnd={(e) => {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  onToggleSidebar();
-                }}
-                className="h-10 w-10 text-amber-300 hover:bg-amber-950/50 touch-manipulation cursor-pointer active:scale-95 transition-transform flex items-center justify-center"
-                aria-label="Apri/Chiudi Menu di Navigazione"
-            >
-                <SidebarTriggerIcon className="h-6 w-6 pointer-events-none" />
-            </Button>
-          )}
-        </div>
-        <div className="flex items-center gap-2 ml-auto">
-          <MasterCommsHeaderButton />
-          <WhisperInboxButton />
-          <LiveStatusBadge onHostClick={() => onNavigateTo('sistema')} />
-          <PlayerModeToggle variant="ghost" />
-          <QuickLockButton variant="ghost" onOpenConfig={onOpenPinConfig} />
-        </div>
       </div>
 
       {/* Intestazione Principale della Bacheca */}

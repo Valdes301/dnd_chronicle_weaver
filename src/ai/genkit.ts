@@ -276,7 +276,7 @@ function parseWithSchema(schema: z.ZodTypeAny, responseText: string): any {
     return rawParsed.data;
   }
 
-  console.warn('[GenkitAdapter] Schema mismatch:', parsed.error.issues.slice(0, 3));
+  console.warn('[GenkitAdapter] Schema mismatch:', (parsed as any)?.error?.issues?.slice(0, 3));
   if (sanitized && typeof sanitized === 'object') {
     return sanitized;
   }

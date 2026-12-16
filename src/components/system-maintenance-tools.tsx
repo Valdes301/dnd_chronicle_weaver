@@ -30,6 +30,7 @@ import {
   Link2,
   Loader2,
   MapPin,
+  Scale,
   ShieldCheck,
   Skull,
   Sparkles,
@@ -43,6 +44,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import * as actions from '@/lib/platform/client-actions';
+import { triggerBootstrapReload } from '@/lib/platform/actions-adapter';
 import type { ResetTargets } from '@/lib/platform/client-actions';
 
 function formatBytes(bytes: number): string {
@@ -85,6 +87,374 @@ export function SystemMaintenanceTools({ campaign }: { campaign: CampaignWithRel
   // Selective reset & Delete campaign
   const [resetTargets, setResetTargets] = useState<ResetTargets>({});
   const [isDeletingCampaign, setIsDeletingCampaign] = useState(false);
+
+  // Bulk Missing Equipment Populator (DB + Schede PG)
+  const [isPopulatingEquip, setIsPopulatingEquip] = useState(false);
+  const [equipCategoryFilter, setEquipCategoryFilter] = useState<'Tutte' | 'Armi' | 'Armature' | 'Oggetti'>('Tutte');
+  const [showEquipDetails, setShowEquipDetails] = useState(true);
+  const [equipProgress, setEquipProgress] = useState<{
+    phase: 'idle' | 'scanning' | 'ai' | 'done' | 'error';
+    totalDbItems: number;
+    alreadyComplete: number;
+    totalAi: number;
+    doneAi: number;
+    deterministicUpdated: number;
+    createdFromSheets: number;
+    aiUpdated: number;
+    sheetsUpdated: number;
+    backpackItemsUpdated: number;
+    message?: string;
+    byCategory?: {
+      Armi: { total: number; manual: number; aiDone: number; pendingAi: number };
+      Armature: { total: number; manual: number; aiDone: number; pendingAi: number };
+      Oggetti: { total: number; manual: number; aiDone: number; pendingAi: number };
+    };
+    missingFieldsCount?: {
+      weight: number;
+      mastery: number;
+      damage: number;
+      cost: number;
+      description: number;
+    };
+    trackedItems?: Array<{
+      id: string;
+      name: string;
+      category: 'Armi' | 'Armature' | 'Oggetti';
+      status: 'manual' | 'ai' | 'pending';
+      detail: string;
+    }>;
+  }>({
+    phase: 'idle',
+    totalDbItems: 0,
+    alreadyComplete: 0,
+    totalAi: 0,
+    doneAi: 0,
+    deterministicUpdated: 0,
+    createdFromSheets: 0,
+    aiUpdated: 0,
+    sheetsUpdated: 0,
+    backpackItemsUpdated: 0,
+  });
+
+  const handlePopulateMissingEquipment = async (runAiBatches = true) => {
+    setIsPopulatingEquip(true);
+    setEquipProgress({
+      phase: 'scanning',
+      totalDbItems: 0,
+      alreadyComplete: 0,
+      totalAi: 0,
+      doneAi: 0,
+      deterministicUpdated: 0,
+      createdFromSheets: 0,
+      aiUpdated: 0,
+      sheetsUpdated: 0,
+      backpackItemsUpdated: 0,
+      message: 'Scansione database, backup e schede personaggio in corso...',
+    });
+
+    try {
+      const scanRes = await fetch('/api/ai/populate-missing-equipment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'scan',
+          campaignId: campaign.id,
+          includeSystem: true,
+        }),
+      });
+      const scanJson = await scanRes.json();
+      if (!scanRes.ok || !scanJson?.success || !scanJson?.data) {
+        throw new Error(scanJson?.error || 'Errore durante la scansione dell’equipaggiamento.');
+      }
+
+      const {
+        totalDbItems = 0,
+        alreadyComplete = 0,
+        deterministicUpdated = 0,
+        createdFromSheets = 0,
+        sheetsUpdated: initialSheetsUpdated = 0,
+        backpackItemsUpdated: initialBpUpdated = 0,
+        incompleteIds = [],
+        breakdown,
+      } = scanJson.data as {
+        totalDbItems: number;
+        alreadyComplete: number;
+        deterministicUpdated: number;
+        createdFromSheets: number;
+        sheetsUpdated: number;
+        backpackItemsUpdated: number;
+        incompleteIds: string[];
+        breakdown?: {
+          byCategory: {
+            Armi: { total: number; manual: number; pendingAi: number };
+            Armature: { total: number; manual: number; pendingAi: number };
+            Oggetti: { total: number; manual: number; pendingAi: number };
+          };
+          missingFieldsCount: {
+            weight: number;
+            mastery: number;
+            damage: number;
+            cost: number;
+            description: number;
+          };
+          updatedManualItems: Array<{
+            id: string;
+            name: string;
+            category: 'Armi' | 'Armature' | 'Oggetti';
+            filledFields: string[];
+          }>;
+          pendingItems: Array<{
+            id: string;
+            name: string;
+            category: 'Armi' | 'Armature' | 'Oggetti';
+            missingFields: string[];
+          }>;
+        };
+      };
+
+      const FIELD_LABELS: Record<string, string> = {
+        weight: 'Peso (Kg)',
+        mastery: 'Padronanza 5e',
+        damage: 'Danno/CA',
+        cost: 'Costo',
+        description: 'Descrizione',
+        type: 'Tipo',
+      };
+
+      const trackedItems: Array<{
+        id: string;
+        name: string;
+        category: 'Armi' | 'Armature' | 'Oggetti';
+        status: 'manual' | 'ai' | 'pending';
+        detail: string;
+      }> = [
+        ...(breakdown?.updatedManualItems || []).map((u) => ({
+          id: u.id,
+          name: u.name,
+          category: u.category,
+          status: 'manual' as const,
+          detail: u.filledFields.join(' · '),
+        })),
+        ...(breakdown?.pendingItems || []).map((p) => ({
+          id: p.id,
+          name: p.name,
+          category: p.category,
+          status: 'pending' as const,
+          detail: `Mancano: ${p.missingFields.map((f) => FIELD_LABELS[f] || f).join(', ')}`,
+        })),
+      ];
+
+      let currentByCategory = breakdown?.byCategory
+        ? {
+            Armi: { ...breakdown.byCategory.Armi, aiDone: 0 },
+            Armature: { ...breakdown.byCategory.Armature, aiDone: 0 },
+            Oggetti: { ...breakdown.byCategory.Oggetti, aiDone: 0 },
+          }
+        : undefined;
+
+      let totalAiUpdated = 0;
+      let totalSheetsUpdated = initialSheetsUpdated;
+      let totalBpUpdated = initialBpUpdated;
+
+      if (!runAiBatches) {
+        setEquipProgress({
+          phase: 'done',
+          totalDbItems,
+          alreadyComplete,
+          totalAi: incompleteIds.length,
+          doneAi: 0,
+          deterministicUpdated,
+          createdFromSheets,
+          aiUpdated: 0,
+          sheetsUpdated: totalSheetsUpdated,
+          backpackItemsUpdated: totalBpUpdated,
+          byCategory: currentByCategory,
+          missingFieldsCount: breakdown?.missingFieldsCount,
+          trackedItems,
+          message:
+            incompleteIds.length > 0
+              ? `Scansione completata: ${deterministicUpdated} da Manuali, ${incompleteIds.length} elementi pronti per l'IA.`
+              : 'Tutti gli elementi del database sono già completi!',
+        });
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+        }
+        triggerBootstrapReload();
+        toast({
+          title: 'Analisi & Manuali Completati',
+          description: `${deterministicUpdated} aggiornati da Manuali, ${incompleteIds.length} ancora incompleti.`,
+        });
+        return;
+      }
+
+      if (incompleteIds.length > 0) {
+        setEquipProgress({
+          phase: 'ai',
+          totalDbItems,
+          alreadyComplete,
+          totalAi: incompleteIds.length,
+          doneAi: 0,
+          deterministicUpdated,
+          createdFromSheets,
+          aiUpdated: 0,
+          sheetsUpdated: totalSheetsUpdated,
+          backpackItemsUpdated: totalBpUpdated,
+          byCategory: currentByCategory,
+          missingFieldsCount: breakdown?.missingFieldsCount,
+          trackedItems,
+          message: `Popolamento IA di ${incompleteIds.length} elementi incompleti...`,
+        });
+
+        const batchSize = 6;
+        for (let i = 0; i < incompleteIds.length; i += batchSize) {
+          const chunk = incompleteIds.slice(i, i + batchSize);
+          let batchJson: any = null;
+          let lastBatchError: Error | null = null;
+
+          for (let retry = 0; retry < 3; retry++) {
+            const batchRes = await fetch('/api/ai/populate-missing-equipment', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'process-batch',
+                campaignId: campaign.id,
+                itemIds: chunk,
+              }),
+            });
+            const parsedJson = await batchRes.json().catch(() => ({}));
+            if (batchRes.ok && parsedJson?.success && parsedJson?.data) {
+              batchJson = parsedJson;
+              lastBatchError = null;
+              break;
+            }
+
+            const errMsg = String(parsedJson?.error || 'Errore durante il popolamento IA del lotto.');
+            const isTransient =
+              batchRes.status === 503 ||
+              batchRes.status === 429 ||
+              Boolean(parsedJson?.transient) ||
+              errMsg.includes('503') ||
+              errMsg.toLowerCase().includes('sovraccarico') ||
+              errMsg.toLowerCase().includes('high demand');
+
+            lastBatchError = new Error(errMsg);
+            if (!isTransient || retry === 2) {
+              break;
+            }
+
+            const waitSec = retry === 0 ? 3 : 6;
+            setEquipProgress((prev) => ({
+              ...prev,
+              message: `Picco di richieste sul modello IA, nuovo tentativo automatico tra ${waitSec}s...`,
+            }));
+            await new Promise((resolve) => setTimeout(resolve, waitSec * 1000));
+          }
+
+          if (!batchJson) {
+            throw lastBatchError || new Error('Errore durante il popolamento IA del lotto.');
+          }
+
+          const batchUpdatedItems: Array<{
+            id: string;
+            name: string;
+            category: 'Armi' | 'Armature' | 'Oggetti';
+            filledFields: string[];
+          }> = Array.isArray(batchJson.data.updatedItems) ? batchJson.data.updatedItems : [];
+
+          const updatedMap = new Map(batchUpdatedItems.map((u) => [u.id, u]));
+          for (let tIdx = 0; tIdx < trackedItems.length; tIdx++) {
+            const hit = updatedMap.get(trackedItems[tIdx].id);
+            if (hit) {
+              trackedItems[tIdx] = {
+                ...trackedItems[tIdx],
+                status: 'ai',
+                detail: hit.filledFields.join(' · '),
+              };
+            }
+          }
+          if (currentByCategory) {
+            for (const hit of batchUpdatedItems) {
+              const bucket = currentByCategory[hit.category];
+              if (bucket) {
+                bucket.aiDone += 1;
+                bucket.pendingAi = Math.max(0, bucket.pendingAi - 1);
+              }
+            }
+          }
+
+          totalAiUpdated += Number(batchJson.data.updatedCount || 0);
+          if (Number(batchJson.data.sheetsUpdated || 0) > 0) {
+            totalSheetsUpdated = Math.max(totalSheetsUpdated, Number(batchJson.data.sheetsUpdated || 0));
+          }
+          if (Number(batchJson.data.backpackItemsUpdated || 0) > 0) {
+            totalBpUpdated += Number(batchJson.data.backpackItemsUpdated || 0);
+          }
+
+          const doneCount = Math.min(i + chunk.length, incompleteIds.length);
+          setEquipProgress({
+            phase: 'ai',
+            totalDbItems,
+            alreadyComplete: alreadyComplete + totalAiUpdated,
+            totalAi: incompleteIds.length,
+            doneAi: doneCount,
+            deterministicUpdated,
+            createdFromSheets,
+            aiUpdated: totalAiUpdated,
+            sheetsUpdated: totalSheetsUpdated,
+            backpackItemsUpdated: totalBpUpdated,
+            byCategory: currentByCategory ? { ...currentByCategory } : undefined,
+            missingFieldsCount: breakdown?.missingFieldsCount,
+            trackedItems: [...trackedItems],
+            message: `Elaborati ${doneCount} / ${incompleteIds.length} elementi...`,
+          });
+        }
+      }
+
+      setEquipProgress({
+        phase: 'done',
+        totalDbItems,
+        alreadyComplete: alreadyComplete + totalAiUpdated,
+        totalAi: incompleteIds.length,
+        doneAi: incompleteIds.length,
+        deterministicUpdated,
+        createdFromSheets,
+        aiUpdated: totalAiUpdated,
+        sheetsUpdated: totalSheetsUpdated,
+        backpackItemsUpdated: totalBpUpdated,
+        byCategory: currentByCategory ? { ...currentByCategory } : undefined,
+        missingFieldsCount: breakdown?.missingFieldsCount,
+        trackedItems: [...trackedItems],
+        message: 'Popolamento e sincronizzazione schede completati!',
+      });
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+      }
+      triggerBootstrapReload();
+
+      toast({
+        title: 'Dati Equipaggiamento Popolati!',
+        description: `Aggiornati ${deterministicUpdated + totalAiUpdated} elementi nel DB e sincronizzate ${totalSheetsUpdated} schede PG.`,
+      });
+    } catch (err: any) {
+      setEquipProgress((prev) => ({
+        ...prev,
+        phase: 'error',
+        message: err?.message || 'Errore durante il popolamento dei dati.',
+      }));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+      }
+      triggerBootstrapReload();
+      toast({
+        variant: 'destructive',
+        title: 'Popolamento interrotto',
+        description: err?.message || 'Controlla la chiave Gemini o riprova.',
+      });
+    } finally {
+      setIsPopulatingEquip(false);
+    }
+  };
 
   const handleOptimizeDatabase = async () => {
     setIsOptimizing(true);
@@ -266,6 +636,248 @@ export function SystemMaintenanceTools({ campaign }: { campaign: CampaignWithRel
           </CardContent>
         </Card>
       </div>
+
+      {/* Riga 1.5: Popolamento Massivo Dati Mancanti Equipaggiamento (Kg, Padronanze 5e & Sync Schede) */}
+      <Card className="bg-card/75 border-emerald-500/30">
+        <CardHeader className="p-4 sm:p-5 pb-3">
+          <CardTitle className="text-base font-headline flex items-center gap-2 text-emerald-300">
+            <Scale className="h-5 w-5 text-emerald-400 shrink-0" />
+            <span>Popola Dati Mancanti Equipaggiamento (Kg, Padronanze 5e &amp; Schede)</span>
+          </CardTitle>
+          <CardDescription className="text-xs leading-relaxed">
+            Completa automaticamente pesi in Kg, Padronanze delle armi 5e (2024), costi, danni/CA e descrizioni mancanti su tutti gli oggetti, armi e armature salvati (inclusi quelli importati da un backup) e li sincronizza subito con Zaini e Schede Personaggio.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="p-4 sm:p-5 pt-0 space-y-4">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <Button
+              type="button"
+              onClick={() => handlePopulateMissingEquipment(true)}
+              disabled={isPopulatingEquip || isMigrating || isReconstructing}
+              className="w-full sm:w-auto h-10 px-5 text-xs font-semibold gap-2 bg-emerald-600 hover:bg-emerald-500 text-white"
+            >
+              {isPopulatingEquip ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+              <span>
+                {isPopulatingEquip
+                  ? 'Popolamento in corso...'
+                  : equipProgress.phase === 'error'
+                    ? 'Riprendi Popolamento Rimanenti (DB + Schede)'
+                    : 'Popola Tutti i Dati Mancanti (DB + Schede)'}
+              </span>
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => handlePopulateMissingEquipment(false)}
+              disabled={isPopulatingEquip || isMigrating || isReconstructing}
+              className="w-full sm:w-auto h-10 px-4 text-xs font-semibold gap-2 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10"
+            >
+              <BookMarked className="h-4 w-4" />
+              <span>Solo Analisi &amp; Manuali (Senza IA)</span>
+            </Button>
+          </div>
+
+          {equipProgress.phase !== 'idle' && (
+            <div
+              className={`p-3 rounded-lg border space-y-3 text-xs ${
+                equipProgress.phase === 'error'
+                  ? 'border-rose-500/40 bg-rose-950/20 text-rose-200'
+                  : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-100'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                <span className="flex items-center gap-1.5">
+                  {equipProgress.phase === 'done' ? (
+                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                  ) : equipProgress.phase === 'error' ? (
+                    <AlertCircle className="h-4 w-4 text-rose-400" />
+                  ) : (
+                    <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+                  )}
+                  {equipProgress.message}
+                </span>
+                {equipProgress.totalAi > 0 && (
+                  <span className="font-mono tabular-nums text-[11px]">
+                    Coda IA: {equipProgress.doneAi} / {equipProgress.totalAi}
+                  </span>
+                )}
+              </div>
+
+              {equipProgress.totalAi > 0 && (
+                <div className="w-full h-1.5 rounded bg-background/60 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-400 transition-all duration-300"
+                    style={{
+                      width: `${Math.min(100, Math.round((equipProgress.doneAi / Math.max(1, equipProgress.totalAi)) * 100))}%`,
+                    }}
+                  />
+                </div>
+              )}
+
+              {equipProgress.totalDbItems > 0 && (
+                <div className="text-[11px] text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 bg-background/40 px-2.5 py-1.5 rounded border border-border/30">
+                  <span>
+                    Totale nel DB: <strong className="text-foreground">{equipProgress.totalDbItems}</strong>
+                  </span>
+                  <span>
+                    Già completi: <strong className="text-emerald-300">{equipProgress.alreadyComplete}</strong>
+                  </span>
+                  <span>
+                    Da completare con IA: <strong className="text-amber-300">{equipProgress.totalAi}</strong>
+                  </span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px] font-mono tabular-nums">
+                <div className="bg-background/50 px-2 py-1 rounded border border-border/30">
+                  Da Manuali: <strong className="text-foreground">{equipProgress.deterministicUpdated}</strong>
+                </div>
+                <div className="bg-background/50 px-2 py-1 rounded border border-border/30">
+                  Da IA: <strong className="text-foreground">{equipProgress.aiUpdated}</strong>
+                </div>
+                <div className="bg-background/50 px-2 py-1 rounded border border-border/30">
+                  Nuovi da Schede: <strong className="text-foreground">{equipProgress.createdFromSheets}</strong>
+                </div>
+                <div className="bg-background/50 px-2 py-1 rounded border border-border/30">
+                  Zaini Sync: <strong className="text-foreground">{equipProgress.backpackItemsUpdated}</strong>
+                </div>
+                <div className="bg-background/50 px-2 py-1 rounded border border-border/30">
+                  Schede PG Sync: <strong className="text-foreground">{equipProgress.sheetsUpdated}</strong>
+                </div>
+              </div>
+
+              {equipProgress.byCategory && (
+                <div className="space-y-2 pt-1 border-t border-border/30">
+                  <div className="text-[11px] font-semibold text-foreground/90">
+                    Suddivisione per Categoria
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                    {(['Armi', 'Armature', 'Oggetti'] as const).map((cat) => {
+                      const stats = equipProgress.byCategory![cat];
+                      return (
+                        <div
+                          key={cat}
+                          className="bg-background/60 px-2.5 py-2 rounded border border-border/40 flex flex-col gap-0.5"
+                        >
+                          <div className="flex items-center justify-between font-semibold text-foreground">
+                            <span>{cat}</span>
+                            <span className="font-mono">{stats.total} tot.</span>
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-muted-foreground font-mono">
+                            <span className="text-emerald-300">
+                              Manuali: {stats.manual} · IA: {stats.aiDone}
+                            </span>
+                            <span className={stats.pendingAi > 0 ? 'text-amber-300' : 'text-emerald-400'}>
+                              In coda: {stats.pendingAi}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {equipProgress.missingFieldsCount && (
+                <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                  <span className="bg-background/50 px-2 py-0.5 rounded border border-border/30">
+                    Pesi Kg mancanti: <strong>{equipProgress.missingFieldsCount.weight}</strong>
+                  </span>
+                  <span className="bg-background/50 px-2 py-0.5 rounded border border-border/30">
+                    Padronanze 5e: <strong>{equipProgress.missingFieldsCount.mastery}</strong>
+                  </span>
+                  <span className="bg-background/50 px-2 py-0.5 rounded border border-border/30">
+                    Danni/CA: <strong>{equipProgress.missingFieldsCount.damage}</strong>
+                  </span>
+                  <span className="bg-background/50 px-2 py-0.5 rounded border border-border/30">
+                    Costi: <strong>{equipProgress.missingFieldsCount.cost}</strong>
+                  </span>
+                  <span className="bg-background/50 px-2 py-0.5 rounded border border-border/30">
+                    Descrizioni: <strong>{equipProgress.missingFieldsCount.description}</strong>
+                  </span>
+                </div>
+              )}
+
+              {equipProgress.trackedItems && equipProgress.trackedItems.length > 0 && (
+                <div className="space-y-2 pt-1 border-t border-border/30">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowEquipDetails((v) => !v)}
+                      className="text-[11px] font-semibold underline underline-offset-2 text-emerald-300 hover:text-emerald-200"
+                    >
+                      {showEquipDetails
+                        ? `Nascondi elenco elementi (${equipProgress.trackedItems.length})`
+                        : `Mostra elenco elementi (${equipProgress.trackedItems.length})`}
+                    </button>
+
+                    {showEquipDetails && (
+                      <div className="flex flex-wrap gap-1">
+                        {(['Tutte', 'Armi', 'Armature', 'Oggetti'] as const).map((tab) => (
+                          <button
+                            key={tab}
+                            type="button"
+                            onClick={() => setEquipCategoryFilter(tab)}
+                            className={`px-2 py-0.5 rounded text-[10px] font-semibold border transition-colors ${
+                              equipCategoryFilter === tab
+                                ? 'bg-emerald-600 text-white border-emerald-500'
+                                : 'bg-background/60 text-muted-foreground border-border/40 hover:text-foreground'
+                            }`}
+                          >
+                            {tab}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {showEquipDetails && (
+                    <div className="max-h-64 overflow-y-auto space-y-1 pr-1 bg-background/50 p-2 rounded border border-border/30">
+                      {equipProgress.trackedItems
+                        .filter(
+                          (item) => equipCategoryFilter === 'Tutte' || item.category === equipCategoryFilter
+                        )
+                        .slice(0, 120)
+                        .map((item) => (
+                          <div
+                            key={`${item.status}-${item.id}`}
+                            className="flex flex-wrap items-center justify-between gap-2 px-2 py-1 rounded bg-background/70 border border-border/20 text-[11px]"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
+                                  item.status === 'manual'
+                                    ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                                    : item.status === 'ai'
+                                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                      : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                                }`}
+                              >
+                                {item.status === 'manual'
+                                  ? 'Manuale'
+                                  : item.status === 'ai'
+                                    ? 'IA'
+                                    : 'In coda'}
+                              </span>
+                              <span className="text-[10px] text-muted-foreground shrink-0">
+                                [{item.category}]
+                              </span>
+                              <span className="font-semibold text-foreground truncate">{item.name}</span>
+                            </div>
+                            <span className="text-[10px] text-muted-foreground truncate max-w-xs">
+                              {item.detail}
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Riga 2: Consolidamento Unificato + Azioni Collegamento & Ricostruzione IA */}
       <Card className="bg-card/75 border-border/80">

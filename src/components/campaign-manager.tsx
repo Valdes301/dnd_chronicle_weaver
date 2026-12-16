@@ -8,7 +8,7 @@ import { ApiKeyGuidedModal } from '@/components/api-key-guided-modal';
 import type { Campaign, CampaignWithRelations, Session, MagicItem, Monster, Spell, Skill, PlayerCharacter, Weapon, Armor, LetterPreset, Shop, WorldLocation, Npc, Combat } from '@/lib/types';
 import { CampaignHub } from '@/components/campaign-hub';
 import { isStandaloneMobileRuntime } from '@/lib/platform/runtime';
-import { scheduleScrollToTop } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import * as actions from '@/lib/platform/client-actions';
 import {
     createCampaignAdapter as createCampaign,
@@ -110,7 +110,10 @@ import {
     Trophy,
     ArrowLeft,
     Package,
-    FileText
+    FileText,
+    ScrollText,
+    ChevronRight,
+    X
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -214,6 +217,7 @@ type CampaignManagerProps = {
 };
 
 const VIEW_METADATA: Record<string, { title: string, desc: string, icon: any }> = {
+    'storia': { title: 'Storia & Cronache', desc: 'Cronache & Trama del DM.', icon: ScrollText },
     'quest-creator': { title: 'Crea Nuova Quest (Granulare)', desc: 'Generatore avanzato per storie, PG, PNG e agganci.', icon: Compass },
     'oracolo-ai': { title: 'Oracolo', desc: 'Chiedi consigli sulle regole, storia dei Forgotten Realms e pianifica le tue quest.', icon: BrainCircuit },
     'party-xp': { title: 'Assegnazione PX Party', desc: 'Calcolo e distribuzione ufficiale dei Punti Esperienza.', icon: Trophy },
@@ -275,9 +279,10 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
     allArmor, allWeapons, magicArmor, magicWeapons,
   ]);
 
-  const [overlayView, setOverlayView] = useState<string | null>(
-    initialView && initialView !== 'bacheca' && initialView !== 'nuova' ? initialView : null
-  );
+  const initialStackView =
+    initialView && initialView !== 'bacheca' && initialView !== 'nuova' ? initialView : null;
+  const [viewStack, setViewStack] = useState<string[]>(initialStackView ? [initialStackView] : []);
+  const [overlayView, setOverlayView] = useState<string | null>(initialStackView);
   const [isEditingCampaign, setIsEditingCampaign] = useState(false);
   const [tempName, setTempName] = useState(activeCampaign?.name || '');
   const [tempSetting, setTempSetting] = useState(activeCampaign?.setting || '');
@@ -287,11 +292,54 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
   const [blockedViewsList, setBlockedViewsList] = useState<string[]>(DEFAULT_BLOCKED_VIEWS);
   const [mainBgConfig, setMainBgConfig] = useState<BackgroundConfig>(DEFAULT_BACKGROUND_SETTINGS.main);
   const [assetsEpoch, setAssetsEpoch] = useState<number>(0);
+  const [isTopBarScrolled, setIsTopBarScrolled] = useState<boolean>(false);
+  const [topBarHeight, setTopBarHeight] = useState<number>(52);
   const mainRef = useRef<HTMLElement | null>(null);
+  const topBarRef = useRef<HTMLDivElement | null>(null);
+  const scrollPositionsRef = useRef<Record<string, number>>({});
+  const handleViewChangeRef = useRef<(v: string | null) => void>(() => {});
+
+  const saveCurrentScroll = useCallback((currentKey: string) => {
+    if (typeof window === 'undefined') return;
+    const y = window.scrollY || document.documentElement.scrollTop || mainRef.current?.scrollTop || 0;
+    scrollPositionsRef.current[currentKey] = y;
+  }, []);
+
+  const restoreOrResetScroll = useCallback((targetKey: string, resetToTop: boolean) => {
+    if (typeof window === 'undefined') return;
+    const targetY = resetToTop ? 0 : (scrollPositionsRef.current[targetKey] ?? 0);
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: targetY, behavior: 'auto' });
+      if (mainRef.current) {
+        mainRef.current.scrollTop = targetY;
+      }
+    });
+  }, []);
 
   useEffect(() => {
-    return scheduleScrollToTop(mainRef.current, true);
-  }, [overlayView]);
+    if (typeof window === 'undefined') return;
+    const handleScroll = () => {
+      const y = window.scrollY || document.documentElement.scrollTop || mainRef.current?.scrollTop || 0;
+      setIsTopBarScrolled(y > 8);
+    };
+    handleScroll();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  useEffect(() => {
+    const el = topBarRef.current;
+    if (!el) return;
+    const updateHeight = () => {
+      const next = Math.round(el.getBoundingClientRect().height);
+      if (next > 0) setTopBarHeight(next);
+    };
+    updateHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [viewStack.length, overlayView]);
 
   useEffect(() => {
     setMainBgConfig(getBackgroundSettings().main);
@@ -334,11 +382,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
 
     const handleNavigateView = (e: any) => {
       const target = String(e?.detail?.view || '').trim();
-      if (!target || target === 'bacheca') {
-        setOverlayView(null);
-      } else {
-        setOverlayView(target);
-      }
+      handleViewChangeRef.current(!target || target === 'bacheca' ? null : target);
     };
 
     window.addEventListener('dnd-player-mode-changed', handlePlayerModeChange);
@@ -394,14 +438,74 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
           const res = await action(...args);
           if (res?.success) reloadCampaignData();
           else toast({ variant: 'destructive', title: 'Errore', description: res?.error || 'Operazione non riuscita.' });
+          return res;
       } catch (e: any) {
           toast({ variant: 'destructive', title: 'Errore connessione server', description: e?.message || 'Ricarica la pagina e riprova.' });
+          return { success: false, error: e?.message || 'Errore connessione server' };
       }
   }, [reloadCampaignData, toast]);
 
   const handleViewChange = useCallback((v: string | null) => {
-    setOverlayView(v);
-  }, []);
+    const normalized = !v || v === 'bacheca' ? null : v;
+    const currentKey = overlayView || 'bacheca';
+    if (normalized === overlayView) return;
+
+    saveCurrentScroll(currentKey);
+
+    if (!normalized) {
+      setOverlayView(null);
+      restoreOrResetScroll('bacheca', false);
+      return;
+    }
+
+    const alreadyOpen = viewStack.includes(normalized);
+    if (!alreadyOpen) {
+      setViewStack((prev) => {
+        if (prev.includes(normalized)) return prev;
+        const next = [...prev, normalized];
+        if (next.length > 6) {
+          const dropIdx = next.findIndex((item) => item !== 'storia' && item !== normalized && item !== overlayView);
+          if (dropIdx !== -1) {
+            const [dropped] = next.splice(dropIdx, 1);
+            delete scrollPositionsRef.current[dropped];
+          }
+        }
+        return next;
+      });
+    }
+    setOverlayView(normalized);
+    restoreOrResetScroll(normalized, !alreadyOpen);
+  }, [overlayView, viewStack, saveCurrentScroll, restoreOrResetScroll]);
+
+  handleViewChangeRef.current = handleViewChange;
+
+  const handleFocusStackView = useCallback((targetView: string | null) => {
+    const normalized = !targetView || targetView === 'bacheca' ? null : targetView;
+    const currentKey = overlayView || 'bacheca';
+    if (normalized === overlayView) return;
+
+    saveCurrentScroll(currentKey);
+    setOverlayView(normalized);
+    restoreOrResetScroll(normalized || 'bacheca', false);
+  }, [overlayView, saveCurrentScroll, restoreOrResetScroll]);
+
+  const handleCloseStackView = useCallback((targetView: string) => {
+    delete scrollPositionsRef.current[targetView];
+    const idx = viewStack.indexOf(targetView);
+    const nextStack = viewStack.filter((item) => item !== targetView);
+    setViewStack(nextStack);
+
+    if (overlayView === targetView) {
+      const fallbackView = idx > 0 ? nextStack[idx - 1] || null : nextStack[0] || null;
+      setOverlayView(fallbackView);
+      restoreOrResetScroll(fallbackView || 'bacheca', false);
+    }
+  }, [viewStack, overlayView, restoreOrResetScroll]);
+
+  const handleGoBack = useCallback(() => {
+    if (!overlayView) return;
+    handleCloseStackView(overlayView);
+  }, [overlayView, handleCloseStackView]);
 
   const handleNewCampaign = useCallback(() => {
     if (onRequestNewCampaign) {
@@ -443,9 +547,10 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
           return (
             <GranularQuestCreator
               campaign={activeCampaign}
-              onBackToStories={() => setOverlayView('storia')}
+              onBackToStories={() => handleViewChange('storia')}
               onQuestSaved={() => {
-                setOverlayView('storia');
+                handleCloseStackView('quest-creator');
+                handleViewChange('storia');
                 reloadCampaignData();
               }}
               onPcsUpdated={() => {
@@ -470,7 +575,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
             <PartyXpManager
               campaignId={activeCampaign.id}
               playerCharacters={activeCampaign.playerCharacters || []}
-              onClose={() => setOverlayView(null)}
+              onClose={() => handleCloseStackView('party-xp')}
               onPcsUpdated={() => {
                 reloadCampaignData();
               }}
@@ -494,7 +599,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
         case 'biblioteca': return <ArchiveView campaignId={activeCampaign.id} />;
         case 'homebrew': return <HomebrewCompendium campaign={activeCampaign} />;
         case 'riepilogo-png': return <NpcSummary campaignId={activeCampaign.id} npcs={npcs} />;
-        case 'abilità': return <SkillsDb skills={compendia.skills} campaignId={activeCampaign.id} onSave={saveSkill} onDelete={deleteSkill} possessedItems={possessedItems} onTogglePossession={(itemName: string) => toggleItemPossession(activeCampaign.id, itemName)} />;
+        case 'abilità': return <SkillsDb skills={compendia.skills} campaignId={activeCampaign.id} onSave={wrapReload(saveSkill)} onDelete={wrapReload(deleteSkill)} possessedItems={possessedItems} onTogglePossession={(itemName: string) => wrapReload(toggleItemPossession)(activeCampaign.id, itemName)} />;
         case 'zaino':
           return (
             <ZainoView
@@ -507,10 +612,10 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
               allItems={compendia.allItems}
             />
           );
-        case 'oggetti': return <EquipmentDb key="oggetti" mode="magic" campaignId={activeCampaign.id} armor={compendia.allArmor} weapons={compendia.allWeapons} magicArmor={compendia.magicArmor} magicWeapons={compendia.magicWeapons} allItems={compendia.allItems} onSaveItem={saveMagicItem} onDeleteItem={deleteMagicItem} possessedItems={possessedItems} onTogglePossession={(itemName: string) => toggleItemPossession(activeCampaign.id, itemName)} />;
-        case 'equipaggiamento': return <EquipmentDb key="equipaggiamento" mode="armory" campaignId={activeCampaign.id} armor={compendia.allArmor} weapons={compendia.allWeapons} magicArmor={compendia.magicArmor} magicWeapons={compendia.magicWeapons} allItems={compendia.allItems} onSaveItem={saveMagicItem} onDeleteItem={deleteMagicItem} possessedItems={possessedItems} onTogglePossession={(itemName: string) => toggleItemPossession(activeCampaign.id, itemName)} />;
-        case 'bestiario': return <MonstersDb monsters={compendia.dbMonsters} campaignId={activeCampaign.id} onSave={wrapReload(saveMonster)} onDelete={(idOrName: string, name?: string) => wrapReload(deleteMonster)(idOrName, name, activeCampaign.id)} possessedItems={possessedItems} onTogglePossession={(itemName: string) => toggleItemPossession(activeCampaign.id, itemName)} />;
-        case 'magie': return <SpellsDb spells={compendia.dbSpells} campaignId={activeCampaign.id} onSave={saveSpell} onDelete={deleteSpell} possessedItems={possessedItems} onTogglePossession={(itemName: string) => toggleItemPossession(activeCampaign.id, itemName)} />;
+        case 'oggetti': return <EquipmentDb key="oggetti" mode="magic" campaignId={activeCampaign.id} armor={compendia.allArmor} weapons={compendia.allWeapons} magicArmor={compendia.magicArmor} magicWeapons={compendia.magicWeapons} allItems={compendia.allItems} onSaveItem={wrapReload(saveMagicItem)} onDeleteItem={wrapReload(deleteMagicItem)} possessedItems={possessedItems} onTogglePossession={(itemName: string) => wrapReload(toggleItemPossession)(activeCampaign.id, itemName)} />;
+        case 'equipaggiamento': return <EquipmentDb key="equipaggiamento" mode="armory" campaignId={activeCampaign.id} armor={compendia.allArmor} weapons={compendia.allWeapons} magicArmor={compendia.magicArmor} magicWeapons={compendia.magicWeapons} allItems={compendia.allItems} onSaveItem={wrapReload(saveMagicItem)} onDeleteItem={wrapReload(deleteMagicItem)} possessedItems={possessedItems} onTogglePossession={(itemName: string) => wrapReload(toggleItemPossession)(activeCampaign.id, itemName)} />;
+        case 'bestiario': return <MonstersDb monsters={compendia.dbMonsters} campaignId={activeCampaign.id} onSave={wrapReload(saveMonster)} onDelete={(idOrName: string, name?: string) => wrapReload(deleteMonster)(idOrName, name, activeCampaign.id)} possessedItems={possessedItems} onTogglePossession={(itemName: string) => wrapReload(toggleItemPossession)(activeCampaign.id, itemName)} />;
+        case 'magie': return <SpellsDb spells={compendia.dbSpells} campaignId={activeCampaign.id} onSave={wrapReload(saveSpell)} onDelete={wrapReload(deleteSpell)} possessedItems={possessedItems} onTogglePossession={(itemName: string) => wrapReload(toggleItemPossession)(activeCampaign.id, itemName)} />;
         case 'mappe':
           return (
             <MapGenerator
@@ -626,7 +731,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
 
   return (
     <>
-        <ApiKeyGuidedModal onNavigateToAiTab={() => setOverlayView('sistema')} />
+        <ApiKeyGuidedModal onNavigateToAiTab={() => handleViewChange('sistema')} />
         <SidebarNav 
           activeView={overlayView || "bacheca"} 
           onViewChange={handleViewChange} 
@@ -636,7 +741,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
           dbSettings={dbSettings}
         />
         
-        <SidebarInset className="relative overflow-x-hidden min-h-screen !bg-transparent">
+        <SidebarInset className="relative overflow-x-clip min-h-screen !bg-transparent">
             {/* Sfondo Personalizzabile Dinamico per l'intera app */}
             <div 
               key={`main-bg-${assetsEpoch}`}
@@ -657,37 +762,128 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
             />
 
             <main ref={mainRef} style={{ overflowAnchor: 'none' }} className="w-full p-0 relative z-0">
-                {(overlayView && overlayView !== 'bacheca') && (
-                    <header className="flex flex-col border-b pb-1.5 mb-1.5 sm:pb-2 sm:mb-2.5 relative group w-full px-4 sm:px-6 pt-0.5 sm:pt-1">
-                        {/* Barra superiore orizzontale uniforme su tutte le sezioni: Dado a sinistra, Profilo & Blocco a destra */}
-                        <div className="relative z-20 flex items-center justify-between w-full pt-0.5 pb-1 border-b border-border/40 mb-1 sm:mb-1.5">
-                            <div className="flex items-center gap-2">
-                                <Button 
-                                    type="button"
-                                    variant="ghost" 
-                                    size="icon" 
-                                    id="sidebar-toggle-btn"
-                                    data-sidebar="trigger"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      toggleSidebar();
-                                    }}
-                                    className="h-10 w-10 text-primary hover:bg-amber-500/10 touch-manipulation cursor-pointer active:scale-95 transition-transform flex items-center justify-center"
-                                    aria-label="Menu"
-                                    title="Apri/Chiudi Menu di Navigazione"
-                                >
-                                    <SidebarTriggerIcon className="h-6 w-6 pointer-events-none" />
-                                </Button>
-                            </div>
-                            <div className="flex items-center gap-2 ml-auto">
-                                <MasterCommsHeaderButton />
-                                <WhisperInboxButton />
-                                <LiveStatusBadge onHostClick={() => setOverlayView('sistema')} />
-                                <PlayerModeToggle variant="ghost" />
-                                <QuickLockButton variant="ghost" onOpenConfig={onOpenPinConfig} />
-                            </div>
+                {/* Barra superiore sempre visibile e fissa in alto su ogni schermata, integrata con lo sfondo dell'app */}
+                <div
+                  ref={topBarRef}
+                  className={cn(
+                    "sticky top-0 z-30 w-full transition-colors duration-200",
+                    isTopBarScrolled
+                      ? "bg-background/80 backdrop-blur-md border-b border-border/40"
+                      : "bg-transparent border-b border-transparent"
+                  )}
+                >
+                    <div className="flex items-center justify-between px-3 sm:px-6 py-1.5 gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                            <Button 
+                                type="button"
+                                variant="ghost" 
+                                size="icon" 
+                                id="sidebar-toggle-btn"
+                                data-sidebar="trigger"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleSidebar();
+                                }}
+                                onTouchEnd={(e) => {
+                                  e.stopPropagation();
+                                  e.preventDefault();
+                                  toggleSidebar();
+                                }}
+                                className="h-10 w-10 text-primary hover:bg-amber-500/15 touch-manipulation cursor-pointer active:scale-95 transition-transform flex items-center justify-center shrink-0"
+                                aria-label="Apri/Chiudi Menu di Navigazione"
+                                title="Apri/Chiudi Menu di Navigazione"
+                            >
+                                <SidebarTriggerIcon className="h-6 w-6 pointer-events-none" />
+                            </Button>
+                            {overlayView && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={handleGoBack}
+                                className="h-8 px-2.5 gap-1 text-xs font-medium border-border/70 bg-background/50 hover:bg-accent shrink-0 touch-manipulation"
+                                title="Torna alla schermata precedente"
+                              >
+                                <ArrowLeft className="h-3.5 w-3.5" />
+                                <span>Indietro</span>
+                              </Button>
+                            )}
                         </div>
+                        <div className="flex items-center gap-1.5 sm:gap-2 ml-auto shrink-0">
+                            <MasterCommsHeaderButton />
+                            <WhisperInboxButton />
+                            <LiveStatusBadge onHostClick={() => handleViewChange('sistema')} />
+                            <PlayerModeToggle variant="ghost" />
+                            <QuickLockButton variant="ghost" onOpenConfig={onOpenPinConfig} />
+                        </div>
+                    </div>
 
+                    {viewStack.length > 0 && (
+                      <div
+                        className={cn(
+                          "flex items-center gap-1.5 px-3 sm:px-6 py-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden transition-colors duration-200",
+                          isTopBarScrolled ? "border-t border-border/30" : "border-t border-border/15"
+                        )}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleFocusStackView(null)}
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors shrink-0 touch-manipulation",
+                            !overlayView
+                              ? "bg-primary text-primary-foreground shadow-sm"
+                              : "bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground"
+                          )}
+                        >
+                          <Shield className="h-3 w-3" />
+                          <span>Bacheca</span>
+                        </button>
+                        {viewStack.map((viewId) => {
+                          const meta = VIEW_METADATA[viewId];
+                          const Icon = meta?.icon;
+                          const isActive = overlayView === viewId;
+                          const shortLabel = meta?.title || viewId;
+                          return (
+                            <div key={viewId} className="inline-flex items-center gap-1 shrink-0">
+                              <ChevronRight className="h-3 w-3 text-muted-foreground/60 shrink-0" />
+                              <div
+                                className={cn(
+                                  "inline-flex items-center rounded-md border text-[11px] font-medium transition-colors overflow-hidden",
+                                  isActive
+                                    ? "bg-primary/20 text-primary border-primary/50 shadow-sm"
+                                    : "bg-muted/40 text-muted-foreground border-border/50 hover:bg-muted hover:text-foreground"
+                                )}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleFocusStackView(viewId)}
+                                  className="inline-flex items-center gap-1.5 px-2 py-1 whitespace-nowrap touch-manipulation"
+                                >
+                                  {Icon && <Icon className="h-3 w-3 shrink-0" />}
+                                  <span className="max-w-[140px] truncate">{shortLabel}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleCloseStackView(viewId);
+                                  }}
+                                  className="px-1.5 py-1 hover:bg-destructive/20 hover:text-destructive transition-colors touch-manipulation"
+                                  aria-label={`Chiudi ${shortLabel}`}
+                                  title={`Chiudi ${shortLabel}`}
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                </div>
+
+                {(overlayView && overlayView !== 'bacheca') && (
+                    <header className="flex flex-col border-b pb-1.5 mb-1.5 sm:pb-2 sm:mb-2.5 relative group w-full px-4 sm:px-6 pt-2 sm:pt-3">
                         <div className="flex flex-col items-center justify-center text-center gap-0.5 w-full max-w-4xl mx-auto px-4 md:px-10">
                             <div className="relative flex items-center justify-center w-full">
                                 <h1 className="font-headline text-xl sm:text-2xl md:text-4xl font-bold text-primary leading-tight text-center px-2">
@@ -752,88 +948,96 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
                     </DialogContent>
                 </Dialog>
 
-                <div
-                    key={overlayView === 'sistema' ? 'sistema' : `${overlayView || 'bacheca'}-${assetsEpoch}`}
-                    className="w-full pt-0 mt-0"
-                >
+                <div className="w-full pt-0 mt-0">
                     {activeCampaign && (
-                        (!overlayView || overlayView === 'bacheca') ? (
+                      <>
+                        <div
+                          key={`bacheca-${assetsEpoch}`}
+                          className={overlayView ? 'hidden' : 'block'}
+                          style={!overlayView ? { marginTop: -topBarHeight } : undefined}
+                        >
                             <CampaignHub 
                                 campaign={activeCampaign}
                                 sessions={sessions}
-                                onNavigateTo={(v) => {
-                                    if (v === 'bacheca') setOverlayView(null);
-                                    else setOverlayView(v);
-                                }}
+                                onNavigateTo={(v) => handleViewChange(v)}
                                 onEditCampaign={() => setIsEditingCampaign(true)}
                                 campaigns={campaigns}
                                 onSelectCampaign={(id) => router.push(`/?campaignId=${id}`)}
                                 onToggleSidebar={() => toggleSidebar()}
                                 onOpenPinConfig={onOpenPinConfig}
+                                topOffset={topBarHeight}
                             />
-                        ) : overlayView === 'storia' ? (
-                            isCurrentViewBlocked('storia') ? (
-                                <BlockedViewShield
-                                    viewName="Storia & Cronache"
-                                    onGoBack={() => setOverlayView(null)}
-                                    isNotConfigured={!isPinConfigured()}
-                                />
-                            ) : (
-                                <div className="space-y-6 px-3 sm:px-6 py-4">
-                                    <div className="flex items-center justify-between border-b border-border/60 pb-3">
-                                        <div className="text-xs text-muted-foreground font-medium uppercase tracking-wider text-center sm:text-left">
-                                            Cronache & Trama del DM
-                                        </div>
-                                    </div>
-                                    <CampaignDashboard 
-                                        campaign={activeCampaign} 
-                                        sessions={sessions} 
-                                        onImportSession={async (n, t) => { const r = await importSession(n, t, activeCampaign.id, sessions.length + 1); if (r.success) reloadCampaignData(); else toast({ variant: 'destructive', title: 'Errore', description: r.error }); }} 
-                                        onSummarizeCampaign={async () => { setIsSummarizing(true); const r = await summarizeCampaign(activeCampaign.id); if (r.success) reloadCampaignData(); setIsSummarizing(false); }} 
-                                        isSummarizing={isSummarizing} 
-                                        onUpdateSessionTitle={wrapReload(updateSessionTitle)} 
-                                        onUpdateSessionNumber={wrapReload(updateSessionNumber)} 
-                                        onUpdateSessionNotes={wrapReload(updateSessionNotes)} 
-                                        onDeleteSession={wrapReload(deleteSession)} 
-                                        onReorderSessions={wrapReload(reorderSessions)} 
-                                        onUpdateSessionXp={wrapReload(updateSessionXp)} 
-                                        onToggleSessionRead={wrapReload(toggleSessionReadStatus)} 
-                                        onClearSessionLoot={wrapReload(clearSessionLoot)} 
-                                        onFocusSession={(id: string) => { const s = sessions.find(x => x.id === id); if (s) router.push(`/?campaignId=${activeCampaign.id}&view=storia&focus=${id}`); }}
-                                        onNavigateToQuestCreator={() => setOverlayView('quest-creator')}
+                        </div>
+                        {viewStack.map((viewId) => {
+                          const isActiveLayer = overlayView === viewId;
+                          const layerKey = viewId === 'sistema' ? 'sistema' : `${viewId}-${assetsEpoch}`;
+                          return (
+                            <div key={layerKey} className={isActiveLayer ? 'block' : 'hidden'}>
+                              {viewId === 'storia' ? (
+                                isCurrentViewBlocked('storia') ? (
+                                    <BlockedViewShield
+                                        viewName="Storia & Cronache"
+                                        onGoBack={handleGoBack}
+                                        isNotConfigured={!isPinConfigured()}
                                     />
-                                </div>
-                            )
-                        ) : (
-                            isCurrentViewBlocked(overlayView) ? (
+                                ) : (
+                                    <div className="space-y-6 px-3 sm:px-6 py-4">
+                                        <div className="flex items-center justify-between border-b border-border/60 pb-3">
+                                            <div className="text-xs text-muted-foreground font-medium uppercase tracking-wider text-center sm:text-left">
+                                                Cronache & Trama del DM
+                                            </div>
+                                        </div>
+                                        <CampaignDashboard 
+                                            campaign={activeCampaign} 
+                                            sessions={sessions} 
+                                            onImportSession={async (n, t) => { const r = await importSession(n, t, activeCampaign.id, sessions.length + 1); if (r.success) reloadCampaignData(); else toast({ variant: 'destructive', title: 'Errore', description: r.error }); }} 
+                                            onSummarizeCampaign={async () => { setIsSummarizing(true); const r = await summarizeCampaign(activeCampaign.id); if (r.success) reloadCampaignData(); setIsSummarizing(false); }} 
+                                            isSummarizing={isSummarizing} 
+                                            onUpdateSessionTitle={wrapReload(updateSessionTitle)} 
+                                            onUpdateSessionNumber={wrapReload(updateSessionNumber)} 
+                                            onUpdateSessionNotes={wrapReload(updateSessionNotes)} 
+                                            onDeleteSession={wrapReload(deleteSession)} 
+                                            onReorderSessions={wrapReload(reorderSessions)} 
+                                            onUpdateSessionXp={wrapReload(updateSessionXp)} 
+                                            onToggleSessionRead={wrapReload(toggleSessionReadStatus)} 
+                                            onClearSessionLoot={wrapReload(clearSessionLoot)} 
+                                            onFocusSession={(id: string) => { const s = sessions.find(x => x.id === id); if (s) router.push(`/?campaignId=${activeCampaign.id}&view=storia&focus=${id}`); }}
+                                            onNavigateToQuestCreator={() => handleViewChange('quest-creator')}
+                                        />
+                                    </div>
+                                )
+                              ) : isCurrentViewBlocked(viewId) ? (
                                 <div className="p-4 sm:p-6">
                                     <BlockedViewShield
-                                        viewName={VIEW_METADATA[overlayView]?.title || overlayView}
-                                        onGoBack={() => setOverlayView(null)}
+                                        viewName={VIEW_METADATA[viewId]?.title || viewId}
+                                        onGoBack={handleGoBack}
                                         isNotConfigured={!isPinConfigured()}
                                     />
                                 </div>
-                            ) : (
+                              ) : (
                                 <div className="space-y-3 sm:space-y-6 px-3 sm:px-6 py-2 sm:py-4 animate-in fade-in duration-200">
                                     <div className="flex items-center justify-between border-b border-border/60 pb-2 sm:pb-3">
                                         <div className="flex items-center gap-2">
-                                            {VIEW_METADATA[overlayView]?.icon && 
+                                            {VIEW_METADATA[viewId]?.icon && 
                                                 (() => {
-                                                    const Icon = VIEW_METADATA[overlayView].icon;
+                                                    const Icon = VIEW_METADATA[viewId].icon;
                                                     return <Icon className="h-4 w-4 text-primary shrink-0" />;
                                                 })()
                                             }
                                             <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                                                {VIEW_METADATA[overlayView]?.title || overlayView}
+                                                {VIEW_METADATA[viewId]?.title || viewId}
                                             </span>
                                         </div>
                                     </div>
                                     <div className="w-full">
-                                        {renderToolContent(overlayView)}
+                                        {renderToolContent(viewId)}
                                     </div>
                                 </div>
-                            )
-                        )
+                              )}
+                            </div>
+                          );
+                        })}
+                      </>
                     )}
                 </div>
             </main>
@@ -937,8 +1141,10 @@ export function CampaignManager(props: CampaignManagerProps) {
     window.addEventListener('dnd-open-pin-config', handleOpenPinConfig);
 
     const handleMasterUnlockedFromOnboarding = () => {
-      if (!hasPopulatedCampaign || !isPinConfigured() || !isPasswordConfigured()) {
+      if (!activeCampaignRef.current || !isPinConfigured() || !isPasswordConfigured()) {
         setIsCreating(true);
+      } else {
+        setIsCreating(false);
       }
     };
     window.addEventListener('dnd-master-unlocked-from-onboarding', handleMasterUnlockedFromOnboarding);

@@ -125,26 +125,27 @@ export async function runAiWithRetry<T>(
         }
     }
 
-    // 4. Fallback rapidi e mirati (max 4 modelli top per evitare latenza eccessiva)
-    const absoluteFallbacks = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash"];
+    // 4. Fallback rapidi e mirati (max 5 modelli top per evitare latenza eccessiva)
+    const absoluteFallbacks = ["gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash"];
     for (const fb of absoluteFallbacks) {
         if (!candidateModels.includes(fb) && candidateModels.length < 5) {
             candidateModels.push(fb);
         }
     }
-    
+
+    const orderedCandidates = [
+        ...candidateModels.filter((m) => !isModelExhausted(m)),
+        ...candidateModels.filter((m) => isModelExhausted(m)),
+    ];
+
     let lastError: any = null;
     const startTime = Date.now();
-    for (const model of candidateModels) {
+    for (const model of orderedCandidates) {
         if (Date.now() - startTime > 110000) {
             console.warn(`[runAiWithRetry] Tempo limite totale quasi raggiunto, interrompo i tentativi.`);
             break;
         }
-        
-        if (isModelExhausted(model) && candidateModels.length > 1) {
-            console.log(`[runAiWithRetry] Salto modello esausto: ${model}`);
-            continue;
-        }
+
         try {
             console.log(`[runAiWithRetry] Tentativo con modello: ${model}`);
             const result = await fn(model);
@@ -153,9 +154,18 @@ export async function runAiWithRetry<T>(
             lastError = err;
             const errMsg = String(err?.message || err);
             console.warn(`[runAiWithRetry] Errore con modello ${model}:`, errMsg);
-            
-            if (errMsg.includes("429") || errMsg.includes("RESOURCE_EXHAUSTED") || errMsg.includes("Quota exceeded") || errMsg.includes("503")) {
-                markModelExhausted(model);
+
+            if (errMsg.includes("429") || errMsg.includes("RESOURCE_EXHAUSTED") || errMsg.includes("Quota exceeded")) {
+                markModelExhausted(model, 2 * 60 * 1000);
+            } else if (errMsg.includes("503") || errMsg.includes("UNAVAILABLE") || errMsg.toLowerCase().includes("high demand")) {
+                markModelExhausted(model, 45 * 1000);
+            } else if (
+                errMsg.includes("404") ||
+                errMsg.includes("NOT_FOUND") ||
+                errMsg.toLowerCase().includes("not found") ||
+                errMsg.toLowerCase().includes("is not supported")
+            ) {
+                markModelExhausted(model, 10 * 60 * 1000);
             }
         }
     }

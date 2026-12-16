@@ -7,6 +7,7 @@ import android.net.Uri;
 import android.security.KeyChain;
 import android.security.KeyChainAliasCallback;
 import android.util.Log;
+import android.webkit.CookieManager;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -181,14 +182,39 @@ public class MtlsHttpPlugin extends Plugin {
                     ((HttpsURLConnection) conn).setSSLSocketFactory(sslContext.getSocketFactory());
                 }
 
+                String explicitCookie = null;
                 if (headersObj != null) {
                     Iterator<String> keys = headersObj.keys();
                     while (keys.hasNext()) {
                         String k = keys.next();
                         String v = headersObj.optString(k, null);
                         if (k != null && v != null) {
-                            conn.setRequestProperty(k, v);
+                            if ("cookie".equalsIgnoreCase(k)) {
+                                explicitCookie = v;
+                            } else {
+                                conn.setRequestProperty(k, v);
+                            }
                         }
+                    }
+                }
+
+                try {
+                    CookieManager cm = CookieManager.getInstance();
+                    String cmCookie = cm.getCookie(urlStr.trim());
+                    String mergedCookie = null;
+                    if (cmCookie != null && !cmCookie.trim().isEmpty() && explicitCookie != null && !explicitCookie.trim().isEmpty()) {
+                        mergedCookie = cmCookie.trim() + "; " + explicitCookie.trim();
+                    } else if (cmCookie != null && !cmCookie.trim().isEmpty()) {
+                        mergedCookie = cmCookie.trim();
+                    } else if (explicitCookie != null && !explicitCookie.trim().isEmpty()) {
+                        mergedCookie = explicitCookie.trim();
+                    }
+                    if (mergedCookie != null) {
+                        conn.setRequestProperty("Cookie", mergedCookie);
+                    }
+                } catch (Throwable ignored) {
+                    if (explicitCookie != null) {
+                        conn.setRequestProperty("Cookie", explicitCookie);
                     }
                 }
 
@@ -228,12 +254,31 @@ public class MtlsHttpPlugin extends Plugin {
 
                 JSObject res = new JSObject();
                 res.put("status", status);
+                res.put("finalUrl", conn.getURL() != null ? conn.getURL().toString() : urlStr.trim());
 
                 JSObject resHeaders = new JSObject();
+                CookieManager cm = null;
+                try {
+                    cm = CookieManager.getInstance();
+                } catch (Throwable ignored) {}
+                String cookieTargetUrl = conn.getURL() != null ? conn.getURL().toString() : urlStr.trim();
+
                 for (Map.Entry<String, List<String>> entry : conn.getHeaderFields().entrySet()) {
                     if (entry.getKey() != null && entry.getValue() != null && !entry.getValue().isEmpty()) {
                         resHeaders.put(entry.getKey(), entry.getValue().get(0));
+                        if (cm != null && "set-cookie".equalsIgnoreCase(entry.getKey())) {
+                            for (String sc : entry.getValue()) {
+                                try {
+                                    cm.setCookie(cookieTargetUrl, sc);
+                                } catch (Throwable ignored) {}
+                            }
+                        }
                     }
+                }
+                if (cm != null) {
+                    try {
+                        cm.flush();
+                    } catch (Throwable ignored) {}
                 }
                 res.put("headers", resHeaders);
 

@@ -4,9 +4,9 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import type { PluginListenerHandle } from '@capacitor/core';
 import { fetchBootstrapData, triggerBootstrapReload } from '@/lib/platform/actions-adapter';
 import { deleteCharacterBackpackItem, getDevicesAction, getSystemSettings, getWhispersAction, markWhispersReadAction, registerDeviceAction, saveCharacterBackpackItem, savePlayerCharacter, saveSystemSetting, sendWhisperAction, updateDeviceConfigAction } from '@/lib/platform/client-actions';
-import { normalizeServerBaseUrl, platformHttpJson } from '@/lib/platform/http-client';
+import { authenticateCloudflareAccess, normalizeServerBaseUrl, platformHttpJson } from '@/lib/platform/http-client';
 import { getMasterServerSyncConfig, resolveDualServerEndpoint, syncMasterWithServer } from '@/lib/platform/mobile-sync';
-import { isStandaloneMobileRuntime } from '@/lib/platform/runtime';
+import { isCapacitorNative, isStandaloneMobileRuntime } from '@/lib/platform/runtime';
 import {
   DEFAULT_BLOCKED_VIEWS,
   getBlockedBehavior,
@@ -2205,12 +2205,19 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
             undefined,
             'android-apk',
             typeof navigator !== 'undefined' ? navigator.userAgent : 'Android APK',
-            'player',
+            undefined,
             chosenChar || undefined,
           ],
         },
         timeoutMs: 12000,
       });
+
+      if (regRes.cloudflareAuthRequired) {
+        const cfErr: any = new Error(regRes.error || 'Richiesta autenticazione Cloudflare Access (OTP).');
+        cfErr.cloudflareAuthRequired = true;
+        cfErr.cloudflareAuthUrl = regRes.cloudflareAuthUrl || baseUrl;
+        throw cfErr;
+      }
 
       const bootRes = await platformHttpJson<any>(
         `${baseUrl}/api/bootstrap?deviceId=${encodeURIComponent(idObj.id)}`,
@@ -2218,21 +2225,31 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
       );
 
       if (!bootRes.ok || !bootRes.data?.success || !bootRes.data?.data) {
-        throw new Error(bootRes.error || bootRes.data?.error || 'Impossibile scaricare i dati dal Server.');
+        const bootErr: any = new Error(bootRes.error || bootRes.data?.error || 'Impossibile scaricare i dati dal Server.');
+        if (bootRes.cloudflareAuthRequired) {
+          bootErr.cloudflareAuthRequired = true;
+          bootErr.cloudflareAuthUrl = bootRes.cloudflareAuthUrl || baseUrl;
+        }
+        throw bootErr;
       }
 
       const rawData = bootRes.data.data;
-      const devCfg = regRes.data?.result?.data;
+      const regPayload = regRes.data?.result?.data;
+      const devCfg = regPayload?.device || regPayload;
 
       let blockedViews = DEFAULT_BLOCKED_VIEWS;
       try {
-        const useCustom = Boolean(devCfg?.use_custom_views);
-        if (useCustom && devCfg?.blocked_views) {
-          const parsed = JSON.parse(devCfg.blocked_views);
-          if (Array.isArray(parsed)) blockedViews = parsed;
-        } else if (rawData.dbSettings?.visible_views) {
-          const vis = JSON.parse(rawData.dbSettings.visible_views);
-          if (Array.isArray(vis)) blockedViews = NAV_SECTIONS.map((s) => s.id).filter((id) => !vis.includes(id));
+        if (Array.isArray(regPayload?.effective_blocked_views)) {
+          blockedViews = regPayload.effective_blocked_views;
+        } else {
+          const useCustom = Boolean(devCfg?.use_custom_views);
+          if (useCustom && devCfg?.blocked_views) {
+            const parsed = JSON.parse(devCfg.blocked_views);
+            if (Array.isArray(parsed)) blockedViews = parsed;
+          } else if (rawData.dbSettings?.visible_views) {
+            const vis = JSON.parse(rawData.dbSettings.visible_views);
+            if (Array.isArray(vis)) blockedViews = NAV_SECTIONS.map((s) => s.id).filter((id) => !vis.includes(id));
+          }
         }
       } catch {}
 
@@ -2257,8 +2274,14 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
         blockedBehavior: (rawData.dbSettings?.blocked_behavior === 'pin' ? 'pin' : 'hide'),
         characterName: devCfg?.character_name || chosenChar || undefined,
         assignedPcId: devCfg?.assigned_pc_id || undefined,
-        allowPlayerToMaster: rawData.dbSettings?.comms_allow_player_to_master !== 'false',
-        allowPlayerToPlayer: rawData.dbSettings?.comms_allow_player_to_player === 'true',
+        allowPlayerToMaster:
+          regPayload?.commsPermissions?.allowPlayerToMaster !== undefined
+            ? Boolean(regPayload.commsPermissions.allowPlayerToMaster)
+            : rawData.dbSettings?.comms_allow_player_to_master !== 'false',
+        allowPlayerToPlayer:
+          regPayload?.commsPermissions?.allowPlayerToPlayer !== undefined
+            ? Boolean(regPayload.commsPermissions.allowPlayerToPlayer)
+            : rawData.dbSettings?.comms_allow_player_to_player === 'true',
       };
 
       // Riscrivi gli URL /api/assets/... per puntare al Server remoto
@@ -2373,7 +2396,7 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
     async (
       rawUrl: string,
       characterName?: string,
-      options?: { localUrl?: string; externalUrl?: string; silent?: boolean }
+      options?: { localUrl?: string; externalUrl?: string; silent?: boolean; cfRetryDone?: boolean }
     ) => {
       const trimmed = normalizeServerBaseUrl(rawUrl);
       const cleanLocal = normalizeServerBaseUrl(options?.localUrl || '');
@@ -2427,6 +2450,12 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
           );
 
           const targetUrl = resolvedEndpoint.url || primaryCandidate;
+          if (resolvedEndpoint.cloudflareAuthRequired) {
+            const cfErr: any = new Error(resolvedEndpoint.error || 'Richiesta autenticazione Cloudflare Access (OTP).');
+            cfErr.cloudflareAuthRequired = true;
+            cfErr.cloudflareAuthUrl = resolvedEndpoint.cloudflareAuthUrl || savedExt || targetUrl;
+            throw cfErr;
+          }
           if (resolvedEndpoint.error && !targetUrl) {
             throw new Error(resolvedEndpoint.error);
           }
@@ -2458,10 +2487,28 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
           }
         } catch (err: any) {
           serverDockerBaseUrlRef.current = '';
-          if (!options?.silent) {
+          if (err?.cloudflareAuthRequired && !options?.silent && !options?.cfRetryDone && isCapacitorNative()) {
+            const cfUrl = err.cloudflareAuthUrl || cleanExt || primaryCandidate;
+            const authRes = await authenticateCloudflareAccess(cfUrl);
+            if (authRes.authenticated) {
+              setIsClientConnecting(false);
+              await connectToServerUrl(rawUrl, characterName, {
+                ...options,
+                cfRetryDone: true,
+              });
+              return;
+            }
+            if (!authRes.cancelled && authRes.error) {
+              toast({
+                variant: 'destructive',
+                title: 'Accesso Cloudflare richiesto',
+                description: authRes.error,
+              });
+            }
+          } else if (!options?.silent) {
             toast({
               variant: 'destructive',
-              title: 'Server Non Raggiungibile',
+              title: err?.cloudflareAuthRequired ? 'Accesso Cloudflare Richiesto' : 'Server Non Raggiungibile',
               description: err?.message || 'Controlla indirizzo LAN / Proxy (HTTPS) o certificato mTLS (.p12).',
             });
           }

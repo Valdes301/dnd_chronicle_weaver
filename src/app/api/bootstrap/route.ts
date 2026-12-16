@@ -128,12 +128,12 @@ async function loadBootstrapData(activeCampaignId?: string, deviceId?: string) {
 
       const magicItems = activeCampaignData
         ? (db
-            .prepare("SELECT * FROM MagicItem WHERE campaignId = ? OR campaignId = 'system' OR campaignId IS NULL")
+            .prepare("SELECT * FROM MagicItem WHERE campaignId = ? OR campaignId = 'system' OR campaignId IS NULL ORDER BY CASE WHEN campaignId IS NULL OR campaignId = 'system' THEN 0 ELSE 1 END ASC, updatedAt ASC")
             .all(activeCampaignData.id) as MagicItem[])
         : [];
       const monsters = activeCampaignData
         ? (db
-            .prepare("SELECT * FROM Monster WHERE campaignId = ? OR campaignId = 'system' OR campaignId IS NULL")
+            .prepare("SELECT * FROM Monster WHERE campaignId = ? OR campaignId = 'system' OR campaignId IS NULL ORDER BY CASE WHEN campaignId IS NULL OR campaignId = 'system' THEN 0 ELSE 1 END ASC, updatedAt ASC")
             .all(activeCampaignData.id) as Monster[])
         : [];
       let playerCharacters = activeCampaignData
@@ -311,6 +311,8 @@ function sanitizeDbSettingsForBootstrap(
     }
     clean[key] = val;
   }
+  clean.master_pin_configured = rawSettings?.master_pin_hash ? 'true' : 'false';
+  clean.master_password_configured = rawSettings?.master_password_hash ? 'true' : 'false';
   return clean;
 }
 
