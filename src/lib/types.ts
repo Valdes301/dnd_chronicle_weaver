@@ -504,18 +504,58 @@ export interface ApiStats {
   status: 'success' | 'error' | 'missing' | 'ready';
 }
 
+export interface SelectedPcConfig {
+  pcId: string;
+  name?: string;
+  includeStats?: boolean;
+  includeIdeals?: boolean;
+  includeBonds?: boolean;
+  includeFlaws?: boolean;
+  includeSpellsAndSkills?: boolean;
+  customFocus?: string;
+}
+
+export type NpcQuestRole = 'quest_giver' | 'antagonist' | 'ally' | 'neutral' | 'informant' | 'target' | 'victim' | string;
+export type ItemQuestRole = 'MacGuffin' | 'reaward' | 'clue' | 'quest_item' | 'key' | string;
+
+export interface SelectedNpcConfig {
+  name: string;
+  role: NpcQuestRole | string;
+  customGoal?: string;
+}
+
+export interface SelectedItemConfig {
+  name: string;
+  role: ItemQuestRole | string;
+  notes?: string;
+}
+
+export interface SelectedLocationConfig {
+  name: string;
+  role: string;
+  atmosphere?: string;
+}
+
+export interface SelectedSpellConfig {
+  name: string;
+  context: string;
+}
+
+export interface SelectedSkillConfig {
+  name: string;
+  context: string;
+}
+
+export interface SelectedPreviousQuestLink {
+  sessionNumber: number;
+  title: string;
+  linkType: string;
+  customHookNote?: string;
+}
+
 export interface GranularQuestConfig {
   campaignId: string;
-  selectedPcs?: Array<{
-    pcId: string;
-    name?: string;
-    includeStats?: boolean;
-    includeIdeals?: boolean;
-    includeBonds?: boolean;
-    includeFlaws?: boolean;
-    includeSpellsAndSkills?: boolean;
-    customFocus?: string;
-  }>;
+  selectedPcs?: SelectedPcConfig[];
   includeHomebrewRules?: boolean;
   includeGlobalLore?: boolean;
   includeRecentSessionsSummary?: boolean;
@@ -527,12 +567,12 @@ export interface GranularQuestConfig {
   pacingSpeed?: string;
   plotTwistLikelihood?: string;
   specificThreatsOrMonsters?: string;
-  selectedNpcs?: Array<{ name: string; role: string; customGoal?: string }>;
-  selectedItems?: Array<{ name: string; role: string; notes?: string }>;
-  selectedLocations?: Array<{ name: string; role: string; atmosphere?: string }>;
-  previousQuestLinks?: Array<{ sessionNumber: number; title: string; linkType: string; customHookNote?: string }>;
-  selectedSpells?: Array<{ name: string; context: string }>;
-  selectedSkills?: Array<{ name: string; context: string }>;
+  selectedNpcs?: SelectedNpcConfig[];
+  selectedItems?: SelectedItemConfig[];
+  selectedLocations?: SelectedLocationConfig[];
+  previousQuestLinks?: SelectedPreviousQuestLink[];
+  selectedSpells?: SelectedSpellConfig[];
+  selectedSkills?: SelectedSkillConfig[];
   customPrompt?: string;
   selectedModel?: string;
   [key: string]: any;

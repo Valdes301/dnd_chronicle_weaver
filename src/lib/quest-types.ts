@@ -1,4 +1,16 @@
 import { z } from 'zod';
+export type {
+  SelectedPcConfig,
+  SelectedNpcConfig,
+  SelectedItemConfig,
+  SelectedLocationConfig,
+  SelectedSpellConfig,
+  SelectedSkillConfig,
+  SelectedPreviousQuestLink,
+  NpcQuestRole,
+  ItemQuestRole,
+  GranularQuestConfig,
+} from './types';
 
 export const GenerateNextSessionInputSchema = z.object({
   campaignName: z.string().optional().default('Campagna D&D').describe('Il nome della campagna D&D.'),
