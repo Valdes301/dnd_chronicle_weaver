@@ -3899,7 +3899,7 @@ export function UnifiedCharacterSheet({
                             className="w-20 text-center bg-background/80 border border-border rounded h-7 text-xs text-foreground"
                             placeholder="Cariche"
                           />
-                          {c.charges && /\d+/.test(c.charges) && (
+                          {c.charges && /\d+/.test(String(c.charges)) && (
                             <button
                               type="button"
                               onClick={() => {
