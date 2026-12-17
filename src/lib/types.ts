@@ -550,6 +550,7 @@ export interface SelectedSkillConfig {
 }
 
 export interface SelectedPreviousQuestLink {
+  sessionId?: string;
   sessionNumber: number;
   title: string;
   linkType: string;
