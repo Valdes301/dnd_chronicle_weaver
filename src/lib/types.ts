@@ -627,3 +627,21 @@ export interface CampaignMap {
   createdAt?: string;
   updatedAt?: string;
 }
+
+export interface Device {
+  id: string;
+  name: string;
+  mode: 'master' | 'player' | 'isola' | string;
+  blocked_views?: string;
+  blocked_npcs?: string;
+  blocked_locations?: string;
+  is_blocked?: boolean | number;
+  last_active?: string;
+  campaignId?: string | null;
+  ip_address?: string | null;
+  network_name?: string | null;
+  userAgent?: string | null;
+  use_custom_views?: boolean | number;
+  character_name?: string | null;
+  assigned_pc_id?: string | null;
+}
