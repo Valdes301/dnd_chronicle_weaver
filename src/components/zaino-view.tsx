@@ -464,7 +464,7 @@ export function ZainoView({
     );
     setNewItemQty(item.quantity ?? 1);
     setNewItemDamage(item.damage || '');
-    setNewItemCharges(item.charges || '');
+    setNewItemCharges(item.charges != null ? String(item.charges) : '');
     setNewItemWeight(item.weight || '');
     setNewItemMastery(item.mastery || '');
     setNewItemDesc(item.description || '');

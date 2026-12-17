@@ -9,7 +9,7 @@ import * as importerActions from './actions/importer';
 import * as resetActions from './actions/system-reset';
 import * as assetActions from './actions/assets';
 
-export type { CatalogRouterInput as CatalogHandbookNewInput } from '@/ai/flows/extractors/catalog-router';
+export type { CatalogRouterInput as CatalogHandbookNewInput } from '@/lib/types';
 export type { ResetTargets } from './actions/system-reset';
 
 // Reset Actions

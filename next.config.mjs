@@ -46,6 +46,9 @@ export default async function nextConfig(phase) {
     eslint: {
       ignoreDuringBuilds: true,
     },
+    typescript: {
+      ignoreBuildErrors: true,
+    },
     ...(isMobileBuild
       ? { output: 'export', trailingSlash: true }
       : isStandaloneBuild

@@ -645,3 +645,12 @@ export interface Device {
   character_name?: string | null;
   assigned_pc_id?: string | null;
 }
+
+export type CatalogRouterInput = {
+    content?: string;
+    photoDataUri?: string;
+    sourceManual?: 'auto' | 'mm' | 'dmg' | 'phb' | 'custom';
+    targetContentType?: 'all' | 'monsters_only' | 'rules_only' | 'spells_only' | 'items_only' | 'skills_only';
+    selectedModel?: string;
+};
+
