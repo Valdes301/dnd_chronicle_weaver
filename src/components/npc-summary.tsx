@@ -117,7 +117,8 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { Checkbox } from "./ui/checkbox";
 
-type NpcWithLastEvent = Omit<Npc, 'details'> & {
+type NpcWithLastEvent = Omit<Npc, 'details' | 'id'> & {
+  id: string;
   details: NpcDetails;
   lastEvent: any | null;
 };
@@ -1160,7 +1161,7 @@ export function NpcSummary({ campaignId, npcs: initialNpcs }: NpcSummaryProps) {
             } catch (e) {
               parsedDetails = {} as NpcDetails;
             }
-            return { ...n, details: parsedDetails, lastEvent: null };
+            return { ...n, id: n.id || '', details: parsedDetails, lastEvent: null };
           })
     ) as NpcWithLastEvent[];
 

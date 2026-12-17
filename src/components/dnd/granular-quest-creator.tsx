@@ -775,7 +775,11 @@ export function GranularQuestCreator({
         };
         const res = await saveNpc(npcData);
         if (res?.data || res?.success) {
-          setImportedEntityKeys(prev => new Set([...prev, entityKey]));
+          setImportedEntityKeys(prev => {
+            const next = new Set(prev);
+            next.add(entityKey);
+            return next;
+          });
           toast({ title: `PNG "${entity.name}" importato con successo!`, description: "Aggiunto alla sezione Personaggi Non Giocanti." });
           return true;
         }
@@ -795,7 +799,11 @@ export function GranularQuestCreator({
         };
         const res = await saveMagicItem(itemData);
         if (res?.data || res?.success) {
-          setImportedEntityKeys(prev => new Set([...prev, entityKey]));
+          setImportedEntityKeys(prev => {
+            const next = new Set(prev);
+            next.add(entityKey);
+            return next;
+          });
           toast({ title: `Oggetto "${entity.name}" importato!`, description: "Aggiunto al compendio degli Oggetti Magici." });
           return true;
         }
@@ -812,7 +820,11 @@ export function GranularQuestCreator({
         };
         const res = await saveMonster(monsterData);
         if (res?.data || res?.success) {
-          setImportedEntityKeys(prev => new Set([...prev, entityKey]));
+          setImportedEntityKeys(prev => {
+            const next = new Set(prev);
+            next.add(entityKey);
+            return next;
+          });
           toast({ title: `Mostro "${entity.name}" salvato!`, description: "Aggiunto al Bestiario della campagna." });
           return true;
         }
@@ -828,7 +840,11 @@ export function GranularQuestCreator({
         };
         const res = await saveLoreEntry(loreData);
         if (res?.data || res?.success) {
-          setImportedEntityKeys(prev => new Set([...prev, entityKey]));
+          setImportedEntityKeys(prev => {
+            const next = new Set(prev);
+            next.add(entityKey);
+            return next;
+          });
           toast({ title: `Dossier "${entity.name}" salvato!`, description: "Aggiunto alle Cronache & Lore." });
           return true;
         }

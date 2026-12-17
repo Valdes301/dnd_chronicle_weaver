@@ -142,6 +142,15 @@ const CharacterFormDialog = ({ character, onSave, onDelete, trigger, campaignId,
         strength: 'FOR', dexterity: 'DES', constitution: 'COS', intelligence: 'INT', wisdom: 'SAG', charisma: 'CAR',
     };
     
+    const toStatInt = (v: number | string | null | undefined, fallback: number): number => {
+        if (typeof v === 'number') return Number.isFinite(v) ? v : fallback;
+        if (typeof v === 'string') {
+            const n = parseInt(v, 10);
+            return Number.isFinite(n) ? n : fallback;
+        }
+        return fallback;
+    };
+
     const form = useForm<CharacterFormData>({
         resolver: zodResolver(characterSchema) as any,
         defaultValues: {
@@ -151,8 +160,8 @@ const CharacterFormDialog = ({ character, onSave, onDelete, trigger, campaignId,
             class: character?.class ?? '',
             archetype: character?.archetype ?? '',
             level: character?.level ?? 1,
-            armorClass: character?.armorClass ?? 10,
-            hitPoints: character?.hitPoints ?? 10,
+            armorClass: toStatInt(character?.armorClass, 10),
+            hitPoints: toStatInt(character?.hitPoints, 10),
             strength: character?.strength ?? 10,
             dexterity: character?.dexterity ?? 10,
             constitution: character?.constitution ?? 10,
@@ -405,7 +414,7 @@ const CharacterFormDialog = ({ character, onSave, onDelete, trigger, campaignId,
                                     </AlertDialogHeader>
                                     <AlertDialogFooter>
                                         <AlertDialogCancel>Annulla</AlertDialogCancel>
-                                        <AlertDialogAction onClick={() => { onDelete(character.id); setIsOpen(false); }} className="bg-destructive text-destructive-foreground">Sì, elimina</AlertDialogAction>
+                                        <AlertDialogAction onClick={() => { if (character.id) onDelete(character.id); setIsOpen(false); }} className="bg-destructive text-destructive-foreground">Sì, elimina</AlertDialogAction>
                                     </AlertDialogFooter>
                                 </AlertDialogContent>
                             </AlertDialog>
@@ -645,7 +654,7 @@ export function PlayerCharactersDb({ campaignId, initialCharacters, compendia, o
                     campaignId={campaignId}
                     defaultCharacterName={playerCharacterName}
                     partyCharacters={visibleCharacters.length > 1 ? visibleCharacters : undefined}
-                    onSelectCharacter={(pc) => setSelectedSheetCharId(pc.id)}
+                    onSelectCharacter={(pc) => setSelectedSheetCharId(pc.id || null)}
                     compendia={compendia}
                     onNavigateToSection={onNavigateToSection}
                     onCompendiaUpdated={() => {
@@ -695,7 +704,7 @@ export function PlayerCharactersDb({ campaignId, initialCharacters, compendia, o
                     campaignId={campaignId}
                     onBackToParty={() => setSelectedSheetCharId(null)}
                     partyCharacters={visibleCharacters}
-                    onSelectCharacter={(pc) => setSelectedSheetCharId(pc.id)}
+                    onSelectCharacter={(pc) => setSelectedSheetCharId(pc.id || null)}
                     compendia={compendia}
                     onNavigateToSection={onNavigateToSection}
                     onCompendiaUpdated={() => {

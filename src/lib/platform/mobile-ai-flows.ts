@@ -165,7 +165,7 @@ export async function mobileGenerateArcSummary(arcId: string, sessionIds: string
     
     arc.title = result.newTitle || arc.title;
     arc.summary = result.summary || arc.summary;
-    arc.world_impact = result.worldImpact || arc.worldImpact;
+    arc.world_impact = result.worldImpact || arc.world_impact;
     arc.updatedAt = new Date().toISOString();
 
     for (const s of sessions) {
@@ -259,8 +259,10 @@ export async function mobileGenerateGranularQuest(config: any, modification?: an
   return mobileGenerateNextSession({ name: 'Campagna', setting: 'Fantasy' }, [], config.customPrompt || 'Genera una quest epica', modification);
 }
 
-export async function mobileAnalyzeManualQuest(questText: string, campaignId: string) {
+export async function mobileAnalyzeManualQuest(campaignId: string, questText: string) {
   try {
+    const db = await getMobileDb();
+    const pcs = db.PlayerCharacter.filter((pc) => pc.campaignId === campaignId).map((pc) => pc.name);
     const schema = {
       type: 'OBJECT',
       properties: {
@@ -277,8 +279,12 @@ export async function mobileAnalyzeManualQuest(questText: string, campaignId: st
       },
       required: ['title', 'sessionOutline', 'estimatedXp', 'entities'],
     };
-    const res = await runMobileAi('EXTRACTION', questText, 'Analizza il testo della quest inserito dal DM ed estrai entità e struttura in JSON.', schema);
-    return actionResponse(res);
+    const prompt = `Campagna ID: ${campaignId}\nPG del party (escludi dai PNG): ${pcs.join(', ') || 'Nessuno'}\n\nTesto della quest:\n${questText}`;
+    const res = await runMobileAi('EXTRACTION', prompt, 'Analizza il testo della quest inserito dal DM ed estrai entità e struttura in JSON.', schema);
+    return actionResponse({
+      ...res,
+      xpAward: res?.estimatedXp ?? 0,
+    });
   } catch (e: any) {
     return actionResponse(null, e.message);
   }

@@ -601,7 +601,7 @@ export function ExperimentalCardGenerator({ allItems, dbSpells, initialSelection
 
         try {
             const html2canvasModule = await import('html2canvas');
-            const html2canvas = html2canvasModule.default || html2canvasModule;
+            const html2canvas = (html2canvasModule.default || html2canvasModule) as (element: HTMLElement, options?: any) => Promise<HTMLCanvasElement>;
             const captureScale = getOptimalPdfCaptureScale();
 
             if (typeof document !== 'undefined' && (document as any).fonts?.ready) {

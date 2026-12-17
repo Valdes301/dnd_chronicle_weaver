@@ -283,6 +283,7 @@ export interface NpcDetails {
   age?: string;
   status?: string;
   alignment?: string;
+  attitude?: string;
   occupation: string;
   appearance: string;
   personality: string;
@@ -290,6 +291,8 @@ export interface NpcDetails {
   secret: string;
   encounterHook: string;
   imageUrl?: string | null;
+  isHidden?: boolean;
+  hiddenFields?: string[];
 }
 
 export interface Npc {
@@ -584,9 +587,16 @@ export interface GranularQuestConfig {
 
 export interface PcXpAward {
   pcId: string;
+  pcName?: string;
+  currentXp?: number;
+  currentLevel?: number;
+  questBaseXp?: number;
+  bonusXp?: number;
+  bonusReason?: string;
   totalNewXp: number;
   newLevel?: number;
   xpGained?: number;
+  leveledUp?: boolean;
 }
 
 export interface ExistenceConflictResult {

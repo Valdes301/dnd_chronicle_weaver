@@ -54,7 +54,8 @@ export default async function nextConfig(phase) {
     ...(!isMobileBuild
       ? {
           experimental: {
-            ...(isStandaloneBuild ? { cpus: 1, workerThreads: false } : {}),
+            cpus: 1,
+            workerThreads: false,
             serverComponentsExternalPackages: ['better-sqlite3', 'pdf-parse', 'sharp'],
             serverActions: {
               bodySizeLimit: '50mb',

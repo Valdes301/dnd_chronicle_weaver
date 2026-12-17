@@ -70,7 +70,7 @@ export function LoreView({ campaign }: LoreViewProps) {
     // Manual form states
     const [formId, setFormId] = useState<string | null>(null);
     const [formTitle, setFormTitle] = useState('');
-    const [formCategory, setFormCategory] = useState<'citta' | 'storia' | 'personaggio' | 'fazione' | 'generale'>('citta');
+    const [formCategory, setFormCategory] = useState<string>('citta');
     const [formSubtitle, setFormSubtitle] = useState('');
     const [formContent, setFormContent] = useState('');
     const [formTags, setFormTags] = useState('');
@@ -82,7 +82,7 @@ export function LoreView({ campaign }: LoreViewProps) {
     const [isExecutingCommand, setIsExecutingCommand] = useState(false);
     const [previousDraft, setPreviousDraft] = useState<{
         title: string;
-        category: 'citta' | 'storia' | 'personaggio' | 'fazione' | 'generale';
+        category: string;
         subtitle: string;
         content: string;
         tags: string;
@@ -240,7 +240,7 @@ export function LoreView({ campaign }: LoreViewProps) {
         setFormId(entry.id);
         setPreviousDraft(null);
         setFormTitle(entry.title);
-        setFormCategory(entry.category);
+        setFormCategory(entry.category || 'generale');
         setFormSubtitle(entry.subtitle || '');
         setFormContent(entry.content);
         setFormTags(entry.tags || '');
@@ -613,7 +613,7 @@ export function LoreView({ campaign }: LoreViewProps) {
                                     </div>
                                     <div className="space-y-2">
                                         <Label className="text-xs sm:text-sm">Categoria</Label>
-                                        <Select value={formCategory} onValueChange={(v: any) => setFormCategory(v)}>
+                                        <Select value={formCategory} onValueChange={setFormCategory}>
                                             <SelectTrigger className="text-xs sm:text-sm">
                                                 <SelectValue />
                                             </SelectTrigger>
