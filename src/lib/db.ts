@@ -472,7 +472,48 @@ ensureColumn('LoreEntry', 'chronology_order', 'INTEGER DEFAULT 0');
 ensureColumn('LoreEntry', 'status', "TEXT DEFAULT 'canonical'");
 ensureColumn('AppSetting', 'updatedAt', 'DATETIME');
 
+function ensurePresetBackgrounds() {
+  try {
+    const baseDir = process.env.DATABASE_URL 
+      ? path.dirname(process.env.DATABASE_URL.replace('file:', '')) 
+      : path.join(process.cwd(), 'data');
+    const assetPath = path.join(baseDir, 'assets');
+    if (!fs.existsSync(assetPath)) {
+      fs.mkdirSync(assetPath, { recursive: true });
+    }
+    const presetFiles = [
+      'hero-dnd-bg.jpg',
+      'handout-background.jpg',
+      'ancient-grimoire-bg.jpg',
+      'tavern-board-bg.jpg',
+      'card-background.jpg',
+      'card-back-magie.jpg',
+      'card-back-oggetti.jpg'
+    ];
+    const candidateSourceDirs = [
+      path.join(process.cwd(), 'public'),
+      path.resolve('/app', 'public'),
+      path.resolve('./public'),
+    ];
+    for (const pf of presetFiles) {
+      const dest = path.join(assetPath, pf);
+      if (!fs.existsSync(dest)) {
+        for (const sd of candidateSourceDirs) {
+          const src = path.join(sd, pf);
+          if (fs.existsSync(src)) {
+            try {
+              fs.copyFileSync(src, dest);
+              break;
+            } catch {}
+          }
+        }
+      }
+    }
+  } catch {}
+}
+
 export function ensureSystemCampaignRow() {
+  ensurePresetBackgrounds();
   try {
     db.prepare(`
       INSERT OR IGNORE INTO Campaign (id, name, setting, description, createdAt, updatedAt)

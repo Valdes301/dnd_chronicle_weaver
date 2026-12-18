@@ -88,7 +88,6 @@ export function BackgroundCustomizer() {
         const res = await actions.getSystemSettingAction('dnd_master_background_settings');
         if (res.success && res.data) {
           const parsed = parseBackgroundSettings(res.data);
-          saveBackgroundSettings(parsed);
           setSettings(parsed);
         } else {
           setSettings(getBackgroundSettings());

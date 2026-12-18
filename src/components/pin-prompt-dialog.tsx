@@ -26,8 +26,9 @@ import {
   ArrowLeft,
   X
 } from 'lucide-react';
-import { verifyPin, verifyPassword, isPinConfigured, openPinConfigDialog, isPlayerMode } from '@/lib/pin-storage';
-import { unlockDeviceToMasterAction } from '@/lib/platform/client-actions';
+import { verifyPin, verifyPassword, isPinConfigured, openPinConfigDialog, isPlayerMode, clearLocalPinProtection, setPlayerMode, setMasterDeviceAuthorized } from '@/lib/pin-storage';
+import { useToast } from '@/hooks/use-toast';
+import { saveSystemSetting, unlockDeviceToMasterAction } from '@/lib/platform/client-actions';
 import { triggerBootstrapReload } from '@/lib/platform/actions-adapter';
 import { 
   getBackgroundSettings, 
@@ -90,12 +91,14 @@ export function PinPromptDialog({
   description = "Inserisci il PIN del Master a 4 cifre per accedere a questa sezione protetta.",
   onSuccess,
 }: PinPromptDialogProps) {
+  const { toast } = useToast();
   const [pin, setPin] = useState<string>('');
   const pinRef = useRef<string>('');
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [password, setPassword] = useState<string>('');
   const [usePassword, setUsePassword] = useState<boolean>(false);
+  const [confirmEmergencyReset, setConfirmEmergencyReset] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
   const [isSuccess, setIsSuccess] = useState<boolean>(false);
   const [hasPin, setHasPin] = useState<boolean>(false);
@@ -124,6 +127,7 @@ export function PinPromptDialog({
       pinRef.current = '';
       setPassword('');
       setUsePassword(false);
+      setConfirmEmergencyReset(false);
       setError('');
       setIsSuccess(false);
       setIsLoading(false);
@@ -140,6 +144,39 @@ export function PinPromptDialog({
     }, 400);
   }, [onOpenChange, onSuccess]);
 
+  const executeEmergencyResetPin = useCallback(async () => {
+    setIsLoading(true);
+    setError('');
+    try {
+      clearLocalPinProtection();
+      await Promise.allSettled([
+        saveSystemSetting('master_pin_hash', ''),
+        saveSystemSetting('master_password_hash', ''),
+        saveSystemSetting('master_pin_configured', 'false'),
+        saveSystemSetting('master_password_configured', 'false'),
+      ]);
+      const deviceId = typeof window !== 'undefined' ? localStorage.getItem('dnd_device_id') : null;
+      if (deviceId) {
+        await unlockDeviceToMasterAction(deviceId).catch(() => {});
+      }
+      setMasterDeviceAuthorized(true);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('dnd_device_last_mode', 'master');
+        localStorage.setItem('dnd_role_onboarding_done', '1');
+      }
+      setPlayerMode(false);
+      setConfirmEmergencyReset(false);
+      setHasPin(false);
+      toast({
+        title: 'Accesso Master Ripristinato',
+        description: "La protezione PIN è stata rimossa d'emergenza.",
+      });
+      triggerSuccess();
+    } finally {
+      setIsLoading(false);
+    }
+  }, [toast, triggerSuccess]);
+
   const handleDirectMasterAccess = useCallback(async () => {
     const deviceId = typeof window !== 'undefined' ? localStorage.getItem('dnd_device_id') : null;
     if (deviceId) {
@@ -150,6 +187,7 @@ export function PinPromptDialog({
       } catch {}
       setIsLoading(false);
     }
+    setMasterDeviceAuthorized(true);
     triggerSuccess();
   }, [triggerSuccess]);
 
@@ -170,7 +208,7 @@ export function PinPromptDialog({
         }
         if (res?.error) {
           setIsLoading(false);
-          setError('PIN Master non valido. Riprova.');
+          setError('PIN Master non valido. Riprova o usa "PIN dimenticato? Sblocca" in basso.');
           pinRef.current = '';
           setPin('');
           if (typeof window !== 'undefined' && 'vibrate' in navigator) {
@@ -189,7 +227,7 @@ export function PinPromptDialog({
     }
 
     setIsLoading(false);
-    setError('PIN Master non valido. Riprova.');
+    setError('PIN Master non valido. Riprova o usa "PIN dimenticato? Sblocca" in basso.');
     pinRef.current = '';
     setPin('');
     if (typeof window !== 'undefined' && 'vibrate' in navigator) {
@@ -613,8 +651,38 @@ export function PinPromptDialog({
             </form>
           )}
 
+          {/* Conferma inline sblocco d'emergenza (senza popup nativi del browser) */}
+          {confirmEmergencyReset && (
+            <div className="w-full mt-2 p-2.5 rounded-xl bg-rose-950/70 border border-rose-500/50 text-left space-y-2 col-span-full">
+              <p className="text-[11px] text-rose-200 leading-snug">
+                Vuoi rimuovere il PIN attuale dal dispositivo e dal database per tornare subito in Modalità Master?
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={isLoading}
+                  onClick={() => setConfirmEmergencyReset(false)}
+                  className="h-7 px-2.5 text-[11px] text-stone-300 hover:text-white"
+                >
+                  Annulla
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isLoading}
+                  onClick={() => void executeEmergencyResetPin()}
+                  className="h-7 px-3 text-[11px] bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+                >
+                  {isLoading ? 'Sblocco...' : 'Conferma Sblocco Master'}
+                </Button>
+              </div>
+            </div>
+          )}
+
           {/* Footer del Dialogo */}
-          <div className="w-full flex items-center justify-between border-t border-amber-900/40 pt-3 mt-2 col-span-full">
+          <div className="w-full flex flex-wrap items-center justify-between gap-2 border-t border-amber-900/40 pt-3 mt-2 col-span-full">
             <Button
               type="button"
               variant="ghost"
@@ -624,16 +692,31 @@ export function PinPromptDialog({
             >
               Annulla
             </Button>
-            {!usePassword && hasPin && (
-              <button
-                type="button"
-                onClick={() => setUsePassword(true)}
-                className="text-[11px] text-amber-400/80 hover:text-amber-200 underline underline-offset-2 flex items-center gap-1 cursor-pointer"
-              >
-                <Key className="w-3 h-3" />
-                Password d'emergenza?
-              </button>
-            )}
+            <div className="flex items-center gap-3">
+              {!confirmEmergencyReset && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError('');
+                    setConfirmEmergencyReset(true);
+                  }}
+                  className="text-[11px] text-rose-400 hover:text-rose-300 underline underline-offset-2 flex items-center gap-1 cursor-pointer"
+                >
+                  <ShieldAlert className="w-3 h-3" />
+                  PIN dimenticato? Sblocca
+                </button>
+              )}
+              {!usePassword && hasPin && (
+                <button
+                  type="button"
+                  onClick={() => setUsePassword(true)}
+                  className="text-[11px] text-amber-400/80 hover:text-amber-200 underline underline-offset-2 flex items-center gap-1 cursor-pointer"
+                >
+                  <Key className="w-3 h-3" />
+                  Password d'emergenza?
+                </button>
+              )}
+            </div>
           </div>
           </div>
         </div>

@@ -90,10 +90,48 @@ async function postPlatformAction(endpoint: string, payload: Record<string, any>
   };
 }
 
+export function hydrateBootstrapPayload<T = any>(rawData: T): T {
+  if (!rawData || typeof rawData !== 'object') return rawData;
+  const data = rawData as Record<string, any>;
+  if (!data.activeCampaign || typeof data.activeCampaign !== 'object') {
+    return rawData;
+  }
+
+  const ac = data.activeCampaign;
+  const magicItems = Array.isArray(ac.magicItems)
+    ? ac.magicItems
+    : Array.isArray(data.dbMagicItems)
+      ? data.dbMagicItems.filter((i: any) => i?.source === 'created')
+      : [];
+  const monsters = Array.isArray(ac.monsters)
+    ? ac.monsters
+    : Array.isArray(data.dbMonsters)
+      ? data.dbMonsters.filter((m: any) => m?.source === 'created')
+      : [];
+
+  return {
+    ...data,
+    allItems: data.allItems || data.dbMagicItems || [],
+    activeCampaign: {
+      ...ac,
+      sessions: Array.isArray(ac.sessions) ? ac.sessions : data.sessions || [],
+      worldLocations: Array.isArray(ac.worldLocations) ? ac.worldLocations : data.worldLocations || [],
+      npcs: Array.isArray(ac.npcs) ? ac.npcs : data.npcs || [],
+      combats: Array.isArray(ac.combats) ? ac.combats : data.combats || [],
+      magicItems,
+      monsters,
+    },
+  } as T;
+}
+
 export async function fetchBootstrapData(campaignId?: string) {
   if (isStandaloneMobileRuntime()) {
     const { fetchMobileBootstrapData } = await import('./mobile-sqlite');
-    return fetchMobileBootstrapData(campaignId);
+    const mobileRes = await fetchMobileBootstrapData(campaignId);
+    return {
+      ...mobileRes,
+      data: mobileRes?.data ? hydrateBootstrapPayload(mobileRes.data) : mobileRes?.data ?? null,
+    };
   }
   const params = new URLSearchParams();
   if (campaignId) params.set('campaignId', campaignId);
@@ -102,10 +140,10 @@ export async function fetchBootstrapData(campaignId?: string) {
     if (devId) params.set('deviceId', devId);
   }
   const qs = params.toString() ? `?${params.toString()}` : '';
-  const res = await safeApiFetch(`/api/bootstrap${qs}`, { method: 'GET' });
+  const res = await safeApiFetch(`/api/bootstrap${qs}`, { method: 'GET', timeoutMs: 35000 });
   return {
     success: res.success,
-    data: res.data,
+    data: res.data ? hydrateBootstrapPayload(res.data) : null,
     error: res.error,
   };
 }

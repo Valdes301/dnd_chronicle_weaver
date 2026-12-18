@@ -121,6 +121,8 @@ export function configurePinAndPass(pin: string, password: string, autoLockMinut
   import('@/lib/platform/client-actions').then(({ saveSystemSetting }) => {
     saveSystemSetting('master_pin_hash', pinHash);
     saveSystemSetting('master_password_hash', pwdHash);
+    saveSystemSetting('master_pin_configured', 'true');
+    saveSystemSetting('master_password_configured', 'true');
     saveSystemSetting('autolock_minutes', String(autoLockMinutes));
   }).catch(err => console.error("Errore salvataggio DB PIN:", err));
 
@@ -164,6 +166,8 @@ export function removePinProtection(currentPinOrPassword: string): { success: bo
   import('@/lib/platform/client-actions').then(({ saveSystemSetting }) => {
     saveSystemSetting('master_pin_hash', '');
     saveSystemSetting('master_password_hash', '');
+    saveSystemSetting('master_pin_configured', 'false');
+    saveSystemSetting('master_password_configured', 'false');
   }).catch(err => console.error("Errore rimozione DB PIN:", err));
 
   window.dispatchEvent(new CustomEvent('dnd-pin-config-changed'));
@@ -452,15 +456,16 @@ export function syncFromDatabase(dbSettings: Record<string, string>): void {
       localStorage.setItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG, 'true');
       changed = true;
     }
-  } else if (dbSettings.master_pin_configured === 'true') {
-    if (localStorage.getItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG) !== 'true') {
-      localStorage.setItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG, 'true');
-      changed = true;
-    }
-  } else if (dbSettings.master_pin_configured === 'false') {
+  } else if (dbSettings.master_pin_hash === '' || dbSettings.master_pin_configured === 'false') {
     if (localStorage.getItem(STORAGE_KEYS.PIN_HASH) || localStorage.getItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG)) {
       localStorage.removeItem(STORAGE_KEYS.PIN_HASH);
       localStorage.removeItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG);
+      localStorage.removeItem(STORAGE_KEYS.IS_LOCKED);
+      changed = true;
+    }
+  } else if (dbSettings.master_pin_configured === 'true') {
+    if (localStorage.getItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG) !== 'true') {
+      localStorage.setItem(STORAGE_KEYS.PIN_CONFIGURED_FLAG, 'true');
       changed = true;
     }
   }
@@ -474,15 +479,15 @@ export function syncFromDatabase(dbSettings: Record<string, string>): void {
       localStorage.setItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG, 'true');
       changed = true;
     }
-  } else if (dbSettings.master_password_configured === 'true') {
-    if (localStorage.getItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG) !== 'true') {
-      localStorage.setItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG, 'true');
-      changed = true;
-    }
-  } else if (dbSettings.master_password_configured === 'false') {
+  } else if (dbSettings.master_password_hash === '' || dbSettings.master_password_configured === 'false') {
     if (localStorage.getItem(STORAGE_KEYS.PASSWORD_HASH) || localStorage.getItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG)) {
       localStorage.removeItem(STORAGE_KEYS.PASSWORD_HASH);
       localStorage.removeItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG);
+      changed = true;
+    }
+  } else if (dbSettings.master_password_configured === 'true') {
+    if (localStorage.getItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG) !== 'true') {
+      localStorage.setItem(STORAGE_KEYS.PASSWORD_CONFIGURED_FLAG, 'true');
       changed = true;
     }
   }
@@ -593,6 +598,6 @@ export function setMasterDeviceAuthorized(authorized: boolean): void {
 }
 
 export function canPromptMasterFromPlayerMode(): boolean {
-  return isMasterDeviceAuthorized() || isPlayerMasterSwitchAllowed();
+  return true;
 }
 

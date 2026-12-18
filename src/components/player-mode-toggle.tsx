@@ -6,8 +6,6 @@ import { Button } from '@/components/ui/button';
 import {
   isPlayerMode,
   setPlayerMode,
-  isPinConfigured,
-  openPinConfigDialog,
   getBlockedViews,
   canPromptMasterFromPlayerMode,
   setMasterDeviceAuthorized,
@@ -63,16 +61,11 @@ export function PlayerModeToggle({
       e.preventDefault();
     }
     if (playerMode) {
-      // Se è un dispositivo giocatore e il Master non ha abilitato il passaggio di emergenza, non succede nulla
       if (!canPromptMasterFromPlayerMode()) {
         return;
       }
-      // Se non è mai stato impostato il PIN -> fai apparire la scheda di configurazione PIN
-      if (!isPinConfigured()) {
-        openPinConfigDialog();
-        return;
-      }
-      // Se è già stato impostato -> chiedi il PIN del Master
+      // Apri sempre la finestra di sblocco Master:
+      // se il PIN è configurato chiede il PIN (con recupero d'emergenza), altrimenti permette l'accesso diretto al Master o la configurazione PIN
       setIsPromptOpen(true);
     } else {
       // Da Master a Giocatore: passaggio diretto senza tornare alla schermata iniziale

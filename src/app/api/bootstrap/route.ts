@@ -1,6 +1,8 @@
+import { createHash } from 'crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 import db from '@/lib/db';
-import { getSystemSettings } from '@/lib/actions/system';
 import { getResolvedCompendia } from '@/lib/compendium-data';
 import { buildCorsHeaders, handleCorsOptions } from '@/lib/sync/server-cors';
 import type {
@@ -25,13 +27,99 @@ import type {
 
 export const dynamic = 'force-dynamic';
 
+const INLINE_IMAGE_OFFLOAD_THRESHOLD = 16384;
+
+function getBootstrapAssetDir(): string {
+  const baseDir = process.env.DATABASE_URL
+    ? path.dirname(process.env.DATABASE_URL.replace('file:', ''))
+    : path.join(process.cwd(), 'data');
+  const assetDir = path.join(baseDir, 'assets');
+  if (!fs.existsSync(assetDir)) {
+    fs.mkdirSync(assetDir, { recursive: true });
+  }
+  return assetDir;
+}
+
+function offloadInlineImage(rawValue: unknown, prefix: string): string | null | undefined {
+  if (typeof rawValue !== 'string') return rawValue as null | undefined;
+  if (!rawValue.startsWith('data:image/') || rawValue.length <= INLINE_IMAGE_OFFLOAD_THRESHOLD) {
+    return rawValue;
+  }
+  const match = rawValue.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
+  if (!match || match.length !== 3) return rawValue;
+
+  try {
+    const rawSubType = match[1].toLowerCase();
+    const ext =
+      rawSubType === 'jpeg'
+        ? 'jpg'
+        : rawSubType === 'svg+xml'
+          ? 'svg'
+          : rawSubType.replace(/[^a-z0-9]/g, '') || 'jpg';
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length === 0) return rawValue;
+
+    const hash = createHash('sha1').update(buffer).digest('hex').slice(0, 12);
+    const safePrefix = (prefix || 'img').toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 28) || 'img';
+    const filename = `${safePrefix}_${hash}.${ext}`;
+    const assetDir = getBootstrapAssetDir();
+    const filePath = path.join(assetDir, filename);
+    if (!fs.existsSync(filePath)) {
+      fs.writeFileSync(filePath, buffer);
+    }
+    return `/api/assets/${filename}`;
+  } catch (err) {
+    console.warn('[API /bootstrap] Impossibile estrarre immagine inline:', err);
+    return rawValue;
+  }
+}
+
+function offloadJsonImageFields(jsonStr: string | null | undefined, prefix: string): { nextJson: string | null | undefined; changed: boolean } {
+  if (!jsonStr || typeof jsonStr !== 'string' || !jsonStr.includes('data:image/')) {
+    return { nextJson: jsonStr, changed: false };
+  }
+  try {
+    const parsed = JSON.parse(jsonStr);
+    if (!parsed || typeof parsed !== 'object') {
+      return { nextJson: jsonStr, changed: false };
+    }
+    let changed = false;
+    const directKeys = ['imageUrl', 'thumbnailUrl', 'portraitUrl', 'avatarUrl', 'tokenUrl', 'mapUrl', 'mapImageUrl'];
+    for (const k of directKeys) {
+      if (typeof parsed[k] === 'string') {
+        const offloaded = offloadInlineImage(parsed[k], `${prefix}_${k}`);
+        if (offloaded && offloaded !== parsed[k]) {
+          parsed[k] = offloaded;
+          changed = true;
+        }
+      }
+    }
+    if (parsed.appearance && typeof parsed.appearance === 'object' && typeof parsed.appearance.portraitUrl === 'string') {
+      const offloaded = offloadInlineImage(parsed.appearance.portraitUrl, `${prefix}_portrait`);
+      if (offloaded && offloaded !== parsed.appearance.portraitUrl) {
+        parsed.appearance.portraitUrl = offloaded;
+        changed = true;
+      }
+    }
+    if (!changed) {
+      return { nextJson: jsonStr, changed: false };
+    }
+    return { nextJson: JSON.stringify(parsed), changed: true };
+  } catch {
+    return { nextJson: jsonStr, changed: false };
+  }
+}
+
 async function loadBootstrapData(activeCampaignId?: string, deviceId?: string) {
   let attempts = 0;
   while (attempts < 3) {
     attempts++;
     try {
-      const allCampaigns = db.prepare('SELECT * FROM Campaign ORDER BY updatedAt DESC').all() as Campaign[];
-      let campaigns = allCampaigns.filter((c) => c.id !== 'system');
+      let campaigns = db
+        .prepare(
+          "SELECT id, name, setting, description, active_arc_label, createdAt, updatedAt FROM Campaign WHERE id != 'system' ORDER BY updatedAt DESC"
+        )
+        .all() as Campaign[];
       const letterPresets = db.prepare('SELECT * FROM LetterPreset ORDER BY createdAt DESC').all() as LetterPreset[];
 
       // Rimuovi eventuale segnaposto vuoto auto-generato rimasto intatto (0 PG, 0 sessioni, 0 entità)
@@ -59,6 +147,7 @@ async function loadBootstrapData(activeCampaignId?: string, deviceId?: string) {
 
       if (!campaigns || campaigns.length === 0) {
         return {
+          callerIsMaster: !deviceId,
           campaigns: [],
           activeCampaign: null,
           activeArc: null,
@@ -80,13 +169,17 @@ async function loadBootstrapData(activeCampaignId?: string, deviceId?: string) {
         };
       }
 
-      let activeCampaignData: Campaign | undefined;
-      if (activeCampaignId) {
-        activeCampaignData = campaigns.find((c) => c.id === activeCampaignId);
+      let targetCampaignId = campaigns[0].id;
+      if (activeCampaignId && campaigns.some((c) => c.id === activeCampaignId)) {
+        targetCampaignId = activeCampaignId;
       }
-      if (!activeCampaignData && campaigns.length > 0) {
-        activeCampaignData = campaigns[0];
-      }
+
+      const activeCampaignData =
+        (db
+          .prepare(
+            'SELECT id, name, setting, description, summary, global_compendium, active_arc_label, createdAt, updatedAt FROM Campaign WHERE id = ?'
+          )
+          .get(targetCampaignId) as Campaign | undefined) || campaigns[0];
 
       let activeArc: StoryArc | null = null;
       if (activeCampaignData) {
@@ -128,19 +221,74 @@ async function loadBootstrapData(activeCampaignId?: string, deviceId?: string) {
 
       const magicItems = activeCampaignData
         ? (db
-            .prepare("SELECT * FROM MagicItem WHERE campaignId = ? OR campaignId = 'system' OR campaignId IS NULL ORDER BY CASE WHEN campaignId IS NULL OR campaignId = 'system' THEN 0 ELSE 1 END ASC, updatedAt ASC")
+            .prepare(
+              "SELECT * FROM MagicItem WHERE campaignId = ? OR campaignId = 'system' OR campaignId IS NULL ORDER BY CASE WHEN campaignId IS NULL OR campaignId = 'system' THEN 0 ELSE 1 END ASC, updatedAt ASC"
+            )
             .all(activeCampaignData.id) as MagicItem[])
         : [];
+      for (const item of magicItems) {
+        const nextImg = offloadInlineImage(item.imageUrl, `item_${item.name || item.id}`);
+        const nextThumb = offloadInlineImage(item.thumbnailUrl, `item_thumb_${item.name || item.id}`);
+        if (nextImg !== item.imageUrl || nextThumb !== item.thumbnailUrl) {
+          item.imageUrl = nextImg ?? null;
+          item.thumbnailUrl = nextThumb ?? null;
+          try {
+            db.prepare('UPDATE MagicItem SET imageUrl = ?, thumbnailUrl = ? WHERE id = ?').run(
+              item.imageUrl,
+              item.thumbnailUrl,
+              item.id
+            );
+          } catch {}
+        }
+      }
+
       const monsters = activeCampaignData
         ? (db
-            .prepare("SELECT * FROM Monster WHERE campaignId = ? OR campaignId = 'system' OR campaignId IS NULL ORDER BY CASE WHEN campaignId IS NULL OR campaignId = 'system' THEN 0 ELSE 1 END ASC, updatedAt ASC")
+            .prepare(
+              "SELECT * FROM Monster WHERE campaignId = ? OR campaignId = 'system' OR campaignId IS NULL ORDER BY CASE WHEN campaignId IS NULL OR campaignId = 'system' THEN 0 ELSE 1 END ASC, updatedAt ASC"
+            )
             .all(activeCampaignData.id) as Monster[])
         : [];
+      for (const m of monsters) {
+        const nextImg = offloadInlineImage(m.imageUrl, `monster_${m.name || m.id}`);
+        const nextThumb = offloadInlineImage(m.thumbnailUrl, `monster_thumb_${m.name || m.id}`);
+        if (nextImg !== m.imageUrl || nextThumb !== m.thumbnailUrl) {
+          m.imageUrl = nextImg ?? null;
+          m.thumbnailUrl = nextThumb ?? null;
+          try {
+            db.prepare('UPDATE Monster SET imageUrl = ?, thumbnailUrl = ? WHERE id = ?').run(
+              m.imageUrl,
+              m.thumbnailUrl,
+              m.id
+            );
+          } catch {}
+        }
+      }
+
       let playerCharacters = activeCampaignData
         ? (db
             .prepare('SELECT * FROM PlayerCharacter WHERE campaignId = ? ORDER BY name ASC')
             .all(activeCampaignData.id) as PlayerCharacter[])
         : [];
+      for (const pc of playerCharacters) {
+        const nextImg = offloadInlineImage(pc.imageUrl, `pc_${pc.name || pc.id}`);
+        const nextThumb = offloadInlineImage(pc.thumbnailUrl, `pc_thumb_${pc.name || pc.id}`);
+        const { nextJson, changed: sheetChanged } = offloadJsonImageFields(pc.sheetData, `pc_sheet_${pc.name || pc.id}`);
+        if (nextImg !== pc.imageUrl || nextThumb !== pc.thumbnailUrl || sheetChanged) {
+          pc.imageUrl = nextImg ?? null;
+          pc.thumbnailUrl = nextThumb ?? null;
+          if (sheetChanged) pc.sheetData = nextJson ?? null;
+          try {
+            db.prepare('UPDATE PlayerCharacter SET imageUrl = ?, thumbnailUrl = ?, sheetData = ? WHERE id = ?').run(
+              pc.imageUrl,
+              pc.thumbnailUrl,
+              pc.sheetData,
+              pc.id
+            );
+          } catch {}
+        }
+      }
+
       let callerIsMaster = !deviceId;
       if (deviceId) {
         try {
@@ -168,6 +316,7 @@ async function loadBootstrapData(activeCampaignId?: string, deviceId?: string) {
           callerIsMaster = false;
         }
       }
+
       let backpackItems: CharacterBackpackItem[] = [];
       if (activeCampaignData && playerCharacters.length > 0) {
         try {
@@ -178,10 +327,20 @@ async function loadBootstrapData(activeCampaignId?: string, deviceId?: string) {
               `SELECT * FROM CharacterBackpackItem WHERE campaignId = ? AND characterId IN (${placeholders}) ORDER BY createdAt DESC`
             )
             .all(activeCampaignData.id, ...visibleIds) as CharacterBackpackItem[];
+          for (const bp of backpackItems) {
+            const nextImg = offloadInlineImage(bp.imageUrl, `bp_${bp.name || bp.id}`);
+            if (nextImg !== bp.imageUrl) {
+              bp.imageUrl = nextImg ?? null;
+              try {
+                db.prepare('UPDATE CharacterBackpackItem SET imageUrl = ? WHERE id = ?').run(bp.imageUrl, bp.id);
+              } catch {}
+            }
+          }
         } catch {
           backpackItems = [];
         }
       }
+
       const customSpells = activeCampaignData
         ? (db
             .prepare("SELECT * FROM CustomSpell WHERE campaignId = ? OR campaignId = 'system' OR campaignId IS NULL")
@@ -205,9 +364,29 @@ async function loadBootstrapData(activeCampaignId?: string, deviceId?: string) {
             .prepare('SELECT * FROM WorldLocation WHERE campaignId = ? ORDER BY updatedAt DESC')
             .all(activeCampaignData.id) as WorldLocation[])
         : [];
+      for (const loc of worldLocations) {
+        const { nextJson, changed } = offloadJsonImageFields(loc.details, `loc_${loc.name || loc.id}`);
+        if (changed) {
+          loc.details = nextJson ?? null;
+          try {
+            db.prepare('UPDATE WorldLocation SET details = ? WHERE id = ?').run(loc.details, loc.id);
+          } catch {}
+        }
+      }
+
       const npcs = activeCampaignData
         ? (db.prepare('SELECT * FROM Npc WHERE campaignId = ? ORDER BY updatedAt DESC').all(activeCampaignData.id) as Npc[])
         : [];
+      for (const npc of npcs) {
+        const { nextJson, changed } = offloadJsonImageFields(npc.details, `npc_${npc.name || npc.id}`);
+        if (changed) {
+          npc.details = nextJson ?? null;
+          try {
+            db.prepare('UPDATE Npc SET details = ? WHERE id = ?').run(npc.details, npc.id);
+          } catch {}
+        }
+      }
+
       const combats = activeCampaignData
         ? (db
             .prepare('SELECT * FROM Combat WHERE campaignId = ? ORDER BY updatedAt DESC')
@@ -316,6 +495,20 @@ function sanitizeDbSettingsForBootstrap(
   return clean;
 }
 
+function readSystemSettingsDirect(): Record<string, string> {
+  try {
+    const rows = db.prepare('SELECT key, value FROM SystemSetting').all() as { key: string; value: string }[];
+    const settings: Record<string, string> = {};
+    for (const row of rows) {
+      settings[row.key] = row.value;
+    }
+    return settings;
+  } catch (e) {
+    console.error('[API /bootstrap] Errore lettura SystemSetting:', e);
+    return {};
+  }
+}
+
 export async function GET(req: NextRequest) {
   const headers = buildCorsHeaders(req, 'GET, OPTIONS');
   try {
@@ -325,7 +518,7 @@ export async function GET(req: NextRequest) {
       req.headers.get('x-device-id') ||
       undefined;
     const raw = await loadBootstrapData(campaignId, deviceId);
-    const dbSettings = sanitizeDbSettingsForBootstrap(await getSystemSettings(), Boolean(raw.callerIsMaster));
+    const dbSettings = sanitizeDbSettingsForBootstrap(readSystemSettingsDirect(), Boolean(raw.callerIsMaster));
 
     const compendia = getResolvedCompendia({
       createdItems: raw.magicItems,
@@ -338,13 +531,7 @@ export async function GET(req: NextRequest) {
       ? {
           ...raw.activeCampaign,
           activeArc: raw.activeArc,
-          sessions: raw.sessions,
-          magicItems: raw.magicItems,
-          monsters: raw.monsters,
           playerCharacters: raw.playerCharacters,
-          worldLocations: raw.worldLocations,
-          npcs: raw.npcs,
-          combats: raw.combats,
           loreEntries: raw.loreEntries,
           homebrewRules: raw.homebrewRules,
         }
@@ -375,13 +562,13 @@ export async function GET(req: NextRequest) {
           magicArmor: compendia.magicArmor,
           magicWeapons: compendia.magicWeapons,
           skills: compendia.skills,
-          allItems: compendia.allItems,
         },
         error: null,
       },
       { headers }
     );
   } catch (err: any) {
+    console.error('[API /bootstrap] Errore caricamento iniziale:', err);
     return NextResponse.json(
       {
         success: false,

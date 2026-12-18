@@ -18,7 +18,7 @@ import {
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { Wand2, Upload, ChevronLeft, Loader2, Radio } from 'lucide-react';
+import { Wand2, Upload, ChevronLeft, Loader2, Radio, QrCode } from 'lucide-react';
 import { Icons } from './icons';
 import { PlaceHolderImages } from '@/lib/placeholder-images';
 import { useLiveSession } from '@/lib/live-sync/live-session-context';
@@ -64,7 +64,7 @@ const CreateCampaignDialog = ({ onCreateCampaign }: { onCreateCampaign: (data: z
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
       <DialogTrigger asChild>
-        <Button size="lg" className="shadow-xl shadow-primary/25 w-full sm:w-auto h-12 sm:h-14 text-base sm:text-lg px-8 rounded-xl font-medium">
+        <Button size="lg" className="shadow-xl shadow-primary/25 w-full h-14 text-base sm:text-lg rounded-xl font-medium">
           <Wand2 className="mr-2 h-5 w-5" />
           Crea Nuova Campagna
         </Button>
@@ -148,6 +148,18 @@ export function CampaignInitializer({ onCreateCampaign, onCancel, isRestoringBac
       />
       <div className="fixed inset-0 pointer-events-none -z-10 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-black/15 via-black/35 to-black/65" />
 
+      <Button
+        type="button"
+        variant="outline"
+        size="icon"
+        onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-master-sync-dialog'))}
+        className="absolute top-4 right-4 z-50 h-10 w-10 text-amber-200 hover:text-white bg-amber-950/50 hover:bg-amber-900/70 backdrop-blur-sm border border-amber-500/40 rounded-xl shadow-lg"
+        title="Sincronizzazione Master & Server"
+        aria-label="Sincronizzazione Master & Server"
+      >
+        <QrCode className="h-5 w-5 text-amber-400" />
+      </Button>
+
       {onCancel ? (
         <Button 
           variant="ghost" 
@@ -202,7 +214,7 @@ export function CampaignInitializer({ onCreateCampaign, onCancel, isRestoringBac
             </div>
 
             <Button size="lg" variant="outline" asChild className={cn("w-full sm:w-auto h-12 sm:h-14 cursor-pointer px-8 rounded-xl border-primary/30 bg-background/40 hover:bg-background/70 backdrop-blur-md transition-all text-base sm:text-lg shadow-lg", isRestoringBackup && "opacity-80 pointer-events-none")}>
-                <label htmlFor="restore-backup-input">
+                <label htmlFor="restore-backup-input" className="cursor-pointer flex items-center justify-center">
                   {isRestoringBackup ? (
                     <Loader2 className="mr-2 h-5 w-5 text-primary animate-spin" />
                   ) : (

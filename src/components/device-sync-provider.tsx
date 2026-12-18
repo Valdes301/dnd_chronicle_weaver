@@ -1,10 +1,11 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { registerDeviceAction, unlockDeviceToMasterAction } from '@/lib/platform/client-actions';
+import { registerDeviceAction, saveSystemSetting, unlockDeviceToMasterAction } from '@/lib/platform/client-actions';
 import { triggerBootstrapReload } from '@/lib/platform/actions-adapter';
 import { isStandaloneMobileRuntime } from '@/lib/platform/runtime';
 import {
+  clearLocalPinProtection,
   isPinConfigured,
   isPasswordConfigured,
   isLiveClientActive,
@@ -73,6 +74,8 @@ export function DeviceSyncProvider({
   const [onboardingStep, setOnboardingStep] = useState<'choose' | 'master-pin' | 'player'>('choose');
   const [pgOnboardingInput, setPgOnboardingInput] = useState('');
   const [masterPinInput, setMasterPinInput] = useState('');
+  const [confirmOnboardingReset, setConfirmOnboardingReset] = useState(false);
+  const [isResettingMasterPin, setIsResettingMasterPin] = useState(false);
   const completeMasterOnboardingRef = React.useRef<(title: string) => Promise<void>>(async () => {});
   const { setJoinDialogOpen } = useLiveSession();
   const { toast } = useToast();
@@ -608,8 +611,28 @@ export function DeviceSyncProvider({
     toast({
       variant: 'destructive',
       title: 'PIN o Password errati',
-      description: res?.error || 'Verifica il PIN o la Password di recupero del Master oppure torna indietro.',
+      description: res?.error || 'Verifica il PIN o la Password di recupero oppure usa lo sblocco d\'emergenza.',
     });
+  };
+
+  const handleEmergencyMasterOnboardingUnlock = async () => {
+    setIsResettingMasterPin(true);
+    try {
+      clearLocalPinProtection();
+      await Promise.allSettled([
+        saveSystemSetting('master_pin_hash', ''),
+        saveSystemSetting('master_password_hash', ''),
+        saveSystemSetting('master_pin_configured', 'false'),
+        saveSystemSetting('master_password_configured', 'false'),
+      ]);
+      if (deviceId) {
+        await unlockDeviceToMasterAction(deviceId).catch(() => {});
+      }
+      setConfirmOnboardingReset(false);
+      await completeMasterOnboarding('Protezione PIN rimossa • Accesso Master ripristinato!');
+    } finally {
+      setIsResettingMasterPin(false);
+    }
   };
 
   if (isBlocked) {
@@ -752,6 +775,7 @@ export function DeviceSyncProvider({
                     onClick={() => {
                       setOnboardingStep('choose');
                       setMasterPinInput('');
+                      setConfirmOnboardingReset(false);
                     }}
                     className="text-stone-400 hover:text-amber-200 -ml-2 gap-1.5"
                   >
@@ -773,18 +797,58 @@ export function DeviceSyncProvider({
                       autoFocus
                     />
                     <p className="text-[11px] text-stone-400">
-                      Se hai dimenticato il PIN, inserisci qui la tua Password di recupero.
+                      Se hai dimenticato il PIN, inserisci qui la tua Password di recupero oppure usa lo sblocco d'emergenza qui sotto.
                     </p>
                   </div>
 
                   <Button
                     type="button"
                     onClick={() => void handleUnlockAsMasterFromModal()}
-                    disabled={!masterPinInput.trim()}
+                    disabled={!masterPinInput.trim() || isResettingMasterPin}
                     className="w-full h-11 bg-amber-600 hover:bg-amber-500 text-stone-950 font-bold text-sm gap-2"
                   >
                     <Crown className="h-4 w-4" /> Accedi come Master
                   </Button>
+
+                  {!confirmOnboardingReset ? (
+                    <div className="pt-1 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmOnboardingReset(true)}
+                        className="text-xs text-rose-400 hover:text-rose-300 underline underline-offset-2 inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <ShieldAlert className="h-3.5 w-3.5" />
+                        PIN dimenticato? Rimuovi PIN e sblocca Master
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/40 space-y-2.5">
+                      <p className="text-xs text-rose-200 leading-relaxed">
+                        Confermi di voler rimuovere la protezione PIN attuale e accedere subito come Dungeon Master?
+                      </p>
+                      <div className="flex items-center justify-end gap-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={isResettingMasterPin}
+                          onClick={() => setConfirmOnboardingReset(false)}
+                          className="text-xs text-stone-300 hover:text-white"
+                        >
+                          Annulla
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={isResettingMasterPin}
+                          onClick={() => void handleEmergencyMasterOnboardingUnlock()}
+                          className="text-xs bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+                        >
+                          {isResettingMasterPin ? 'Sblocco...' : 'Conferma Sblocco Master'}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </CardContent>
               </Card>
             )}

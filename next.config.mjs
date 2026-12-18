@@ -59,6 +59,7 @@ export default async function nextConfig(phase) {
           experimental: {
             cpus: 1,
             workerThreads: false,
+            optimizePackageImports: ['lucide-react'],
             serverComponentsExternalPackages: ['better-sqlite3', 'pdf-parse', 'sharp'],
             serverActions: {
               bodySizeLimit: '50mb',

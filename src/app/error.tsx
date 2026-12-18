@@ -43,7 +43,12 @@ export default function Error({
       errorMessage.includes('Unexpected token')
     ) {
       if (typeof window !== 'undefined') {
-        window.location.reload();
+        const lastChunkReload = sessionStorage.getItem('last_chunk_reload');
+        const now = Date.now();
+        if (!lastChunkReload || now - parseInt(lastChunkReload, 10) > 6000) {
+          sessionStorage.setItem('last_chunk_reload', now.toString());
+          window.location.reload();
+        }
       }
     }
   }, [error]);

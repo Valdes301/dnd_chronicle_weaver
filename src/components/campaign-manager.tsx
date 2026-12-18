@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import dynamic from 'next/dynamic';
 import { SectionErrorBoundary } from '@/components/ui/section-error-boundary';
 import { ApiKeyGuidedModal } from '@/components/api-key-guided-modal';
 import type { Campaign, CampaignWithRelations, Session, MagicItem, Monster, Spell, Skill, PlayerCharacter, Weapon, Armor, LetterPreset, Shop, WorldLocation, Npc, Combat } from '@/lib/types';
@@ -135,7 +134,6 @@ import { QuickLockButton } from './quick-lock-button';
 import { PlayerModeToggle } from './player-mode-toggle';
 import { LiveStatusBadge } from './live-status-badge';
 import { WhisperInboxButton } from './whisper-inbox-button';
-import { MasterCommsHeaderButton, TableCommsCenter } from './table-comms-center';
 import { 
   getBackgroundSettings, 
   DEFAULT_BACKGROUND_SETTINGS,
@@ -145,7 +143,39 @@ import {
 import { BlockedViewShield } from './blocked-view-shield';
 import { getIsLocked, touchActivity, checkAutoLockExpiry, isPlayerMode, isLiveClientActive, getBlockedViews, isPinConfigured, isPasswordConfigured, syncFromDatabase, clearLocalPinProtection, DEFAULT_BLOCKED_VIEWS } from '@/lib/pin-storage';
 import { DeviceSyncProvider } from './device-sync-provider';
+import dynamic from 'next/dynamic';
+import { retryChunkImport } from '@/lib/dynamic-with-retry';
 import { ArcaneLoadingScreen } from './arcane-loading-screen';
+
+const CampaignInitializer = dynamic(
+  () => retryChunkImport(() => import('@/components/campaign-initializer').then((m) => m.CampaignInitializer)),
+  { loading: () => <ArcaneLoadingScreen title="Inizializzazione Reame" subtitle="Preparazione cronache..." variant="fullscreen" />, ssr: false }
+);
+const CampaignDashboard = dynamic(
+  () => retryChunkImport(() => import('@/components/campaign-dashboard').then((m) => m.CampaignDashboard)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const LockOverlay = dynamic(
+  () => retryChunkImport(() => import('./lock-overlay').then((m) => m.LockOverlay)),
+  { ssr: false }
+);
+const PinConfigDialog = dynamic(
+  () => retryChunkImport(() => import('./pin-config-dialog').then((m) => m.PinConfigDialog)),
+  { ssr: false }
+);
+const HostTableDialog = dynamic(
+  () => retryChunkImport(() => import('./host-table-dialog').then((m) => m.HostTableDialog)),
+  { ssr: false }
+);
+const MasterCommsHeaderButton = dynamic(
+  () => retryChunkImport(() => import('./table-comms-center').then((m) => m.MasterCommsHeaderButton)),
+  { ssr: false }
+);
+const TableCommsCenter = dynamic(
+  () => retryChunkImport(() => import('./table-comms-center').then((m) => m.TableCommsCenter)),
+  { ssr: false }
+);
+
 function SectionDynamicFallback() {
   return (
     <ArcaneLoadingScreen
@@ -156,39 +186,118 @@ function SectionDynamicFallback() {
   );
 }
 
-const SystemPanel = dynamic(() => import('./system-panel').then(m => m.SystemPanel), { loading: SectionDynamicFallback, ssr: false });
-const EquipmentDb = dynamic(() => import('./equipment-db').then(m => m.EquipmentDb), { loading: SectionDynamicFallback, ssr: false });
-const MonstersDb = dynamic(() => import('./monsters-db').then(m => m.MonstersDb), { loading: SectionDynamicFallback, ssr: false });
-const SpellsDb = dynamic(() => import('./spells-db').then(m => m.SpellsDb), { loading: SectionDynamicFallback, ssr: false });
-const SkillsDb = dynamic(() => import('./skills-db').then(m => m.SkillsDb), { loading: SectionDynamicFallback, ssr: false });
-const MapGenerator = dynamic(() => import('./map-generator').then(m => m.MapGenerator), { loading: SectionDynamicFallback, ssr: false });
-const ContentImporterNew = dynamic(() => import('./content-importer-new').then(m => m.ContentImporterNew), { loading: SectionDynamicFallback, ssr: false });
-const ManualeDb = dynamic(() => import('./manuale-db').then(m => m.ManualeDb), { loading: SectionDynamicFallback, ssr: false });
-const UnifiedCardGenerator = dynamic(() => import('./unified-card-generator').then(m => m.UnifiedCardGenerator), { loading: SectionDynamicFallback, ssr: false });
-const ExperimentalCardGenerator = dynamic(() => import('./experimental-card-generator').then(m => m.ExperimentalCardGenerator), { loading: SectionDynamicFallback, ssr: false });
-const CardBackgroundUploader = dynamic(() => import('./card-background-uploader').then(m => m.CardBackgroundUploader), { loading: SectionDynamicFallback, ssr: false });
-const LetterGenerator = dynamic(() => import('./letter-generator').then(m => m.LetterGenerator), { loading: SectionDynamicFallback, ssr: false });
-const ShopManager = dynamic(() => import('./shop-manager').then(m => m.ShopManager), { loading: SectionDynamicFallback, ssr: false });
-const WorldArchitect = dynamic(() => import('./world-architect').then(m => m.WorldArchitect), { loading: SectionDynamicFallback, ssr: false });
-const NpcGenerator = dynamic(() => import('./npc-generator').then(m => m.NpcGenerator), { loading: SectionDynamicFallback, ssr: false });
-const CombatGenerator = dynamic(() => import('./combat-generator').then(m => m.CombatGenerator), { loading: SectionDynamicFallback, ssr: false });
-const TreasureGenerator = dynamic(() => import('./treasure-generator').then(m => m.TreasureGenerator), { loading: SectionDynamicFallback, ssr: false });
-const NpcSummary = dynamic(() => import('./npc-summary').then(m => m.NpcSummary), { loading: SectionDynamicFallback, ssr: false });
-const PlayerCharactersDb = dynamic(() => import('./player-characters-db').then(m => m.PlayerCharactersDb), { loading: SectionDynamicFallback, ssr: false });
-const ArchiveView = dynamic(() => import('./archive-view').then(m => m.ArchiveView), { loading: SectionDynamicFallback, ssr: false });
-const SettingsView = dynamic(() => import('./settings-view').then(m => m.SettingsView), { loading: SectionDynamicFallback, ssr: false });
-const HomebrewCompendium = dynamic(() => import('./homebrew-compendium').then(m => m.HomebrewCompendium), { loading: SectionDynamicFallback, ssr: false });
-const QuickImprovWidget = dynamic(() => import('./quick-improv-widget').then(m => m.QuickImprovWidget), { loading: SectionDynamicFallback, ssr: false });
-const LoreView = dynamic(() => import('./lore-view').then(m => m.LoreView), { loading: SectionDynamicFallback, ssr: false });
-const GranularQuestCreator = dynamic(() => import('./dnd/granular-quest-creator').then(m => m.GranularQuestCreator), { loading: SectionDynamicFallback, ssr: false });
-const PartyXpManager = dynamic(() => import('./dnd/party-xp-manager').then(m => m.PartyXpManager), { loading: SectionDynamicFallback, ssr: false });
-const OracoloAi = dynamic(() => import('./oracolo-ai').then(m => m.OracoloAi), { loading: SectionDynamicFallback, ssr: false });
-const CampaignInitializer = dynamic(() => import('@/components/campaign-initializer').then(m => m.CampaignInitializer), { loading: SectionDynamicFallback, ssr: false });
-const CampaignDashboard = dynamic(() => import('@/components/campaign-dashboard').then(m => m.CampaignDashboard), { loading: SectionDynamicFallback, ssr: false });
-const ZainoView = dynamic(() => import('./zaino-view').then(m => m.ZainoView), { loading: SectionDynamicFallback, ssr: false });
-import { LockOverlay } from './lock-overlay';
-import { PinConfigDialog } from './pin-config-dialog';
-import { HostTableDialog } from './host-table-dialog';
+const SystemPanel = dynamic(
+  () => retryChunkImport(() => import('./system-panel').then((m) => m.SystemPanel)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const EquipmentDb = dynamic(
+  () => retryChunkImport(() => import('./equipment-db').then((m) => m.EquipmentDb)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const MonstersDb = dynamic(
+  () => retryChunkImport(() => import('./monsters-db').then((m) => m.MonstersDb)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const SpellsDb = dynamic(
+  () => retryChunkImport(() => import('./spells-db').then((m) => m.SpellsDb)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const SkillsDb = dynamic(
+  () => retryChunkImport(() => import('./skills-db').then((m) => m.SkillsDb)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const MapGenerator = dynamic(
+  () => retryChunkImport(() => import('./map-generator').then((m) => m.MapGenerator)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const ContentImporterNew = dynamic(
+  () => retryChunkImport(() => import('./content-importer-new').then((m) => m.ContentImporterNew)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const ManualeDb = dynamic(
+  () => retryChunkImport(() => import('./manuale-db').then((m) => m.ManualeDb)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const UnifiedCardGenerator = dynamic(
+  () => retryChunkImport(() => import('./unified-card-generator').then((m) => m.UnifiedCardGenerator)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const ExperimentalCardGenerator = dynamic(
+  () => retryChunkImport(() => import('./experimental-card-generator').then((m) => m.ExperimentalCardGenerator)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const CardBackgroundUploader = dynamic(
+  () => retryChunkImport(() => import('./card-background-uploader').then((m) => m.CardBackgroundUploader)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const LetterGenerator = dynamic(
+  () => retryChunkImport(() => import('./letter-generator').then((m) => m.LetterGenerator)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const ShopManager = dynamic(
+  () => retryChunkImport(() => import('./shop-manager').then((m) => m.ShopManager)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const WorldArchitect = dynamic(
+  () => retryChunkImport(() => import('./world-architect').then((m) => m.WorldArchitect)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const NpcGenerator = dynamic(
+  () => retryChunkImport(() => import('./npc-generator').then((m) => m.NpcGenerator)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const CombatGenerator = dynamic(
+  () => retryChunkImport(() => import('./combat-generator').then((m) => m.CombatGenerator)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const TreasureGenerator = dynamic(
+  () => retryChunkImport(() => import('./treasure-generator').then((m) => m.TreasureGenerator)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const NpcSummary = dynamic(
+  () => retryChunkImport(() => import('./npc-summary').then((m) => m.NpcSummary)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const PlayerCharactersDb = dynamic(
+  () => retryChunkImport(() => import('./player-characters-db').then((m) => m.PlayerCharactersDb)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const ArchiveView = dynamic(
+  () => retryChunkImport(() => import('./archive-view').then((m) => m.ArchiveView)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const SettingsView = dynamic(
+  () => retryChunkImport(() => import('./settings-view').then((m) => m.SettingsView)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const HomebrewCompendium = dynamic(
+  () => retryChunkImport(() => import('./homebrew-compendium').then((m) => m.HomebrewCompendium)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const QuickImprovWidget = dynamic(
+  () => retryChunkImport(() => import('./quick-improv-widget').then((m) => m.QuickImprovWidget)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const LoreView = dynamic(
+  () => retryChunkImport(() => import('./lore-view').then((m) => m.LoreView)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const GranularQuestCreator = dynamic(
+  () => retryChunkImport(() => import('./dnd/granular-quest-creator').then((m) => m.GranularQuestCreator)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const PartyXpManager = dynamic(
+  () => retryChunkImport(() => import('./dnd/party-xp-manager').then((m) => m.PartyXpManager)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const OracoloAi = dynamic(
+  () => retryChunkImport(() => import('./oracolo-ai').then((m) => m.OracoloAi)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
+const ZainoView = dynamic(
+  () => retryChunkImport(() => import('./zaino-view').then((m) => m.ZainoView)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
 
 type CampaignManagerProps = {
   campaigns: Campaign[];
@@ -272,7 +381,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
       magicArmor: magicArmor || [],
       magicWeapons: magicWeapons || [],
       skills: skills || [],
-      allItems: allItems || [],
+      allItems: allItems || dbMagicItems || [],
     };
   }, [
     dbMagicItems, dbMonsters, dbSpells, allItems, skills,
@@ -1451,14 +1560,14 @@ export function CampaignManager(props: CampaignManagerProps) {
           targetCampaignId = res?.data?.campaignId || activeCampaign?.id;
         } else {
           const serializedSize = JSON.stringify(dbData).length;
-          if (serializedSize <= 1_500_000) {
+          if (serializedSize <= 400_000) {
             const res = await callBackupApi('/api/backup/restore', {
               method: 'POST',
               body: JSON.stringify({ data: dbData, clearExisting: true, restoringDevice }),
             });
             targetCampaignId = res?.campaignId || activeCampaign?.id;
           } else {
-          // Invio progressivo per evitare limiti dimensione HTTP del proxy su backup estesi
+          // Invio progressivo con chunk più piccoli (max 400KB) per evitare errori 502 Bad Gateway del proxy
           const chunks: Record<string, any[]>[] = [];
           let currentChunk: Record<string, any[]> = {};
           let currentChunkBytes = 0;
@@ -1467,10 +1576,10 @@ export function CampaignManager(props: CampaignManagerProps) {
             const rows = Array.isArray(dbData[key]) ? dbData[key] : [];
             if (rows.length === 0) continue;
 
-            for (let i = 0; i < rows.length; i += 100) {
-              const slice = rows.slice(i, i + 100);
+            for (let i = 0; i < rows.length; i += 40) {
+              const slice = rows.slice(i, i + 40);
               const sliceBytes = JSON.stringify(slice).length;
-              if (currentChunkBytes > 0 && currentChunkBytes + sliceBytes > 1_200_000) {
+              if (currentChunkBytes > 0 && currentChunkBytes + sliceBytes > 400_000) {
                 chunks.push(currentChunk);
                 currentChunk = {};
                 currentChunkBytes = 0;

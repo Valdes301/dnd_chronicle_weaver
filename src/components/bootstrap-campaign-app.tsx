@@ -1,14 +1,24 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { RefreshCw, AlertTriangle } from 'lucide-react';
 import { CampaignManager } from '@/components/campaign-manager';
-import { BOOTSTRAP_RELOAD_EVENT, fetchBootstrapData } from '@/lib/platform/actions-adapter';
+import { BOOTSTRAP_RELOAD_EVENT, fetchBootstrapData, hydrateBootstrapPayload } from '@/lib/platform/actions-adapter';
 import { Button } from '@/components/ui/button';
+import dynamic from 'next/dynamic';
+import { retryChunkImport } from '@/lib/dynamic-with-retry';
 import { LiveSessionProvider, useLiveSession } from '@/lib/live-sync/live-session-context';
-import { JoinTableDialog } from '@/components/join-table-dialog';
 import { ArcaneLoadingScreen } from '@/components/arcane-loading-screen';
+
+const JoinTableDialog = dynamic(
+  () => retryChunkImport(() => import('@/components/join-table-dialog').then((m) => m.JoinTableDialog)),
+  { ssr: false }
+);
+const MasterServerSyncDialog = dynamic(
+  () => retryChunkImport(() => import('@/components/master-server-sync-dialog').then((m) => m.MasterServerSyncDialog)),
+  { ssr: false }
+);
 
 function BootstrapFallback() {
   return (
@@ -47,13 +57,14 @@ function BootstrapCampaignInner() {
           setError('Il caricamento sta impiegando più del previsto. Riprova.');
           setIsLoading(false);
         }
-      }, 25000);
+      }, 50000);
     }
 
     try {
       let res = await fetchBootstrapData(campaignId);
-      if ((!res.success || !res.data) && !hasLoadedRef.current) {
-        await new Promise((r) => setTimeout(r, 700));
+      const retryDelays = [1000, 1800, 2800, 4000];
+      for (let i = 0; i < retryDelays.length && (!res.success || !res.data) && !hasLoadedRef.current; i++) {
+        await new Promise((r) => setTimeout(r, retryDelays[i]));
         if (requestSeqRef.current !== reqSeq) return;
         res = await fetchBootstrapData(campaignId);
       }
@@ -91,7 +102,10 @@ function BootstrapCampaignInner() {
     };
   }, [loadBootstrap]);
 
-  const effectivePayload = isClientConnected && remoteSnapshot ? remoteSnapshot : payload;
+  const effectivePayload = useMemo(() => {
+    const raw = isClientConnected && remoteSnapshot ? remoteSnapshot : payload;
+    return raw ? hydrateBootstrapPayload(raw) : null;
+  }, [isClientConnected, remoteSnapshot, payload]);
 
   if (isLoading && !effectivePayload) {
     return <BootstrapFallback />;
@@ -137,7 +151,7 @@ function BootstrapCampaignInner() {
       magicArmor={effectivePayload?.magicArmor}
       magicWeapons={effectivePayload?.magicWeapons}
       skills={effectivePayload?.skills}
-      allItems={effectivePayload?.allItems}
+      allItems={effectivePayload?.allItems || effectivePayload?.dbMagicItems}
       onReloadData={loadBootstrap}
     />
   );
@@ -150,6 +164,7 @@ export function BootstrapCampaignApp() {
         <BootstrapCampaignInner />
       </Suspense>
       <JoinTableDialog />
+      <MasterServerSyncDialog />
     </LiveSessionProvider>
   );
 }

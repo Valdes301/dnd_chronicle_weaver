@@ -15,7 +15,13 @@ export const getAllWeapons = (): Weapon[] => {
   return (equipmentData.weapons as Weapon[]);
 };
 
+let cachedBaseItems: MagicItem[] | null = null;
+let cachedBaseMonsters: Monster[] | null = null;
+let cachedBaseSpells: Spell[] | null = null;
+let cachedBaseSkills: Skill[] | null = null;
+
 export const getBaseItems = (): MagicItem[] => {
+  if (cachedBaseItems) return cachedBaseItems;
   const map = new Map<string, MagicItem>();
   const rawBase: MagicItem[] = [
     ...(commonItemData.commonItems as MagicItem[]),
@@ -26,10 +32,12 @@ export const getBaseItems = (): MagicItem[] => {
       map.set(normalizeCompendiumName(i.name), { ...i, source: 'base' as const });
     }
   }
-  return Array.from(map.values());
+  cachedBaseItems = Array.from(map.values());
+  return cachedBaseItems;
 };
 
 export const getBaseMonsters = (): Monster[] => {
+  if (cachedBaseMonsters) return cachedBaseMonsters;
   const map = new Map<string, Monster>();
   const rawBase = (monstersData as { monsters?: Monster[] })?.monsters || [];
   for (const m of rawBase) {
@@ -37,10 +45,12 @@ export const getBaseMonsters = (): Monster[] => {
       map.set(normalizeCompendiumName(m.name), { ...m, source: 'base' as const });
     }
   }
-  return Array.from(map.values());
+  cachedBaseMonsters = Array.from(map.values());
+  return cachedBaseMonsters;
 };
 
 export const getBaseSpells = (): Spell[] => {
+  if (cachedBaseSpells) return cachedBaseSpells;
   const map = new Map<string, Spell>();
   const rawBase = (spellsData as { spells?: Spell[] })?.spells || [];
   for (const s of rawBase) {
@@ -48,10 +58,12 @@ export const getBaseSpells = (): Spell[] => {
       map.set(normalizeCompendiumName(s.name), { ...s, source: 'base' as const });
     }
   }
-  return Array.from(map.values());
+  cachedBaseSpells = Array.from(map.values());
+  return cachedBaseSpells;
 };
 
 export const getBaseSkills = (): Skill[] => {
+  if (cachedBaseSkills) return cachedBaseSkills;
   const map = new Map<string, Skill>();
   const rawBase = (skillsData as { skills?: Skill[] })?.skills || [];
   for (const s of rawBase) {
@@ -59,7 +71,8 @@ export const getBaseSkills = (): Skill[] => {
       map.set(normalizeCompendiumName(s.name), { ...s, source: 'base' as const });
     }
   }
-  return Array.from(map.values());
+  cachedBaseSkills = Array.from(map.values());
+  return cachedBaseSkills;
 };
 
 export const uniqueByName = <T extends { name: string; source?: 'base' | 'created' }>(baseItems: T[], createdItems: T[]): T[] => {
