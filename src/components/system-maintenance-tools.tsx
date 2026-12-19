@@ -136,6 +136,28 @@ export function SystemMaintenanceTools({ campaign }: { campaign: CampaignWithRel
     backpackItemsUpdated: 0,
   });
 
+  const parseApiJsonSafe = async (res: Response): Promise<any> => {
+    const rawText = await res.text().catch(() => '');
+    if (!rawText) {
+      return { success: false, error: `Risposta vuota dal server (HTTP ${res.status})` };
+    }
+    try {
+      return JSON.parse(rawText);
+    } catch {
+      const compact = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220);
+      return {
+        success: false,
+        error: `Risposta non JSON dal server (HTTP ${res.status}): ${compact || 'errore interno'}`,
+      };
+    }
+  };
+
+  const appendDiagLog = (line: string) => {
+    const ts = new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const entry = `[${ts}] ${line}`;
+    setMigrationLogs((prev) => (prev ? `${prev}\n${entry}` : entry));
+  };
+
   const handlePopulateMissingEquipment = async (runAiBatches = true) => {
     setIsPopulatingEquip(true);
     setEquipProgress({
@@ -162,9 +184,11 @@ export function SystemMaintenanceTools({ campaign }: { campaign: CampaignWithRel
           includeSystem: true,
         }),
       });
-      const scanJson = await scanRes.json();
+      const scanJson = await parseApiJsonSafe(scanRes);
       if (!scanRes.ok || !scanJson?.success || !scanJson?.data) {
-        throw new Error(scanJson?.error || 'Errore durante la scansione dell’equipaggiamento.');
+        throw new Error(
+          scanJson?.error || `Errore durante la scansione dell’equipaggiamento (HTTP ${scanRes.status}).`
+        );
       }
 
       const {
@@ -287,6 +311,15 @@ export function SystemMaintenanceTools({ campaign }: { campaign: CampaignWithRel
         return;
       }
 
+      const batchErrors: Array<{
+        batchIndex: number;
+        status: number;
+        errorCode?: string;
+        itemNames?: string[];
+        error: string;
+      }> = [];
+      let totalBatches = 0;
+
       if (incompleteIds.length > 0) {
         setEquipProgress({
           phase: 'ai',
@@ -305,53 +338,135 @@ export function SystemMaintenanceTools({ campaign }: { campaign: CampaignWithRel
           message: `Popolamento IA di ${incompleteIds.length} elementi incompleti...`,
         });
 
-        const batchSize = 6;
+        const batchSize = 4;
+        const batchDelayMs = 2500;
+        totalBatches = Math.ceil(incompleteIds.length / batchSize);
+
         for (let i = 0; i < incompleteIds.length; i += batchSize) {
+          const batchIndex = Math.floor(i / batchSize) + 1;
+          if (i > 0) {
+            setEquipProgress((prev) => ({
+              ...prev,
+              message: `Pausa di sicurezza tra i lotti per evitare limiti API (lotto ${batchIndex}/${totalBatches})...`,
+            }));
+            await new Promise((resolve) => setTimeout(resolve, batchDelayMs));
+          }
+
           const chunk = incompleteIds.slice(i, i + batchSize);
           let batchJson: any = null;
-          let lastBatchError: Error | null = null;
+          let lastErrorMsg = 'Errore durante il popolamento IA del lotto.';
+          let lastStatus = 0;
+          let lastErrorCode: string | undefined;
+          let lastItemNames: string[] | undefined;
 
           for (let retry = 0; retry < 3; retry++) {
-            const batchRes = await fetch('/api/ai/populate-missing-equipment', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                action: 'process-batch',
-                campaignId: campaign.id,
-                itemIds: chunk,
-              }),
-            });
-            const parsedJson = await batchRes.json().catch(() => ({}));
+            let batchRes: Response;
+            try {
+              batchRes = await fetch('/api/ai/populate-missing-equipment', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  action: 'process-batch',
+                  campaignId: campaign.id,
+                  itemIds: chunk,
+                }),
+              });
+            } catch (netErr: any) {
+              lastStatus = 0;
+              lastErrorCode = 'NETWORK_ERROR';
+              lastErrorMsg = `Errore di rete durante il lotto ${batchIndex}/${totalBatches}: ${netErr?.message || String(netErr)}`;
+              if (retry === 2) break;
+              const waitSec = retry === 0 ? 5 : 10;
+              setEquipProgress((prev) => ({
+                ...prev,
+                message: `Errore di rete nel lotto ${batchIndex}/${totalBatches}, nuovo tentativo tra ${waitSec}s...`,
+              }));
+              await new Promise((resolve) => setTimeout(resolve, waitSec * 1000));
+              continue;
+            }
+
+            lastStatus = batchRes.status;
+            const parsedJson = await parseApiJsonSafe(batchRes);
             if (batchRes.ok && parsedJson?.success && parsedJson?.data) {
               batchJson = parsedJson;
-              lastBatchError = null;
               break;
             }
 
-            const errMsg = String(parsedJson?.error || 'Errore durante il popolamento IA del lotto.');
-            const isTransient =
-              batchRes.status === 503 ||
-              batchRes.status === 429 ||
-              Boolean(parsedJson?.transient) ||
-              errMsg.includes('503') ||
-              errMsg.toLowerCase().includes('sovraccarico') ||
-              errMsg.toLowerCase().includes('high demand');
+            lastErrorCode = parsedJson?.errorCode ? String(parsedJson.errorCode) : undefined;
+            lastItemNames = Array.isArray(parsedJson?.itemNames) ? parsedJson.itemNames.map(String) : undefined;
+            lastErrorMsg = String(
+              parsedJson?.error || `Errore durante il popolamento IA del lotto (HTTP ${batchRes.status}).`
+            );
 
-            lastBatchError = new Error(errMsg);
+            const lowerErr = lastErrorMsg.toLowerCase();
+            const isRateLimited =
+              batchRes.status === 429 ||
+              Boolean(parsedJson?.rateLimited) ||
+              lastErrorCode === 'RATE_LIMIT_429' ||
+              lowerErr.includes('429') ||
+              lowerErr.includes('quota') ||
+              lowerErr.includes('rate');
+
+            const isTransient =
+              isRateLimited ||
+              batchRes.status === 503 ||
+              Boolean(parsedJson?.transient) ||
+              lastErrorCode === 'OVERLOAD_503' ||
+              lastErrorCode === 'INVALID_JSON' ||
+              lowerErr.includes('503') ||
+              lowerErr.includes('sovraccarico') ||
+              lowerErr.includes('high demand');
+
             if (!isTransient || retry === 2) {
               break;
             }
 
-            const waitSec = retry === 0 ? 3 : 6;
+            const waitSec = isRateLimited ? (retry === 0 ? 15 : 30) : (retry === 0 ? 5 : 10);
             setEquipProgress((prev) => ({
               ...prev,
-              message: `Picco di richieste sul modello IA, nuovo tentativo automatico tra ${waitSec}s...`,
+              message: isRateLimited
+                ? `Limite richieste (429) sul lotto ${batchIndex}/${totalBatches}: attesa ${waitSec}s (tentativo ${retry + 2}/3)...`
+                : `Errore temporaneo (${lastErrorCode || `HTTP ${batchRes.status}`}) sul lotto ${batchIndex}/${totalBatches}: riprovo tra ${waitSec}s...`,
             }));
             await new Promise((resolve) => setTimeout(resolve, waitSec * 1000));
           }
 
+          const doneCount = Math.min(i + chunk.length, incompleteIds.length);
           if (!batchJson) {
-            throw lastBatchError || new Error('Errore durante il popolamento IA del lotto.');
+            const fallbackNames =
+              lastItemNames && lastItemNames.length > 0
+                ? lastItemNames
+                : chunk
+                    .map((id) => trackedItems.find((t) => t.id === id)?.name)
+                    .filter((n): n is string => Boolean(n));
+            batchErrors.push({
+              batchIndex,
+              status: lastStatus,
+              errorCode: lastErrorCode,
+              itemNames: fallbackNames,
+              error: lastErrorMsg,
+            });
+            const namesSuffix = fallbackNames.length > 0 ? ` [${fallbackNames.join(', ')}]` : '';
+            appendDiagLog(
+              `POPOLA-EQUIP ERRORE lotto ${batchIndex}/${totalBatches}${namesSuffix} (HTTP ${lastStatus || 'n/d'}${lastErrorCode ? `, ${lastErrorCode}` : ''}): ${lastErrorMsg}`
+            );
+            setEquipProgress({
+              phase: 'ai',
+              totalDbItems,
+              alreadyComplete: alreadyComplete + totalAiUpdated,
+              totalAi: incompleteIds.length,
+              doneAi: doneCount,
+              deterministicUpdated,
+              createdFromSheets,
+              aiUpdated: totalAiUpdated,
+              sheetsUpdated: totalSheetsUpdated,
+              backpackItemsUpdated: totalBpUpdated,
+              byCategory: currentByCategory ? { ...currentByCategory } : undefined,
+              missingFieldsCount: breakdown?.missingFieldsCount,
+              trackedItems: [...trackedItems],
+              message: `Lotto ${batchIndex}/${totalBatches} saltato per errore (${batchErrors.length} lotti falliti finora). Proseguo...`,
+            });
+            continue;
           }
 
           const batchUpdatedItems: Array<{
@@ -390,7 +505,6 @@ export function SystemMaintenanceTools({ campaign }: { campaign: CampaignWithRel
             totalBpUpdated += Number(batchJson.data.backpackItemsUpdated || 0);
           }
 
-          const doneCount = Math.min(i + chunk.length, incompleteIds.length);
           setEquipProgress({
             phase: 'ai',
             totalDbItems,
@@ -405,13 +519,16 @@ export function SystemMaintenanceTools({ campaign }: { campaign: CampaignWithRel
             byCategory: currentByCategory ? { ...currentByCategory } : undefined,
             missingFieldsCount: breakdown?.missingFieldsCount,
             trackedItems: [...trackedItems],
-            message: `Elaborati ${doneCount} / ${incompleteIds.length} elementi...`,
+            message: `Elaborati ${doneCount} / ${incompleteIds.length} elementi${batchErrors.length > 0 ? ` (${batchErrors.length} lotti in errore)` : ''}...`,
           });
         }
       }
 
+      const failedCount = batchErrors.length;
+      const allBatchesFailed = totalBatches > 0 && failedCount === totalBatches;
+
       setEquipProgress({
-        phase: 'done',
+        phase: allBatchesFailed ? 'error' : 'done',
         totalDbItems,
         alreadyComplete: alreadyComplete + totalAiUpdated,
         totalAi: incompleteIds.length,
@@ -424,23 +541,44 @@ export function SystemMaintenanceTools({ campaign }: { campaign: CampaignWithRel
         byCategory: currentByCategory ? { ...currentByCategory } : undefined,
         missingFieldsCount: breakdown?.missingFieldsCount,
         trackedItems: [...trackedItems],
-        message: 'Popolamento e sincronizzazione schede completati!',
+        message:
+          failedCount === 0
+            ? 'Popolamento e sincronizzazione schede completati!'
+            : allBatchesFailed
+              ? `Tutti i ${totalBatches} lotti IA hanno restituito errore. Controlla Output Diagnostico qui sotto.`
+              : `Completato con ${failedCount} ${failedCount === 1 ? 'lotto in errore' : 'lotti in errore'} su ${totalBatches}. Controlla Output Diagnostico.`,
       });
+
+      if (failedCount > 0) {
+        appendDiagLog(
+          `POPOLA-EQUIP RIEPILOGO: ${totalAiUpdated} aggiornati via IA, ${deterministicUpdated} da manuali, ${failedCount}/${totalBatches} lotti in errore.`
+        );
+      }
 
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('dnd-data-updated'));
       }
       triggerBootstrapReload();
 
-      toast({
-        title: 'Dati Equipaggiamento Popolati!',
-        description: `Aggiornati ${deterministicUpdated + totalAiUpdated} elementi nel DB e sincronizzate ${totalSheetsUpdated} schede PG.`,
-      });
+      if (failedCount === 0) {
+        toast({
+          title: 'Dati Equipaggiamento Popolati!',
+          description: `Aggiornati ${deterministicUpdated + totalAiUpdated} elementi nel DB e sincronizzate ${totalSheetsUpdated} schede PG.`,
+        });
+      } else {
+        toast({
+          variant: 'destructive',
+          title: allBatchesFailed ? 'Popolamento IA fallito' : 'Popolamento completato con errori',
+          description: `${deterministicUpdated + totalAiUpdated} aggiornati, ${failedCount}/${totalBatches} lotti in errore. Dettagli salvati in Output Diagnostico.`,
+        });
+      }
     } catch (err: any) {
+      const msg = err?.message || 'Errore durante il popolamento dei dati.';
+      appendDiagLog(`POPOLA-EQUIP ERRORE CRITICO: ${msg}`);
       setEquipProgress((prev) => ({
         ...prev,
         phase: 'error',
-        message: err?.message || 'Errore durante il popolamento dei dati.',
+        message: msg,
       }));
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('dnd-data-updated'));
@@ -449,7 +587,7 @@ export function SystemMaintenanceTools({ campaign }: { campaign: CampaignWithRel
       toast({
         variant: 'destructive',
         title: 'Popolamento interrotto',
-        description: err?.message || 'Controlla la chiave Gemini o riprova.',
+        description: `${msg} (Dettagli in Output Diagnostico)`,
       });
     } finally {
       setIsPopulatingEquip(false);
@@ -990,17 +1128,26 @@ export function SystemMaintenanceTools({ campaign }: { campaign: CampaignWithRel
                 try {
                   const res = await actions.reconstructCompendiumFromCampaignAction(campaign.id);
                   if (res.success && res.data) {
+                    appendDiagLog(`RICOSTRUISCI-COMPENDIO OK: ${res.data.message}`);
                     toast({ title: 'Ricostruzione completata', description: res.data.message });
                     setTimeout(() => window.location.reload(), 1800);
                   } else {
+                    const errMsg = res.error || 'Errore sconosciuto.';
+                    appendDiagLog(`RICOSTRUISCI-COMPENDIO ERRORE: ${errMsg}`);
                     toast({
                       variant: 'destructive',
                       title: 'Errore ricostruzione',
-                      description: res.error || 'Errore sconosciuto.',
+                      description: `${errMsg} (Dettagli in Output Diagnostico)`,
                     });
                   }
                 } catch (err: any) {
-                  toast({ variant: 'destructive', title: 'Errore critico', description: err.message });
+                  const errMsg = err?.message || String(err);
+                  appendDiagLog(`RICOSTRUISCI-COMPENDIO ERRORE CRITICO: ${errMsg}`);
+                  toast({
+                    variant: 'destructive',
+                    title: 'Errore critico',
+                    description: `${errMsg} (Dettagli in Output Diagnostico)`,
+                  });
                 } finally {
                   setIsReconstructing(false);
                 }

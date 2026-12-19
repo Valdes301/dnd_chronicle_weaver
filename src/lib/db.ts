@@ -16,7 +16,18 @@ if (!fs.existsSync(dbDir)) {
   }
 }
 
-const db = new Database(dbPath);
+let db: Database.Database;
+try {
+  db = new Database(dbPath);
+} catch (err: any) {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 'n/a';
+  const gid = typeof process.getgid === 'function' ? process.getgid() : 'n/a';
+  console.error(
+    `[DB] ERRORE CRITICO apertura database SQLite "${dbPath}" (dir: "${dbDir}", uid: ${uid}, gid: ${gid}):`,
+    err?.message || err
+  );
+  throw err;
+}
 
 try {
   db.pragma('journal_mode = WAL');

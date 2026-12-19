@@ -71,7 +71,7 @@ import {
 
 export async function getApiUsageStats(): Promise<{ success: boolean; data: ApiStats[] | null; error: string | null }> {
     try {
-        const services = ['STORY', 'EXTRACTION', 'WORLD', 'SHOPS', 'SUMMARY', 'IMPORT'];
+        const services = ['MASTER', 'STORY', 'EXTRACTION', 'WORLD', 'SHOPS', 'SUMMARY', 'IMPORT'];
         const rows = db.prepare("SELECT id, service, status, timestamp FROM ApiUsage ORDER BY timestamp DESC, id DESC LIMIT 2000").all() as Array<{
             id: number;
             service: string;
@@ -95,8 +95,14 @@ export async function getApiUsageStats(): Promise<{ success: boolean; data: ApiS
         };
 
         const stats: ApiStats[] = services.map((service) => {
-            const hasServiceKey = Boolean(getActiveGeminiApiKey(service));
-            const matching = rows.filter((r) => String(r.service || '').trim().toUpperCase() === service);
+            const hasServiceKey = service === 'MASTER'
+                ? Boolean(resolveServerSlotKey('GLOBAL').ownConfigured)
+                : Boolean(getActiveGeminiApiKey(service));
+            const matching = rows.filter((r) => {
+                const rowService = String(r.service || '').trim().toUpperCase();
+                if (service === 'MASTER') return rowService === 'MASTER' || rowService === 'GLOBAL';
+                return rowService === service;
+            });
             const rpm = matching.filter((r) => parseSqliteTimestamp(r.timestamp) >= oneMinAgo).length;
             const rpd = matching.filter((r) => parseSqliteTimestamp(r.timestamp) >= oneDayAgo).length;
             const latest = matching[0];
@@ -1656,9 +1662,8 @@ export async function testServiceApiKeyAction(
         const cleanCandidate = typeof candidateKey === 'string' && candidateKey.trim() ? candidateKey.trim() : undefined;
         const res = await testGeminiModel(model, cleanCandidate, slot);
         const latencyMs = Date.now() - start;
-        if (slot !== 'GLOBAL') {
-            await logApiUsage(slot, res.success ? 'success' : 'error');
-        }
+        const usageService = slot === 'GLOBAL' ? 'MASTER' : slot;
+        await logApiUsage(usageService, res.success ? 'success' : 'error');
         return {
             success: res.success,
             data: {

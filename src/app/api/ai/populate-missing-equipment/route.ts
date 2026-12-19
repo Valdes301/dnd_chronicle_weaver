@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
-import db, { ensureEquipmentSchema, ensureSystemCampaignRow } from '@/lib/db';
+import db, { ensureEquipmentSchema, ensureSystemCampaignRow, logApiUsage } from '@/lib/db';
 import {
   formatGeminiErrorMessage,
   getGenAI,
   isTransientGeminiError,
+  resolveServerSlotKey,
   safeGenerateContent,
 } from '@/ai/genai-client';
 import { runAiWithRetry } from '@/lib/actions/utils';
@@ -838,14 +839,20 @@ function syncSheetsAndBackpacksFromDb(campaignId: string): { sheetsUpdated: numb
 }
 
 export async function POST(req: NextRequest) {
+  let currentPhase: 'scan' | 'process-batch' = 'scan';
+  let currentItemNames: string[] = [];
+  let usedMasterFallback = false;
+  let aiCallStarted = false;
+
   try {
     const body = await req.json().catch(() => ({}));
     const action = body?.action === 'process-batch' ? 'process-batch' : 'scan';
+    currentPhase = action;
     const campaignId = String(body?.campaignId || '').trim();
     const includeSystem = body?.includeSystem !== false;
 
     if (!campaignId) {
-      return NextResponse.json({ success: false, error: 'campaignId mancante.' }, { status: 400 });
+      return NextResponse.json({ success: false, phase: currentPhase, errorCode: 'MISSING_CAMPAIGN', error: 'campaignId mancante.' }, { status: 400 });
     }
 
     ensureSystemCampaignRow();
@@ -947,6 +954,9 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    currentItemNames = batchItems.map((i) => i.name);
+    const shopsSlot = resolveServerSlotKey('SHOPS');
+    usedMasterFallback = shopsSlot.source === 'global_fallback';
     const ai = getGenAI('SHOPS');
 
     // Payload compatto: inviamo solo i campi mancanti e un estratto breve per evitare JSON enormi o troncati
@@ -978,9 +988,10 @@ Regole OBBLIGATORIE per il JSON risultante (array di oggetti con chiavi: "id", "
 - "mastery": SOLO se è un'arma, una tra "Drenare", "Graffio", "Incalzare", "Lentezza", "Sbilanciare", "Scalfire", "Spinta", "Vessazione"; altrimenti "".
 - "techType": uno tra "damage", "defense", "cure", "alchemy", "charges", "reward", "none".`;
 
-    const response = await runAiWithRetry(
-      async (modelName) =>
-        safeGenerateContent(
+    aiCallStarted = true;
+    const generatedList = await runAiWithRetry(
+      async (modelName) => {
+        const res = await safeGenerateContent(
           ai,
           {
             model: modelName,
@@ -990,12 +1001,18 @@ Regole OBBLIGATORIE per il JSON risultante (array di oggetti con chiavi: "id", "
             },
           },
           'SHOPS'
-        ),
+        );
+        return extractJsonArray(res?.text || '[]');
+      },
       undefined,
       'SHOPS'
     );
 
-    const generatedList = extractJsonArray(response?.text || '[]');
+    logApiUsage('SHOPS', 'success');
+    if (usedMasterFallback) {
+      logApiUsage('MASTER', 'success');
+    }
+
     const byId = new Map<string, any>();
     const byName = new Map<string, any>();
     for (const g of generatedList) {
@@ -1096,14 +1113,46 @@ Regole OBBLIGATORIE per il JSON risultante (array di oggetti con chiavi: "id", "
       },
     });
   } catch (err: any) {
-    const isTransient = isTransientGeminiError(err);
+    if (aiCallStarted) {
+      logApiUsage('SHOPS', 'error');
+      if (usedMasterFallback) {
+        logApiUsage('MASTER', 'error');
+      }
+    }
+
+    const rawMessage = String(err?.message || err || 'Errore sconosciuto');
+    const lower = rawMessage.toLowerCase();
+    const isSqlite = Boolean(err?.code && String(err.code).startsWith('SQLITE_')) || lower.includes('no such column') || lower.includes('sqlite');
+    const isRateLimit = lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota');
+    const isOverload = lower.includes('503') || lower.includes('unavailable') || lower.includes('high demand');
+    const isAuth = lower.includes('401') || lower.includes('403') || lower.includes('api_key_invalid') || lower.includes('nessuna chiave api');
+    const isJson = lower.includes('json') || lower.includes('unexpected token') || lower.includes('lista json');
+    const isTransient = !isSqlite && !isAuth && isTransientGeminiError(err);
+
+    let errorCode = err?.code ? String(err.code) : 'UNKNOWN';
+    if (isRateLimit) errorCode = 'RATE_LIMIT_429';
+    else if (isOverload) errorCode = 'OVERLOAD_503';
+    else if (isAuth) errorCode = 'AUTH_API_KEY';
+    else if (isJson) errorCode = 'INVALID_JSON';
+    else if (isSqlite && !err?.code) errorCode = 'SQLITE_ERROR';
+
+    console.error(`[populate-missing-equipment] Errore in fase "${currentPhase}" [${errorCode}]`, {
+      items: currentItemNames,
+      error: rawMessage,
+    });
+
+    const formatted = isSqlite || isJson ? rawMessage : formatGeminiErrorMessage(err);
     return NextResponse.json(
       {
         success: false,
         transient: isTransient,
-        error: formatGeminiErrorMessage(err),
+        rateLimited: isRateLimit,
+        phase: currentPhase,
+        errorCode,
+        itemNames: currentItemNames,
+        error: `[${currentPhase} · ${errorCode}] ${formatted}`,
       },
-      { status: isTransient ? 503 : 500 }
+      { status: isRateLimit ? 429 : isTransient ? 503 : isAuth ? 401 : 500 }
     );
   }
 }

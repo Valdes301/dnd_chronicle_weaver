@@ -1,9 +1,14 @@
 'use server';
 
-import db from '@/lib/db';
+import db, { logApiUsage } from '@/lib/db';
 import { actionResponse, normalizeCompendiumName } from '@/lib/utils';
-import { readSystemJsonFile, writeSystemJsonFile } from './utils';
-import { getGenAI, safeGenerateContent, getActiveFlashModel } from '@/ai/genai-client';
+import { readSystemJsonFile, writeSystemJsonFile, runAiWithRetry } from './utils';
+import {
+  getGenAI,
+  safeGenerateContent,
+  resolveServerSlotKey,
+  formatGeminiErrorMessage,
+} from '@/ai/genai-client';
 import crypto from 'crypto';
 
 export type ResetTargets = {
@@ -156,21 +161,23 @@ export async function reconstructCompendiumFromCampaignAction(campaignId: string
   } | null;
   error: string | null;
 }> {
+  let aiCallStarted = false;
+  let usedMasterFallback = false;
   try {
-    const sessions = db.prepare("SELECT title, summary, notes, quests FROM Session WHERE campaignId = ? OR campaignId = 'system'").all(campaignId) as any[];
-    const arcs = db.prepare("SELECT title, description FROM StoryArc WHERE campaignId = ? OR campaignId = 'system'").all(campaignId) as any[];
+    const sessions = db.prepare("SELECT title, notes FROM Session WHERE campaignId = ? OR campaignId = 'system'").all(campaignId) as any[];
+    const arcs = db.prepare("SELECT title, summary FROM StoryArc WHERE campaignId = ? OR campaignId = 'system'").all(campaignId) as any[];
     const lore = db.prepare("SELECT title, content FROM LoreEntry WHERE campaignId = ? OR campaignId = 'system'").all(campaignId) as any[];
-    const rewards = db.prepare("SELECT name, description, type FROM Reward WHERE campaignId = ?").all(campaignId) as any[];
+    const rewards = db.prepare("SELECT name, description FROM Reward WHERE campaignId = ?").all(campaignId) as any[];
 
     if (!sessions.length && !arcs.length && !lore.length && !rewards.length) {
       return actionResponse(null, "Nessuna sessione, quest, arco narrativo o voce di lore trovata nella campagna da cui ricostruire i dati.");
     }
 
     const aggregatedText = [
-      ...sessions.map(s => `[SESSIONE: ${s.title}]\nSintesi: ${s.summary || ''}\nNote: ${s.notes || ''}\nQuest: ${s.quests || ''}`),
-      ...arcs.map(a => `[ARCO NARRATIVO: ${a.title}]\nDescrizione: ${a.description || ''}`),
+      ...sessions.map(s => `[SESSIONE: ${s.title}]\nNote: ${s.notes || ''}`),
+      ...arcs.map(a => `[ARCO NARRATIVO: ${a.title}]\nSintesi: ${a.summary || ''}`),
       ...lore.map(l => `[LORE: ${l.title}]\nContenuto: ${l.content || ''}`),
-      ...rewards.map(r => `[RICOMPENSA: ${r.name}] (${r.type || 'Oggetto'})\nDescrizione: ${r.description || ''}`)
+      ...rewards.map(r => `[RICOMPENSA: ${r.name}]\nDescrizione: ${r.description || ''}`)
     ].join('\n\n---\n\n').slice(0, 30000);
 
     const existingNpcs = new Set((db.prepare("SELECT name FROM Npc WHERE campaignId = ? OR campaignId = 'system'").all(campaignId) as any[]).map(n => normalizeCompendiumName(n.name)));
@@ -178,8 +185,9 @@ export async function reconstructCompendiumFromCampaignAction(campaignId: string
     const existingMonsters = new Set((db.prepare("SELECT name FROM Monster WHERE campaignId = ? OR campaignId = 'system'").all(campaignId) as any[]).map(m => normalizeCompendiumName(m.name)));
     const existingSpells = new Set((db.prepare("SELECT name FROM CustomSpell WHERE campaignId = ? OR campaignId = 'system'").all(campaignId) as any[]).map(s => normalizeCompendiumName(s.name)));
 
-    const genAi = getGenAI();
-    const model = getActiveFlashModel();
+    const extractionSlot = resolveServerSlotKey('EXTRACTION');
+    usedMasterFallback = extractionSlot.source === 'global_fallback';
+    const genAi = getGenAI('EXTRACTION');
 
     const prompt = `Sei un Dungeon Master esperto di D&D 5e.
 Analizza il seguente testo estratto dalla campagna/quest e identifica tutti i PNG (personaggi non giocanti), Oggetti Magici/Armi/Equipaggiamento, Mostri/Nemici e Incantesimi specifici menzionati.
@@ -237,18 +245,41 @@ Restituisci ESCLUSIVAMENTE un oggetto JSON valido con la seguente struttura:
   ]
 }`;
 
-    const response = await safeGenerateContent(genAi, {
-      model,
-      contents: prompt,
-      config: { responseMimeType: 'application/json' }
-    });
+    const parseJsonObject = (rawText: string): any => {
+      const cleaned = rawText
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const firstBrace = cleaned.indexOf('{');
+      const lastBrace = cleaned.lastIndexOf('}');
+      if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
+        throw new Error('INVALID_JSON: Risposta IA priva di oggetto JSON valido.');
+      }
+      const candidate = cleaned.slice(firstBrace, lastBrace + 1);
+      try {
+        return JSON.parse(candidate);
+      } catch (parseErr: any) {
+        throw new Error(`INVALID_JSON: ${parseErr?.message || 'JSON non valido'}`);
+      }
+    };
 
-    const jsonText = response.text || '{}';
-    let parsed: any = {};
-    try {
-      parsed = JSON.parse(jsonText);
-    } catch {
-      return actionResponse(null, "Risposta IA non in formato JSON valido durante la ricostruzione.");
+    aiCallStarted = true;
+    const parsed = await runAiWithRetry(
+      async (model) => {
+        const response = await safeGenerateContent(genAi, {
+          model,
+          contents: prompt,
+          config: { responseMimeType: 'application/json' },
+        });
+        return parseJsonObject(response?.text || '{}');
+      },
+      undefined,
+      'EXTRACTION'
+    );
+
+    logApiUsage('EXTRACTION', 'success');
+    if (usedMasterFallback) {
+      logApiUsage('MASTER', 'success');
     }
 
     const npcsCount = { val: 0 };
@@ -262,21 +293,28 @@ Restituisci ESCLUSIVAMENTE un oggetto JSON valido con la seguente struttura:
           if (!npc.name) continue;
           const norm = normalizeCompendiumName(npc.name);
           if (existingNpcs.has(norm)) continue;
+          const detailsPayload = JSON.stringify({
+            role: npc.role || 'PNG Quest',
+            occupation: npc.role || 'PNG Quest',
+            appearance: npc.description || '',
+            description: npc.description || '',
+            location: npc.location || 'Varie',
+            personality: npc.personality || '',
+            inventory: npc.inventory || '',
+          });
           db.prepare(`
-            INSERT INTO Npc (id, campaignId, name, race, gender, alignment, role, description, location, personality, inventory, updatedAt, createdAt)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            INSERT INTO Npc (id, campaignId, name, race, gender, age, status, alignment, details, updatedAt, createdAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
           `).run(
             crypto.randomUUID(),
             campaignId,
             npc.name,
             npc.race || 'Umano',
             npc.gender || 'Sconosciuto',
+            '',
+            'Vivo',
             npc.alignment || 'Neutrale',
-            npc.role || 'PNG Quest',
-            npc.description || '',
-            npc.location || 'Varie',
-            npc.personality || '',
-            npc.inventory || ''
+            detailsPayload
           );
           npcsCount.val++;
         }
@@ -287,9 +325,12 @@ Restituisci ESCLUSIVAMENTE un oggetto JSON valido con la seguente struttura:
           if (!item.name) continue;
           const norm = normalizeCompendiumName(item.name);
           if (existingItems.has(norm)) continue;
+          const fullDescription = [item.description || '', item.properties ? `Proprietà: ${item.properties}` : '']
+            .filter(Boolean)
+            .join('\n\n');
           db.prepare(`
-            INSERT INTO MagicItem (id, campaignId, name, type, rarity, attunement, cost, description, properties, updatedAt, createdAt)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            INSERT OR IGNORE INTO MagicItem (id, campaignId, name, type, rarity, attunement, cost, description, updatedAt, createdAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
           `).run(
             crypto.randomUUID(),
             campaignId,
@@ -298,8 +339,7 @@ Restituisci ESCLUSIVAMENTE un oggetto JSON valido con la seguente struttura:
             item.rarity || 'Raro',
             item.attunement || 'No',
             item.cost || '100 mo',
-            item.description || '',
-            item.properties || ''
+            fullDescription
           );
           itemsCount.val++;
         }
@@ -311,7 +351,7 @@ Restituisci ESCLUSIVAMENTE un oggetto JSON valido con la seguente struttura:
           const norm = normalizeCompendiumName(m.name);
           if (existingMonsters.has(norm)) continue;
           db.prepare(`
-            INSERT INTO Monster (id, campaignId, name, type, challengeRating, hitPoints, armorClass, description, updatedAt, createdAt)
+            INSERT OR IGNORE INTO Monster (id, campaignId, name, type, challengeRating, hitPoints, armorClass, description, updatedAt, createdAt)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
           `).run(
             crypto.randomUUID(),
@@ -333,7 +373,7 @@ Restituisci ESCLUSIVAMENTE un oggetto JSON valido con la seguente struttura:
           const norm = normalizeCompendiumName(s.name);
           if (existingSpells.has(norm)) continue;
           db.prepare(`
-            INSERT INTO CustomSpell (id, campaignId, name, level, school, castingTime, range, components, duration, description, updatedAt, createdAt)
+            INSERT INTO CustomSpell (id, campaignId, name, level, school, casting_time, range, components, duration, description, updatedAt, createdAt)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
           `).run(
             crypto.randomUUID(),
@@ -367,7 +407,20 @@ Restituisci ESCLUSIVAMENTE un oggetto JSON valido con la seguente struttura:
       }
     });
   } catch (e: any) {
-    console.error("[RECONSTRUCT-ACTION] Errore critico:", e);
-    return actionResponse(null, e.message);
+    if (aiCallStarted) {
+      logApiUsage('EXTRACTION', 'error');
+      if (usedMasterFallback) {
+        logApiUsage('MASTER', 'error');
+      }
+    }
+    const rawMsg = String(e?.message || e || 'Errore sconosciuto');
+    const sqliteCode = typeof e?.code === 'string' && e.code.startsWith('SQLITE_') ? e.code : null;
+    const formatted = sqliteCode
+      ? `[${sqliteCode}] ${rawMsg}`
+      : rawMsg.includes('INVALID_JSON')
+        ? `[INVALID_JSON] Risposta IA non in formato JSON valido durante la ricostruzione.`
+        : formatGeminiErrorMessage(e);
+    console.error("[RECONSTRUCT-ACTION] Errore critico:", formatted, rawMsg);
+    return actionResponse(null, formatted);
   }
 }

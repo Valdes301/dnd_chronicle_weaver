@@ -32,8 +32,8 @@ RUN npm run build
 FROM node:22-bookworm-slim AS runner
 WORKDIR /app
 
-# dumb-init per gestione sicura dei segnali PID 1 e curl per healthcheck
-RUN apt-get update && apt-get install -y --no-install-recommends dumb-init curl && rm -rf /var/lib/apt/lists/*
+# dumb-init per gestione sicura dei segnali PID 1, curl per healthcheck e gosu per drop privilegi
+RUN apt-get update && apt-get install -y --no-install-recommends dumb-init curl gosu && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
@@ -59,12 +59,14 @@ COPY --from=deps --chown=nextjs:nodejs /app/node_modules/better-sqlite3 ./node_m
 COPY --from=deps --chown=nextjs:nodejs /app/node_modules/sharp ./node_modules/sharp
 COPY --from=deps --chown=nextjs:nodejs /app/node_modules/@img ./node_modules/@img
 
-USER nextjs
+# Copia script di avvio che ripara i permessi di /app/data e poi avvia Node come utente nextjs (1001:1001)
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.sh && chmod +x /usr/local/bin/entrypoint.sh
 
 EXPOSE 3000
 
-# Avvio con dumb-init per arresto e riavvio immediato senza zombie process
-ENTRYPOINT ["/usr/bin/dumb-init", "--"]
+# Avvio con dumb-init + entrypoint (fix permessi automatico + drop privilegi a nextjs)
+ENTRYPOINT ["/usr/bin/dumb-init", "--", "/usr/local/bin/entrypoint.sh"]
 CMD ["node", "server.js"]
 
 

@@ -146,6 +146,7 @@ export function SettingsView({ campaignId: _campaignId }: { campaignId: string }
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {apiStats.map((stat, idx) => {
+            const isMaster = String(stat.service || '').toUpperCase() === 'MASTER';
             const rpm = Number(stat.rpm) || 0;
             const rpd = Number(stat.rpd) || 0;
             const rpmPerc = Math.min(100, (rpm / 15) * 100);
@@ -159,14 +160,22 @@ export function SettingsView({ campaignId: _campaignId }: { campaignId: string }
                 key={`${stat.service}-${idx}`}
                 className={cn(
                   'bg-card/70 border-border/70',
+                  isMaster && 'sm:col-span-2 lg:col-span-3 border-sky-500/40 bg-sky-950/15',
                   isHighUsage && 'border-amber-500/40 bg-amber-500/5'
                 )}
               >
                 <CardHeader className="p-3.5 pb-2">
                   <div className="flex items-center justify-between gap-2">
-                    <CardTitle className="text-xs font-mono font-bold uppercase tracking-wider text-foreground">
-                      {stat.service}
-                    </CardTitle>
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <CardTitle className={cn('text-xs font-mono font-bold uppercase tracking-wider', isMaster ? 'text-sky-300' : 'text-foreground')}>
+                        {isMaster ? 'MASTER (Globale)' : stat.service}
+                      </CardTitle>
+                      {isMaster && (
+                        <span className="text-[10px] font-mono text-sky-400/80 truncate">
+                          GEMINI_API_KEY_MASTER
+                        </span>
+                      )}
+                    </div>
 
                     <div className="flex items-center gap-2">
                       <span className={cn('inline-flex items-center gap-1 text-[11px] font-semibold', statusMeta.className)}>

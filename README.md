@@ -174,7 +174,7 @@ services:
       # Persistenza del database SQLite e degli asset/upload
       - ./data:/app/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://127.0.0.1:3000/ || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/ > /dev/null && curl -fsS http://127.0.0.1:3000/api/bootstrap > /dev/null || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3

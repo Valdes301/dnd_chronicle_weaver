@@ -970,7 +970,7 @@ export async function linkExistingQuestsToEntitiesAction(campaignId: string, ses
                     // Cerca il nome dell'entità nel testo (case-insensitive)
                     const regex = new RegExp(`\\b${entity.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
                     if (regex.test(session.notes)) {
-                        db.prepare("INSERT INTO SessionLoot (sessionId, entityId, entityType) VALUES (?, ?, ?)").run(session.id, entity.id, entity.type);
+                        db.prepare("INSERT OR IGNORE INTO SessionLoot (sessionId, entityId, entityType) VALUES (?, ?, ?)").run(session.id, entity.id, entity.type);
                         linkedCount++;
                     }
                 }
