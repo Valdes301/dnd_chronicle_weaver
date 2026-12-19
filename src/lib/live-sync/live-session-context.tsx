@@ -1775,44 +1775,68 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
     };
   }, [broadcastSnapshotToAll, isNearbyHostActive, isWebRtcHostActive, syncPolicyToLivePeer]);
 
-  // Auto-Sync Master Android <-> Server Docker all'apertura e alla modifica dati quando abilitato
+  // Auto-Sync Master Android <-> Server Docker (avvio, modifiche locali, ritorno in primo piano e polling ogni 60s)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (!isStandaloneMobileRuntime()) return;
 
+    let lastBgSyncAt = 0;
+    const canRunMasterAutoSync = () => {
+      if (isPlayerMode() || isClientConnected) return false;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+      const cfg = getMasterServerSyncConfig();
+      return Boolean(
+        cfg.autoSync &&
+        cfg.syncToken &&
+        (cfg.localUrl || cfg.externalUrl || cfg.serverUrl)
+      );
+    };
+
+    const runSilentBidirectionalSync = () => {
+      if (!canRunMasterAutoSync()) return;
+      lastBgSyncAt = Date.now();
+      void syncMasterWithServer('bidirectional', { silent: true });
+    };
+
     let startupTimer: ReturnType<typeof setTimeout> | null = null;
-    const bootCfg = getMasterServerSyncConfig();
-    if (
-      !isPlayerMode() &&
-      !isClientConnected &&
-      bootCfg.autoSync &&
-      bootCfg.syncToken &&
-      (bootCfg.localUrl || bootCfg.externalUrl || bootCfg.serverUrl)
-    ) {
+    if (canRunMasterAutoSync()) {
       startupTimer = setTimeout(() => {
-        if (!isPlayerMode() && !isClientConnected) {
-          void syncMasterWithServer('bidirectional');
-        }
+        runSilentBidirectionalSync();
       }, 1500);
     }
 
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    let editTimer: ReturnType<typeof setTimeout> | null = null;
     const handleAutoSyncTrigger = (e: any) => {
       if (e?.detail?.fromServerSync) return;
-      if (isPlayerMode() || isClientConnected) return;
-      const cfg = getMasterServerSyncConfig();
-      if (!cfg.autoSync || !cfg.syncToken || (!cfg.localUrl && !cfg.externalUrl && !cfg.serverUrl)) return;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        void syncMasterWithServer('bidirectional');
+      if (!canRunMasterAutoSync()) return;
+      if (editTimer) clearTimeout(editTimer);
+      editTimer = setTimeout(() => {
+        runSilentBidirectionalSync();
       }, 2800);
     };
 
+    const handleResumeOrFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (Date.now() - lastBgSyncAt < 8000) return;
+      runSilentBidirectionalSync();
+    };
+
+    const periodicTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (Date.now() - lastBgSyncAt < 45000) return;
+      runSilentBidirectionalSync();
+    }, 60000);
+
     window.addEventListener('dnd-data-updated', handleAutoSyncTrigger);
+    window.addEventListener('focus', handleResumeOrFocus);
+    document.addEventListener('visibilitychange', handleResumeOrFocus);
     return () => {
       if (startupTimer) clearTimeout(startupTimer);
-      if (timer) clearTimeout(timer);
+      if (editTimer) clearTimeout(editTimer);
+      clearInterval(periodicTimer);
       window.removeEventListener('dnd-data-updated', handleAutoSyncTrigger);
+      window.removeEventListener('focus', handleResumeOrFocus);
+      document.removeEventListener('visibilitychange', handleResumeOrFocus);
     };
   }, [isClientConnected]);
 

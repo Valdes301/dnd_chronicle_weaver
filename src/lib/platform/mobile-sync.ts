@@ -419,6 +419,7 @@ export async function syncMasterWithServer(
     localUrl?: string;
     externalUrl?: string;
     syncToken?: string;
+    silent?: boolean;
   }
 ): Promise<MasterServerSyncResult> {
   if (activeSyncPromise) {
@@ -477,6 +478,7 @@ export async function syncMasterWithServer(
     let assetsDownloaded = 0;
     let recordsInserted = 0;
     let recordsUpdated = 0;
+    let relinkedCount = 0;
     let convergedTables: Record<string, any[]> | null = null;
     let serverAssetsManifest: Array<{ name: string; size: number }> = [];
     let serverTime = new Date().toISOString();
@@ -647,6 +649,7 @@ export async function syncMasterWithServer(
           const applyRes = await mobileApplyServerSyncPayload(convergedTables, mergeMode);
           recordsInserted += applyRes.inserted;
           recordsUpdated += applyRes.updated;
+          relinkedCount += applyRes.relinkedCount;
         }
       }
 
@@ -665,16 +668,20 @@ export async function syncMasterWithServer(
         externalUrl,
         activeEndpoint: endpoint.activeEndpoint,
         syncToken,
+        ...(direction === 'pull' ? { autoSync: true } : {}),
         lastSyncAt: new Date().toISOString(),
         lastDirection: direction,
         lastSummary: summary,
       });
 
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('dnd-assets-updated'));
-        window.dispatchEvent(new CustomEvent('dnd-data-updated', { detail: { fromServerSync: true } }));
+      const hasChanges = recordsInserted > 0 || recordsUpdated > 0 || assetsDownloaded > 0 || relinkedCount > 0;
+      if (!overrideConfig?.silent || hasChanges) {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('dnd-assets-updated'));
+          window.dispatchEvent(new CustomEvent('dnd-data-updated', { detail: { fromServerSync: true } }));
+        }
+        triggerBootstrapReload();
       }
-      triggerBootstrapReload();
 
       return {
         success: true,

@@ -4443,6 +4443,31 @@ function parseRowTimestampMs(row: any): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+function syncValuesEqual(a: any, b: any): boolean {
+  if (a === b) return true;
+  if ((a === null || a === undefined || a === '') && (b === null || b === undefined || b === '')) return true;
+  if ((a === 0 || a === false) && (b === 0 || b === false)) return true;
+  if ((a === 1 || a === true) && (b === 1 || b === true)) return true;
+  if (typeof a === 'object' && typeof b === 'object') {
+    try {
+      return JSON.stringify(a) === JSON.stringify(b);
+    } catch {
+      return false;
+    }
+  }
+  return String(a) === String(b);
+}
+
+function syncRowsDiffer(localRow: Record<string, any>, incomingRow: Record<string, any>): boolean {
+  if (!localRow || !incomingRow) return true;
+  for (const key of Object.keys(incomingRow)) {
+    if (!syncValuesEqual(localRow[key], incomingRow[key])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function mobileExportSyncPayload(): Promise<Record<string, any[]>> {
   const db = await getMobileDb();
   const out: Record<string, any[]> = {};
@@ -4489,6 +4514,7 @@ export async function mobileApplyServerSyncPayload(
         dirty.add(table);
       } else {
         const current = [...(db[table] || [])];
+        let tableChanged = false;
         for (const row of cleanIncoming) {
           const key = String(row.key || '').trim();
           if (!key || isSensitiveSyncSettingKey(key)) continue;
@@ -4496,15 +4522,23 @@ export async function mobileApplyServerSyncPayload(
           if (idx === -1) {
             current.push(row);
             inserted++;
-          } else if (parseRowTimestampMs(row) >= parseRowTimestampMs(current[idx])) {
-            current[idx] = row;
-            updated++;
+            tableChanged = true;
           } else {
-            keptLocal++;
+            const incomingTs = parseRowTimestampMs(row);
+            const localTs = parseRowTimestampMs(current[idx]);
+            if (incomingTs > localTs || (incomingTs === localTs && String(row.value ?? '') !== String(current[idx].value ?? ''))) {
+              current[idx] = row;
+              updated++;
+              tableChanged = true;
+            } else if (incomingTs < localTs) {
+              keptLocal++;
+            }
           }
         }
-        db[table] = current;
-        dirty.add(table);
+        if (tableChanged) {
+          db[table] = current;
+          dirty.add(table);
+        }
       }
       continue;
     }
@@ -4516,21 +4550,30 @@ export async function mobileApplyServerSyncPayload(
         dirty.add('SystemPrompt');
       } else {
         const current = [...(db.SystemPrompt || [])];
+        let tableChanged = false;
         for (const row of cleanIncoming) {
           if (!row.slug) continue;
           const idx = current.findIndex((r) => r.slug === row.slug);
           if (idx === -1) {
             current.push(row);
             inserted++;
-          } else if (parseRowTimestampMs(row) > parseRowTimestampMs(current[idx])) {
-            current[idx] = row;
-            updated++;
+            tableChanged = true;
           } else {
-            keptLocal++;
+            const incomingTs = parseRowTimestampMs(row);
+            const localTs = parseRowTimestampMs(current[idx]);
+            if (incomingTs > localTs) {
+              current[idx] = row;
+              updated++;
+              tableChanged = true;
+            } else if (incomingTs < localTs) {
+              keptLocal++;
+            }
           }
         }
-        db.SystemPrompt = current;
-        dirty.add('SystemPrompt');
+        if (tableChanged) {
+          db.SystemPrompt = current;
+          dirty.add('SystemPrompt');
+        }
       }
       continue;
     }
@@ -4539,9 +4582,11 @@ export async function mobileApplyServerSyncPayload(
       if (mode === 'pull_overwrite') {
         db.SessionLoot = cleanIncoming;
         inserted += cleanIncoming.length;
+        dirty.add('SessionLoot');
       } else {
         const current = [...(db.SessionLoot || [])];
         const existingKeys = new Set(current.map((r) => `${r.sessionId}::${r.entityId}`));
+        let tableChanged = false;
         for (const row of cleanIncoming) {
           if (!row.sessionId || !row.entityId) continue;
           const key = `${row.sessionId}::${row.entityId}`;
@@ -4549,11 +4594,14 @@ export async function mobileApplyServerSyncPayload(
             current.push(row);
             existingKeys.add(key);
             inserted++;
+            tableChanged = true;
           }
         }
-        db.SessionLoot = current;
+        if (tableChanged) {
+          db.SessionLoot = current;
+          dirty.add('SessionLoot');
+        }
       }
-      dirty.add('SessionLoot');
       continue;
     }
 
@@ -4561,9 +4609,11 @@ export async function mobileApplyServerSyncPayload(
       if (mode === 'pull_overwrite') {
         db.PossessedItems = cleanIncoming;
         inserted += cleanIncoming.length;
+        dirty.add('PossessedItems');
       } else {
         const current = [...(db.PossessedItems || [])];
         const existingKeys = new Set(current.map((r) => `${r.campaignId}::${r.itemName}`));
+        let tableChanged = false;
         for (const row of cleanIncoming) {
           if (!row.campaignId || !row.itemName) continue;
           const key = `${row.campaignId}::${row.itemName}`;
@@ -4571,11 +4621,14 @@ export async function mobileApplyServerSyncPayload(
             current.push(row);
             existingKeys.add(key);
             inserted++;
+            tableChanged = true;
           }
         }
-        db.PossessedItems = current;
+        if (tableChanged) {
+          db.PossessedItems = current;
+          dirty.add('PossessedItems');
+        }
       }
-      dirty.add('PossessedItems');
       continue;
     }
 
@@ -4594,6 +4647,7 @@ export async function mobileApplyServerSyncPayload(
       table === 'CustomSkill';
 
     const current = [...(db[table] || [])];
+    let tableChanged = false;
     for (const row of cleanIncoming) {
       if (!row.id) continue;
       let idx = current.findIndex((r) => r.id === row.id);
@@ -4606,19 +4660,23 @@ export async function mobileApplyServerSyncPayload(
       if (idx === -1) {
         current.push(row);
         inserted++;
+        tableChanged = true;
       } else {
         const incomingTs = parseRowTimestampMs(row);
         const localTs = parseRowTimestampMs(current[idx]);
-        if (incomingTs >= localTs) {
+        if (incomingTs > localTs || (incomingTs === localTs && syncRowsDiffer(current[idx], row))) {
           current[idx] = { ...current[idx], ...row, id: current[idx].id };
           updated++;
-        } else {
+          tableChanged = true;
+        } else if (incomingTs < localTs) {
           keptLocal++;
         }
       }
     }
-    db[table] = current;
-    dirty.add(table);
+    if (tableChanged) {
+      db[table] = current;
+      dirty.add(table);
+    }
   }
 
   ensureSystemSeeds(db);
@@ -4632,9 +4690,12 @@ export async function mobileApplyServerSyncPayload(
       const now = new Date().toISOString();
       const existingDev = db.Device.find((d) => d.id === devId);
       if (existingDev) {
-        existingDev.mode = 'master';
-        existingDev.is_blocked = 0;
-        existingDev.last_active = now;
+        if (existingDev.mode !== 'master' || existingDev.is_blocked) {
+          existingDev.mode = 'master';
+          existingDev.is_blocked = 0;
+          existingDev.last_active = now;
+          dirty.add('Device');
+        }
       } else {
         db.Device.push({
           id: devId,
@@ -4651,8 +4712,8 @@ export async function mobileApplyServerSyncPayload(
           userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'Capacitor',
           use_custom_views: 0,
         });
+        dirty.add('Device');
       }
-      dirty.add('Device');
     }
   }
 

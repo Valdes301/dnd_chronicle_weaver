@@ -399,7 +399,7 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
       localUrl: parsed.localUrl,
       externalUrl: parsed.externalUrl,
       syncToken: parsed.syncToken,
-      autoSync: true,
+      autoSync: false,
     });
     setMobileSyncCfg(next);
     setServerSyncTestMsg(null);
@@ -408,8 +408,8 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
       .filter(Boolean)
       .join(' + ');
     toast({
-      title: 'Collegamento Perenne Master Attivato!',
-      description: `Canali salvati (${routesSummary || 'URL'}): ${parsed.localUrl || parsed.externalUrl || parsed.serverUrl}`,
+      title: 'Server Abbinato — Pronto per il Pull Iniziale!',
+      description: `Canali salvati (${routesSummary || 'URL'}). Premi "Scarica (Server → Master)" per scaricare i dati; poi la sync automatica bidirezionale si attiverà da sola.`,
     });
     return true;
   };
@@ -619,7 +619,13 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
       });
       setMobileSyncCfg(getMasterServerSyncConfig());
       if (res.success) {
-        toast({ title: 'Sincronizzazione Completata', description: res.summary });
+        toast({
+          title: 'Sincronizzazione Completata',
+          description:
+            direction === 'pull'
+              ? `${res.summary} Sync Perenne Bidirezionale ora attiva.`
+              : res.summary,
+        });
       } else if (res.cloudflareAuthRequired && !cfRetryDone && isCapacitorApp) {
         const cfUrl = res.cloudflareAuthUrl || mobileSyncCfg.externalUrl || mobileSyncCfg.serverUrl;
         const authed = await authenticateCloudflareAccess(cfUrl);
@@ -1346,7 +1352,7 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
 
                 <div className="ml-auto flex items-center gap-2 px-2.5 py-1 rounded-lg bg-stone-950/60 border border-stone-800">
                   <Label htmlFor="master-auto-sync" className="text-[11px] text-stone-300 cursor-pointer">
-                    Sync Perenne (Avvio &amp; Modifiche)
+                    Sync Perenne (Bidirezionale)
                   </Label>
                   <Switch
                     id="master-auto-sync"

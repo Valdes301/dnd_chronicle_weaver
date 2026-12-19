@@ -212,7 +212,7 @@ export function MasterServerSyncDialog() {
       localUrl: parsed.localUrl,
       externalUrl: parsed.externalUrl,
       syncToken: parsed.syncToken,
-      autoSync: true,
+      autoSync: false,
     });
     setSyncCfg(next);
     setLocalUrlInput(next.localUrl || '');
@@ -222,7 +222,7 @@ export function MasterServerSyncDialog() {
     refreshAuthStatuses(next.externalUrl || next.localUrl);
     toast({
       title: 'QR Master Scansionato con Successo!',
-      description: `Configurato per LAN (${next.localUrl || 'N/D'}) e Proxy (${next.externalUrl || 'N/D'})`,
+      description: `Configurato per LAN (${next.localUrl || 'N/D'}) e Proxy (${next.externalUrl || 'N/D'}). Premi "Scarica dal Server (Pull)" per iniziare; poi la sync diventerà bidirezionale.`,
     });
     return true;
   };
@@ -495,9 +495,16 @@ export function MasterServerSyncDialog() {
         externalUrl: nextConfig.externalUrl,
         syncToken: nextConfig.syncToken,
       });
+      setSyncCfg(getMasterServerSyncConfig());
       setSyncResult(res);
       if (res.success) {
-        toast({ title: 'Sincronizzazione Master Completata!', description: res.summary });
+        toast({
+          title: 'Sincronizzazione Master Completata!',
+          description:
+            direction === 'pull'
+              ? `${res.summary} Sync automatica bidirezionale ora attiva.`
+              : res.summary,
+        });
       } else {
         toast({ variant: 'destructive', title: 'Errore Sincronizzazione', description: res.error || res.summary });
       }
@@ -565,15 +572,22 @@ export function MasterServerSyncDialog() {
             </div>
 
             {syncResult.success && (
-              <div className="grid grid-cols-2 gap-2 text-xs pt-2 border-t border-stone-800">
-                <div className="p-2 rounded bg-stone-900/60 border border-stone-800">
-                  <span className="text-stone-400 block text-[10px]">Record Aggiornati</span>
-                  <strong className="text-emerald-300">+{syncResult.recordsInserted} ins / {syncResult.recordsUpdated} agg</strong>
+              <div className="space-y-2 pt-2 border-t border-stone-800">
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="p-2 rounded bg-stone-900/60 border border-stone-800">
+                    <span className="text-stone-400 block text-[10px]">Record Aggiornati</span>
+                    <strong className="text-emerald-300">+{syncResult.recordsInserted} ins / {syncResult.recordsUpdated} agg</strong>
+                  </div>
+                  <div className="p-2 rounded bg-stone-900/60 border border-stone-800">
+                    <span className="text-stone-400 block text-[10px]">Immagini / Asset</span>
+                    <strong className="text-amber-300">↓ {syncResult.assetsDownloaded} scaricate</strong>
+                  </div>
                 </div>
-                <div className="p-2 rounded bg-stone-900/60 border border-stone-800">
-                  <span className="text-stone-400 block text-[10px]">Immagini / Asset</span>
-                  <strong className="text-amber-300">↓ {syncResult.assetsDownloaded} scaricate</strong>
-                </div>
+                {syncResult.direction === 'pull' && (
+                  <div className="p-2 rounded bg-emerald-950/30 border border-emerald-500/30 text-[11px] text-emerald-200">
+                    <strong>Sync Perenne Bidirezionale attiva:</strong> d&apos;ora in poi le modifiche tra Android e Server si sincronizzeranno automaticamente.
+                  </div>
+                )}
               </div>
             )}
 
