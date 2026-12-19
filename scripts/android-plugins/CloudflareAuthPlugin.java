@@ -43,17 +43,18 @@ public class CloudflareAuthPlugin extends Plugin {
         if (cookieHeader == null || cookieHeader.trim().isEmpty()) {
             return null;
         }
+        String lastValid = null;
         String[] parts = cookieHeader.split(";");
         for (String part : parts) {
             String trimmed = part.trim();
             if (trimmed.startsWith("CF_Authorization=")) {
                 String val = trimmed.substring("CF_Authorization=".length()).trim();
                 if (!val.isEmpty()) {
-                    return val;
+                    lastValid = val;
                 }
             }
         }
-        return null;
+        return lastValid;
     }
 
     private static boolean isCloudflareChallengeUrl(String url) {
@@ -123,6 +124,7 @@ public class CloudflareAuthPlugin extends Plugin {
 
         final String startUrl = rawUrl.trim();
         final String targetOrigin = resolveTargetOrigin(startUrl);
+        final boolean forceReauth = Boolean.TRUE.equals(call.getBoolean("forceReauth", false));
         final String targetHost;
         try {
             targetHost = Uri.parse(startUrl).getHost();
@@ -205,6 +207,15 @@ public class CloudflareAuthPlugin extends Plugin {
             cm.setAcceptCookie(true);
             cm.setAcceptThirdPartyCookies(webView, true);
 
+            if (forceReauth) {
+                try {
+                    cm.setCookie(targetOrigin, "CF_Authorization=; Path=/; Max-Age=0");
+                    cm.setCookie(targetOrigin, "CF_AppSession=; Path=/; Max-Age=0");
+                    cm.setCookie(startUrl, "CF_Authorization=; Path=/; Max-Age=0");
+                    cm.flush();
+                } catch (Throwable ignored) {}
+            }
+
             WebSettings settings = webView.getSettings();
             settings.setJavaScriptEnabled(true);
             settings.setDomStorageEnabled(true);
@@ -263,6 +274,9 @@ public class CloudflareAuthPlugin extends Plugin {
             doneBtn.setOnClickListener(v -> {
                 cm.flush();
                 String cookieHeader = cm.getCookie(targetOrigin);
+                if (cookieHeader == null || extractCfAuthorization(cookieHeader) == null) {
+                    cookieHeader = cm.getCookie(startUrl);
+                }
                 String cfAuth = extractCfAuthorization(cookieHeader);
                 if (cfAuth != null && !cfAuth.isEmpty()) {
                     finishSuccess.run();

@@ -557,12 +557,20 @@ export async function syncMasterWithServer(
           return {
             success: false,
             direction,
+            activeEndpoint: endpoint.activeEndpoint,
+            usedUrl: baseUrl,
             assetsUploaded,
             assetsDownloaded: 0,
             recordsInserted: 0,
             recordsUpdated: 0,
             summary: pushRes.error || pushRes.data?.error || 'Errore invio dati al Server.',
             error: pushRes.error || pushRes.data?.error || 'Errore invio dati al Server.',
+            ...(pushRes.cloudflareAuthRequired
+              ? {
+                  cloudflareAuthRequired: true,
+                  cloudflareAuthUrl: pushRes.cloudflareAuthUrl || baseUrl,
+                }
+              : {}),
           };
         }
 
@@ -586,12 +594,20 @@ export async function syncMasterWithServer(
             return {
               success: false,
               direction,
+              activeEndpoint: endpoint.activeEndpoint,
+              usedUrl: baseUrl,
               assetsUploaded,
               assetsDownloaded: 0,
               recordsInserted,
               recordsUpdated,
               summary: pullRes.error || pullRes.data?.error || 'Errore scaricamento dati dal Server.',
               error: pullRes.error || pullRes.data?.error || 'Errore scaricamento dati dal Server.',
+              ...(pullRes.cloudflareAuthRequired
+                ? {
+                    cloudflareAuthRequired: true,
+                    cloudflareAuthUrl: pullRes.cloudflareAuthUrl || baseUrl,
+                  }
+                : {}),
             };
           }
           convergedTables = pullRes.data.tables || null;

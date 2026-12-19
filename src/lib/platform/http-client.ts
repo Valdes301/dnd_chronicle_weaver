@@ -168,7 +168,10 @@ export async function clearCloudflareAuth(url?: string): Promise<void> {
   }
 }
 
-export async function authenticateCloudflareAccess(rawUrl: string): Promise<{
+export async function authenticateCloudflareAccess(
+  rawUrl: string,
+  options?: { forceReauth?: boolean }
+): Promise<{
   authenticated: boolean;
   cancelled?: boolean;
   cfAuthorization?: string;
@@ -199,7 +202,10 @@ export async function authenticateCloudflareAccess(rawUrl: string): Promise<{
   }
 
   try {
-    const res = await cf.authenticate({ url: origin });
+    const res = await cf.authenticate({
+      url: origin,
+      forceReauth: Boolean(options?.forceReauth),
+    });
     if (res?.authenticated && res?.cfAuthorization) {
       saveStoredCloudflareCookieForUrl(
         origin,
@@ -241,14 +247,22 @@ function getHeaderCaseInsensitive(headers: Record<string, any> | Headers | null 
 }
 
 function mergeCookieHeaders(existingCookie: string | undefined, extraCookie: string): string {
-  const a = (existingCookie || '').trim();
-  const b = (extraCookie || '').trim();
-  if (!a) return b;
-  if (!b) return a;
-  if (a.includes('CF_Authorization=') && b.includes('CF_Authorization=')) {
-    return a;
+  const map = new Map<string, string>();
+  for (const header of [existingCookie || '', extraCookie || '']) {
+    for (const part of header.split(';')) {
+      const trimmed = part.trim();
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      const key = trimmed.slice(0, eq).trim();
+      const val = trimmed.slice(eq + 1).trim();
+      if (key && val) {
+        map.set(key, val);
+      }
+    }
   }
-  return `${a}; ${b}`;
+  return Array.from(map.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
 }
 
 function detectCloudflareAccessChallenge(params: {
@@ -258,10 +272,13 @@ function detectCloudflareAccessChallenge(params: {
   headers?: Record<string, any> | Headers | null;
   rawText?: string;
   parsedJson: any;
+  sentCfCookie?: boolean;
+  usedMtls?: boolean;
 }): { required: boolean; authUrl: string; message: string } {
   const origin = getOriginSafe(params.requestUrl);
   const finalLow = String(params.finalUrl || '').toLowerCase();
   const cfMitigated = getHeaderCaseInsensitive(params.headers, 'cf-mitigated').toLowerCase();
+  const cfRay = getHeaderCaseInsensitive(params.headers, 'cf-ray');
   const contentType = getHeaderCaseInsensitive(params.headers, 'content-type').toLowerCase();
   const text = typeof params.rawText === 'string' ? params.rawText : '';
   const textLow = text.toLowerCase();
@@ -274,27 +291,59 @@ function detectCloudflareAccessChallenge(params: {
   const isCfUrl =
     finalLow.includes('/cdn-cgi/access') || finalLow.includes('cloudflareaccess.com');
 
-  const isCfBody =
+  const isWafChallenge =
+    cfMitigated === 'challenge' ||
+    textLow.includes('just a moment') ||
+    textLow.includes('cf-challenge') ||
+    textLow.includes('turnstile');
+
+  const isCfAccessBody =
     textLow.includes('cloudflareaccess.com') ||
     textLow.includes('/cdn-cgi/access') ||
     textLow.includes('cloudflare access') ||
     textLow.includes('cf-access') ||
-    (looksHtml && textLow.includes('cloudflare') && (textLow.includes('sign in') || textLow.includes('access') || textLow.includes('code') || textLow.includes('email')));
+    (looksHtml &&
+      textLow.includes('cloudflare') &&
+      (textLow.includes('sign in') || textLow.includes('access') || textLow.includes('code') || textLow.includes('email')));
 
   const isApiPath = /\/api\/(sync|bootstrap|action)/i.test(params.requestUrl);
 
   const required =
-    cfMitigated === 'challenge' ||
+    isWafChallenge ||
     cfMitigated === 'access' ||
     isCfUrl ||
-    isCfBody ||
-    (params.parsedJson === null && looksHtml && isApiPath && (params.status === 200 || params.status === 302 || params.status === 401 || params.status === 403));
+    isCfAccessBody ||
+    (params.parsedJson === null &&
+      looksHtml &&
+      isApiPath &&
+      (params.status === 200 || params.status === 302 || params.status === 401 || params.status === 403));
+
+  const diagParts = [
+    `HTTP ${params.status || 0}`,
+    `cookie=${params.sentCfCookie ? 'inviato' : 'assente'}`,
+    `mTLS=${params.usedMtls ? 'attivo' : 'no'}`,
+    cfRay ? `ray=${cfRay}` : '',
+  ].filter(Boolean);
+  let targetHint = '';
+  if (params.finalUrl) {
+    try {
+      const fu = new URL(params.finalUrl);
+      targetHint = ` → ${fu.host}${fu.pathname}`;
+    } catch {}
+  }
+
+  let message =
+    'Richiesta autenticazione Cloudflare Access (Email + Codice OTP). Premi "Autentica Cloudflare (OTP)" o configura un Service Token.';
+  if (isWafChallenge && !isCfUrl) {
+    message = `Cloudflare WAF/Bot Challenge ha bloccato la richiesta API (${diagParts.join(', ')}${targetHint}). Crea una regola WAF Skip/Allow per /api/* su Cloudflare oppure usa un Service Token.`;
+  } else if (params.sentCfCookie) {
+    message = `Cloudflare ha comunque rifiutato il cookie OTP inviato (${diagParts.join(', ')}${targetHint}). Premi "Riautentica OTP" (rigenera il cookie) oppure verifica che su Cloudflare Access non ci sia un secondo blocco/policy su /api/*.`;
+  }
 
   return {
     required,
     authUrl: origin,
-    message:
-      'Richiesta autenticazione Cloudflare Access (Email + Codice OTP). Premi "Autentica Cloudflare (OTP)" o configura un Service Token.',
+    message,
   };
 }
 
@@ -400,8 +449,8 @@ export async function platformHttpJson<T = any>(
 
   // Su App Android/iOS nativa usa MtlsHttp (se configurato certificato .p12 su HTTPS) o CapacitorHttp
   if (isCapacitorNative() && isExternal) {
-    let cfCookie = getStoredCloudflareCookieForUrl(url);
-    if (!cfCookie && /^https:\/\//i.test(url)) {
+    let cfCookie = '';
+    if (/^https:\/\//i.test(url)) {
       try {
         const cfPlugin = getCapacitorPlugin<any>('CloudflareAuth');
         const cRes = await cfPlugin?.getCookies?.({ url: getOriginSafe(url) });
@@ -411,6 +460,10 @@ export async function platformHttpJson<T = any>(
         }
       } catch {}
     }
+    if (!cfCookie) {
+      cfCookie = getStoredCloudflareCookieForUrl(url);
+    }
+    const sentCfCookie = cfCookie.includes('CF_Authorization=');
     if (cfCookie) {
       reqHeaders['Cookie'] = mergeCookieHeaders(reqHeaders['Cookie'], cfCookie);
     }
@@ -445,6 +498,8 @@ export async function platformHttpJson<T = any>(
             headers: mRes?.headers,
             rawText,
             parsedJson: parsed,
+            sentCfCookie,
+            usedMtls: true,
           });
           if (cfCheck.required) {
             return {
@@ -514,6 +569,8 @@ export async function platformHttpJson<T = any>(
           headers: res?.headers,
           rawText,
           parsedJson: parsed,
+          sentCfCookie,
+          usedMtls: false,
         });
         if (cfCheck.required) {
           return {

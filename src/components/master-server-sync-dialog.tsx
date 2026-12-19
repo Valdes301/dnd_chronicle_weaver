@@ -315,7 +315,7 @@ export function MasterServerSyncDialog() {
     }
     setCfAuthenticating(true);
     try {
-      const res = await authenticateCloudflareAccess(targetUrl);
+      const res = await authenticateCloudflareAccess(targetUrl, { forceReauth: cfCookieHas });
       const st = await getCloudflareCookieStatus(targetUrl);
       setCfCookieHas(st.hasCookie);
       if (res.authenticated) {

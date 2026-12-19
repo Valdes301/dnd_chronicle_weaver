@@ -8,6 +8,7 @@ import android.security.KeyChain;
 import android.security.KeyChainAliasCallback;
 import android.util.Log;
 import android.webkit.CookieManager;
+import android.webkit.WebSettings;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -34,6 +35,7 @@ import java.security.Principal;
 import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -183,6 +185,7 @@ public class MtlsHttpPlugin extends Plugin {
                 }
 
                 String explicitCookie = null;
+                boolean hasUserAgent = false;
                 if (headersObj != null) {
                     Iterator<String> keys = headersObj.keys();
                     while (keys.hasNext()) {
@@ -192,29 +195,47 @@ public class MtlsHttpPlugin extends Plugin {
                             if ("cookie".equalsIgnoreCase(k)) {
                                 explicitCookie = v;
                             } else {
+                                if ("user-agent".equalsIgnoreCase(k) && !v.trim().isEmpty()) {
+                                    hasUserAgent = true;
+                                }
                                 conn.setRequestProperty(k, v);
                             }
                         }
                     }
                 }
 
+                if (!hasUserAgent) {
+                    try {
+                        String webViewUa = WebSettings.getDefaultUserAgent(appContext);
+                        if (webViewUa != null && !webViewUa.trim().isEmpty()) {
+                            conn.setRequestProperty("User-Agent", webViewUa.trim());
+                        }
+                    } catch (Throwable ignored) {}
+                }
+
                 try {
                     CookieManager cm = CookieManager.getInstance();
-                    String cmCookie = cm.getCookie(urlStr.trim());
-                    String mergedCookie = null;
-                    if (cmCookie != null && !cmCookie.trim().isEmpty() && explicitCookie != null && !explicitCookie.trim().isEmpty()) {
-                        mergedCookie = cmCookie.trim() + "; " + explicitCookie.trim();
-                    } else if (cmCookie != null && !cmCookie.trim().isEmpty()) {
-                        mergedCookie = cmCookie.trim();
-                    } else if (explicitCookie != null && !explicitCookie.trim().isEmpty()) {
-                        mergedCookie = explicitCookie.trim();
-                    }
-                    if (mergedCookie != null) {
+                    String urlCookie = cm.getCookie(urlStr.trim());
+                    String originCookie = null;
+                    try {
+                        Uri parsedUri = Uri.parse(urlStr.trim());
+                        String scheme = parsedUri.getScheme();
+                        String host = parsedUri.getHost();
+                        int port = parsedUri.getPort();
+                        if (scheme != null && host != null) {
+                            String origin = port > 0 ? (scheme + "://" + host + ":" + port) : (scheme + "://" + host);
+                            originCookie = cm.getCookie(origin);
+                        }
+                    } catch (Throwable ignored) {}
+
+                    String mergedCookie = mergeCookiesDeduplicated(explicitCookie, originCookie, urlCookie);
+                    if (mergedCookie != null && !mergedCookie.isEmpty()) {
                         conn.setRequestProperty("Cookie", mergedCookie);
                     }
                 } catch (Throwable ignored) {
-                    if (explicitCookie != null) {
-                        conn.setRequestProperty("Cookie", explicitCookie);
+                    String fallbackCookie = mergeCookiesDeduplicated(explicitCookie);
+                    if (fallbackCookie != null && !fallbackCookie.isEmpty()) {
+                        conn.setRequestProperty("Cookie", fallbackCookie);
                     }
                 }
 
@@ -294,6 +315,33 @@ public class MtlsHttpPlugin extends Plugin {
                 }
             }
         });
+    }
+
+    private static String mergeCookiesDeduplicated(String... cookieHeaders) {
+        LinkedHashMap<String, String> map = new LinkedHashMap<>();
+        if (cookieHeaders != null) {
+            for (String header : cookieHeaders) {
+                if (header == null || header.trim().isEmpty()) continue;
+                String[] parts = header.split(";");
+                for (String part : parts) {
+                    String trimmed = part.trim();
+                    int eq = trimmed.indexOf('=');
+                    if (eq <= 0) continue;
+                    String key = trimmed.substring(0, eq).trim();
+                    String val = trimmed.substring(eq + 1).trim();
+                    if (!key.isEmpty() && !val.isEmpty()) {
+                        map.put(key, val);
+                    }
+                }
+            }
+        }
+        if (map.isEmpty()) return null;
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, String> entry : map.entrySet()) {
+            if (sb.length() > 0) sb.append("; ");
+            sb.append(entry.getKey()).append("=").append(entry.getValue());
+        }
+        return sb.toString();
     }
 
     private Object parseResponseData(String raw) {
