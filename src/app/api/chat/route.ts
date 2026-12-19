@@ -1,16 +1,7 @@
-import { GoogleGenAI } from "@google/genai";
 import { NextRequest, NextResponse } from "next/server";
+import { getGenAI } from "@/ai/genai-client";
 
 export const dynamic = 'force-dynamic';
-
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'dnd-chronicle-weaver',
-    },
-  },
-});
 
 export async function POST(req: NextRequest) {
   try {
@@ -31,6 +22,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Messaggio mancante" }, { status: 400 });
     }
 
+    const ai = getGenAI('STORY');
     const response = await ai.models.generateContent({
       model: "gemini-3.1-pro-preview",
       contents: `${context ? `Contesto: ${context}\n\n` : ''}User: ${message}`,

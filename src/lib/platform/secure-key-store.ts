@@ -33,7 +33,7 @@ const KNOWN_SERVICES = new Set<AiServiceId>([
 
 export function normalizeByokSlotId(serviceOrSlot?: string | null): ApiKeySlotId {
   const upper = (serviceOrSlot || '').trim().toUpperCase();
-  if (!upper || upper === 'GLOBAL' || upper === 'GEMINI_API_KEY') return 'GLOBAL';
+  if (!upper || upper === 'GLOBAL' || upper === 'GEMINI_API_KEY_MASTER' || upper === 'MASTER') return 'GLOBAL';
   if (upper.startsWith('GEMINI_API_KEY_')) {
     const suffix = upper.replace('GEMINI_API_KEY_', '') as AiServiceId;
     if (KNOWN_SERVICES.has(suffix)) return suffix;

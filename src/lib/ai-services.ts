@@ -19,10 +19,10 @@ export interface AiServiceDefinition {
 
 export const GLOBAL_API_KEY_SLOT = {
   id: 'GLOBAL' as const,
-  envVar: 'GEMINI_API_KEY',
-  label: 'Chiave API Globale (Fallback)',
+  envVar: 'GEMINI_API_KEY_MASTER',
+  label: 'Chiave API Globale (Master)',
   description:
-    'Usata automaticamente dalle sezioni che non hanno una chiave dedicata. Su server legge GEMINI_API_KEY / GOOGLE_GENAI_API_KEY dal file .env salvo sostituzione o disattivazione.',
+    'Usata automaticamente dalle sezioni che non hanno una chiave dedicata. Su server legge GEMINI_API_KEY_MASTER dal container/environment salvo sostituzione o disattivazione.',
 };
 
 export const AI_SERVICE_DEFINITIONS: AiServiceDefinition[] = [

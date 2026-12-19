@@ -72,7 +72,13 @@ export async function GET(req: NextRequest) {
     const backup: Record<string, any[]> = {};
     for (const table of EXPORT_TABLES) {
       try {
-        backup[table] = db.prepare(`SELECT * FROM "${table}"`).all();
+        if (table === 'AppSetting') {
+          backup[table] = db
+            .prepare(`SELECT * FROM "AppSetting" WHERE key != 'gemini_api_key' AND key NOT LIKE 'api_key_override_%'`)
+            .all();
+        } else {
+          backup[table] = db.prepare(`SELECT * FROM "${table}"`).all();
+        }
       } catch {
         backup[table] = [];
       }

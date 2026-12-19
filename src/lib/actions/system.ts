@@ -1,6 +1,6 @@
 'use server';
 
-import db, { dbPath, getAppSetting, setAppSetting, logApiUsage, ensureSystemCampaignRow } from '@/lib/db';
+import db, { dbPath, getAppSetting, setAppSetting, logApiUsage, ensureEquipmentSchema, ensureSystemCampaignRow } from '@/lib/db';
 import {
   getOrCreateSyncSecret,
   getServerEndpointConfig,
@@ -1521,10 +1521,18 @@ export async function consolidateAllDataToDbAction() {
 export async function getBackupData() {
     'use server';
     try {
-        const tables = ['Campaign', 'StoryArc', 'Session', 'MagicItem', 'Monster', 'SessionLoot', 'Reward', 'CharacterEvent', 'PlayerCharacter', 'CustomSpell', 'CustomSkill', 'PossessedItems', 'LetterPreset', 'Shop', 'WorldLocation', 'CampaignMap', 'Npc', 'Combat', 'HomebrewRule', 'LoreEntry', 'LoreVersion', 'SystemPrompt', 'ApiUsage', 'Device', 'PlayerMessage', 'AppSetting', 'SystemSetting'];
+        const tables = ['Campaign', 'StoryArc', 'Session', 'MagicItem', 'Monster', 'SessionLoot', 'Reward', 'CharacterEvent', 'PlayerCharacter', 'CharacterBackpackItem', 'CustomSpell', 'CustomSkill', 'PossessedItems', 'LetterPreset', 'Shop', 'WorldLocation', 'CampaignMap', 'Npc', 'Combat', 'HomebrewRule', 'LoreEntry', 'LoreVersion', 'SystemPrompt', 'ApiUsage', 'Device', 'PlayerMessage', 'AppSetting', 'SystemSetting'];
         const backup: Record<string, any[]> = {};
         for (const table of tables) {
-            try { backup[table] = db.prepare(`SELECT * FROM ${table}`).all(); } catch (err) { backup[table] = []; }
+            try {
+                if (table === 'AppSetting') {
+                    backup[table] = db.prepare(`SELECT * FROM AppSetting WHERE key != 'gemini_api_key' AND key NOT LIKE 'api_key_override_%'`).all();
+                } else {
+                    backup[table] = db.prepare(`SELECT * FROM ${table}`).all();
+                }
+            } catch {
+                backup[table] = [];
+            }
         }
         return actionResponse(backup);
     } catch (e: any) { return actionResponse(null, e.message); }
@@ -1591,9 +1599,17 @@ export async function restoreBackupData(jsonString: string) {
         try {
             db.transaction(() => {
                 const existingTables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((t: any) => t.name);
+                const preservedApiKeys = existingTables.includes('AppSetting')
+                    ? (db.prepare(`SELECT key FROM AppSetting WHERE key = 'gemini_api_key' OR key LIKE 'api_key_override_%'`).all() as Array<{ key: string }>)
+                    : [];
+                const preservedKeyNames = new Set(preservedApiKeys.map((r) => r.key));
                 for (const table of existingTables) {
                     if (table === 'sqlite_sequence' || table.startsWith('sqlite_')) continue;
-                    db.prepare(`DELETE FROM ${table}`).run();
+                    if (table === 'AppSetting') {
+                        db.prepare(`DELETE FROM AppSetting WHERE key != 'gemini_api_key' AND key NOT LIKE 'api_key_override_%'`).run();
+                    } else {
+                        db.prepare(`DELETE FROM ${table}`).run();
+                    }
                 }
                 for (const [key, rows] of Object.entries(data)) {
                     if (key === 'Assets') continue;
@@ -1603,6 +1619,12 @@ export async function restoreBackupData(jsonString: string) {
                     const validColumns = tableInfo.map(c => c.name);
                     for (const row of rows) {
                         if (!row || typeof row !== 'object') continue;
+                        if (targetTable === 'AppSetting') {
+                            const rowKey = String((row as any).key || '');
+                            if ((rowKey === 'gemini_api_key' || rowKey.startsWith('api_key_override_')) && preservedKeyNames.has(rowKey)) {
+                                continue;
+                            }
+                        }
                         const mappedRow: Record<string, any> = {};
                         for (const [colName, colVal] of Object.entries(row)) {
                             const targetCol = columnMapping[colName] || colName;
@@ -1616,6 +1638,8 @@ export async function restoreBackupData(jsonString: string) {
                 }
             })();
         } finally { db.exec("PRAGMA foreign_keys = ON"); }
+        ensureSystemCampaignRow();
+        ensureEquipmentSchema();
         const restoredCamp = db.prepare("SELECT id FROM Campaign ORDER BY updatedAt DESC LIMIT 1").get() as { id: string } | undefined;
         return actionResponse({ success: true, mode: 'data', campaignId: restoredCamp?.id });
     } catch (e: any) { return actionResponse(null, e.message); }
@@ -1668,9 +1692,6 @@ export async function saveServiceApiKeyAction(slot: string, apiKey: string) {
             return actionResponse(null, "Formato chiave API Gemini non valido (controlla lunghezza, spazi o valori segnaposto).");
         }
         setAppSetting(`api_key_override_${normalizedSlot}`, cleanKey);
-        if (normalizedSlot === 'GLOBAL') {
-            setAppSetting('gemini_api_key', cleanKey);
-        }
         return actionResponse({
             success: true,
             slot: normalizedSlot,
@@ -1706,10 +1727,14 @@ export async function restoreEnvApiKeyAction(slot: string) {
     'use server';
     try {
         const normalizedSlot = normalizeSlotId(slot);
-        db.prepare("DELETE FROM AppSetting WHERE key = ?").run(`api_key_override_${normalizedSlot}`);
+        if (normalizedSlot === 'GLOBAL') {
+            db.prepare("DELETE FROM AppSetting WHERE key IN ('api_key_override_GLOBAL', 'gemini_api_key')").run();
+        } else {
+            db.prepare("DELETE FROM AppSetting WHERE key = ?").run(`api_key_override_${normalizedSlot}`);
+        }
         return actionResponse({ success: true, slot: normalizedSlot });
     } catch (e: any) {
-        return actionResponse(null, e?.message || "Impossibile ripristinare la chiave .env.");
+        return actionResponse(null, e?.message || "Impossibile ripristinare la chiave da environment / YAML.");
     }
 }
 

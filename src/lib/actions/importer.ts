@@ -79,8 +79,8 @@ export async function parsePdfAction(base64Data: string, mimeType: string = 'app
     if (isImage) {
         try {
             const textResult = await runAiWithRetry(async () => {
-                const genAi = getGenAI();
-                const model = getActiveFlashModel();
+                const genAi = getGenAI('EXTRACTION');
+                const model = getActiveFlashModel('EXTRACTION');
                 const response = await safeGenerateContent(genAi, {
                     model,
                     contents: [
@@ -118,8 +118,8 @@ export async function parsePdfAction(base64Data: string, mimeType: string = 'app
         }
         try {
             const pdfTextResult = await runAiWithRetry(async () => {
-                const genAi = getGenAI();
-                const model = getActiveFlashModel();
+                const genAi = getGenAI('EXTRACTION');
+                const model = getActiveFlashModel('EXTRACTION');
                 const response = await safeGenerateContent(genAi, {
                     model,
                     contents: [

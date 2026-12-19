@@ -59,6 +59,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { PlayerPermissionsMatrix } from './player-permissions-matrix';
 import { LiveTableHostPanel } from './live-table-host-panel';
+import { DockerComposeBackupCard } from './docker-compose-backup-card';
 import { Icons } from './icons';
 import {
   SIDEBAR_ICON_SETTING_KEY,
@@ -834,6 +835,9 @@ export function SystemPanel({
               </AlertDialog>
             </CardContent>
           </Card>
+
+          {/* Riga 4: Recupero Docker Compose YAML (sempre disponibile anche offline su Android) */}
+          <DockerComposeBackupCard />
         </TabsContent>
 
         {/* TAB 2: IA & Chiavi API (Globale + 6 Sezioni + Quote + Modelli) */}

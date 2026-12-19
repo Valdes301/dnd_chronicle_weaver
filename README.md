@@ -29,7 +29,7 @@
 
 | Piattaforma | Storage & Assets | Motore AI Gemini | Ideale per |
 | :--- | :--- | :--- | :--- |
-| **Server Docker / NAS / PC** | SQLite server-side (`better-sqlite3`) + cartella persistente `/app/data` | Variabile d'ambiente server `GEMINI_API_KEY` | Chi vuole ospitare la campagna su PC, Raspberry Pi, Unraid o Cloud tramite browser |
+| **Server Docker / NAS / PC** | SQLite server-side (`better-sqlite3`) + cartella persistente `/app/data` | Variabile d'ambiente server `GEMINI_API_KEY_MASTER` | Chi vuole ospitare la campagna su PC, Raspberry Pi, Unraid o Cloud tramite browser |
 | **PWA Installabile** | Collegata al server del Master | Lato Server o Locale | Tablet, iPad, PC Windows/macOS installata da browser |
 | **App Android Nativa (APK)** | SQLite nativo su telefono + filesystem locale Capacitor | **BYOK (Bring Your Own Key)** salvata nello storage sicuro locale del telefono | Totale autonomia del Master e dei Giocatori anche **100% offline** |
 
@@ -141,7 +141,55 @@ Nella scheda **Dispositivi Connessi**, il Master vede in tempo reale ogni telefo
 npm install
 npm run dev
 ```
-L'applicazione sarà raggiungibile su `http://localhost:3000`. Puoi creare storie e gestire l'intera campagna manualmente fin da subito; se vuoi abilitare le funzioni AI lato server, imposta `GEMINI_API_KEY` nel file `.env` oppure configura una o più chiavi direttamente dall'app in **Sistema → IA & Chiavi API** (seguendo la guida guidata all'avvio).
+L'applicazione sarà raggiungibile su `http://localhost:3000`. Puoi creare storie e gestire l'intera campagna manualmente fin da subito; se vuoi abilitare le funzioni AI lato server, imposta `GEMINI_API_KEY_MASTER` nel file `.env` oppure nell'environment del container, oppure configura una o più chiavi direttamente dall'app in **Sistema → IA & Chiavi API** (seguendo la guida guidata all'avvio).
+
+### Docker Compose (Installazione & Aggiornamento da Docker Hub)
+Salva questo contenuto come `docker-compose.yml` nella cartella del server (lo trovi sempre anche nell'app in **Sistema → Generale & Backup**):
+
+```yaml
+version: '3.8'
+
+services:
+  tessitore-di-cronache:
+    image: homenas301/dnd-chronicle-weaver:latest
+    container_name: tessitore-di-cronache
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - HOSTNAME=0.0.0.0
+      - DATABASE_URL=file:/app/data/dev.db
+      # Chiave globale di base (usata da tutte le sezioni senza chiave dedicata)
+      - GEMINI_API_KEY_MASTER=INSERISCI_LA_TUA_CHIAVE_GEMINI
+      # Chiavi dedicate opzionali per singola sezione (lascia vuote o rimuovi se usi solo MASTER)
+      - GEMINI_API_KEY_STORY=
+      - GEMINI_API_KEY_SUMMARY=
+      - GEMINI_API_KEY_WORLD=
+      - GEMINI_API_KEY_SHOPS=
+      - GEMINI_API_KEY_EXTRACTION=
+      - GEMINI_API_KEY_IMPORT=
+    volumes:
+      # Persistenza del database SQLite e degli asset/upload
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://127.0.0.1:3000/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+```
+
+Per installare o aggiornare il container:
+```bash
+docker compose pull && docker compose up -d
+```
 
 ### Build Docker Standalone
 ```bash

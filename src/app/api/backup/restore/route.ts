@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import db, { ensureSystemCampaignRow } from '@/lib/db';
+import db, { ensureEquipmentSchema, ensureSystemCampaignRow } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -117,10 +117,24 @@ export async function POST(req: NextRequest) {
           existingLowerToReal.set(t.toLowerCase(), t);
         }
 
+        const preservedKeyNames = new Set<string>();
+        if (existingTables.includes('AppSetting')) {
+          const existingKeys = db
+            .prepare(`SELECT key FROM "AppSetting" WHERE key = 'gemini_api_key' OR key LIKE 'api_key_override_%'`)
+            .all() as { key: string }[];
+          for (const k of existingKeys) {
+            preservedKeyNames.add(k.key);
+          }
+        }
+
         if (clearExisting) {
           for (const table of existingTables) {
             if (table === 'sqlite_sequence' || table.startsWith('sqlite_')) continue;
-            db.prepare(`DELETE FROM "${table}"`).run();
+            if (table === 'AppSetting') {
+              db.prepare(`DELETE FROM "AppSetting" WHERE key != 'gemini_api_key' AND key NOT LIKE 'api_key_override_%'`).run();
+            } else {
+              db.prepare(`DELETE FROM "${table}"`).run();
+            }
           }
         }
 
@@ -151,6 +165,15 @@ export async function POST(req: NextRequest) {
 
           for (const row of rows) {
             if (!row || typeof row !== 'object') continue;
+            if (targetTable === 'AppSetting') {
+              const rowKey = String((row as any).key || '');
+              if (
+                (rowKey === 'gemini_api_key' || rowKey.startsWith('api_key_override_')) &&
+                preservedKeyNames.has(rowKey)
+              ) {
+                continue;
+              }
+            }
             const mappedRow: Record<string, any> = {};
 
             for (const [colName, colVal] of Object.entries(row)) {
@@ -180,6 +203,7 @@ export async function POST(req: NextRequest) {
     }
 
     ensureSystemCampaignRow();
+    ensureEquipmentSchema();
 
     const restoredCamp =
       (db

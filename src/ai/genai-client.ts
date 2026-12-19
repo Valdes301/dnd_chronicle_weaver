@@ -27,7 +27,7 @@ let activeAbortController: AbortController | null = null;
 export function normalizeSlotId(slot?: string | null): ApiKeySlotId {
   if (!slot) return 'GLOBAL';
   const upper = String(slot).trim().toUpperCase();
-  if (upper === 'GLOBAL' || upper === 'GEMINI_API_KEY') return 'GLOBAL';
+  if (upper === 'GLOBAL' || upper === 'GEMINI_API_KEY_MASTER' || upper === 'MASTER') return 'GLOBAL';
 
   for (const [serviceId, envVar] of Object.entries(AI_SERVICE_ENV_MAP)) {
     if (upper === serviceId || upper === envVar.toUpperCase()) {
@@ -68,15 +68,8 @@ export function maskServerGeminiKey(key?: string | null): string {
 
 function readEnvKeyForSlot(slot: ApiKeySlotId): string | null {
   if (slot === 'GLOBAL') {
-    const candidates = [
-      process.env.GEMINI_API_KEY,
-      process.env.GOOGLE_GENAI_API_KEY,
-      process.env.GOOGLE_API_KEY,
-    ];
-    for (const c of candidates) {
-      if (isValidGeminiKeyString(c)) return c!.trim();
-    }
-    return null;
+    const val = process.env.GEMINI_API_KEY_MASTER;
+    return isValidGeminiKeyString(val) ? val!.trim() : null;
   }
   const envVar = AI_SERVICE_ENV_MAP[slot];
   const val = process.env[envVar];

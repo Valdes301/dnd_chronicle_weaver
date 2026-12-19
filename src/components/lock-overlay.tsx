@@ -15,8 +15,7 @@ import {
   AlertCircle,
   HelpCircle,
   ChevronDown,
-  Wand2,
-  X
+  Wand2
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -227,21 +226,6 @@ export function LockOverlay({ onUnlock, onOpenPinSettings }: LockOverlayProps) {
 
       {/* Velo magico di polvere d'oro e atmosfera runica */}
       <div className="absolute inset-0 pointer-events-none opacity-25 bg-[radial-gradient(#f59e0b_1px,transparent_1px)] [background-size:28px_28px]" />
-
-      {/* Bottone X per chiudere la schermata PIN Master / uscire in caso di errore */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          setIsLocked(false);
-          if (onUnlock) onUnlock();
-        }}
-        className="absolute top-4 right-4 z-[100000] p-2 sm:p-2.5 rounded-full bg-stone-900/90 border border-amber-500/60 text-amber-300 hover:text-amber-100 hover:bg-amber-950 transition-all cursor-pointer shadow-2xl active:scale-95 focus:outline-none focus:ring-2 focus:ring-amber-400 flex items-center justify-center"
-        aria-label="Chiudi schermata PIN Master"
-        title="Chiudi schermata PIN Master"
-      >
-        <X className="w-5 h-5" />
-      </button>
 
       <AnimatePresence mode="wait">
         {viewState === 'seal' ? (
@@ -459,7 +443,7 @@ export function LockOverlay({ onUnlock, onOpenPinSettings }: LockOverlayProps) {
               
               <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-stone-900/80 border border-amber-500/40 text-amber-300 text-xs sm:text-sm font-serif shadow-lg group-hover:bg-amber-950/60 group-hover:border-amber-400 transition-all duration-300">
                 <Sparkles className="w-3.5 h-3.5 text-amber-400 animate-spin" style={{ animationDuration: '6s' }} />
-                <span>Tocca il Sigillo per Inserire il Codice</span>
+                <span>Tocca il Sigillo per Inserire il PIN di 4 cifre</span>
               </div>
             </div>
           </motion.div>
@@ -529,7 +513,7 @@ export function LockOverlay({ onUnlock, onOpenPinSettings }: LockOverlayProps) {
             <p className="text-[10px] sm:text-xs text-amber-400/80 font-serif italic mt-0.5 max-w-xs mb-2 sm:mb-4">
               {usePasswordRecovery 
                 ? 'Inserisci la tua Password per spezzare il sigillo di protezione.' 
-                : 'Digita il PIN a 4 cifre per accedere agli appunti e ai segreti.'}
+                : 'Digita il PIN di 4 cifre per accedere agli appunti e ai segreti.'}
             </p>
 
             {/* Modalità 1: Tastierino PIN Touch & Fisico */}

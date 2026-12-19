@@ -443,11 +443,41 @@ function ensureColumn(tableName: string, columnName: string, columnDef: string) 
   } catch {}
 }
 
+export function ensureEquipmentSchema() {
+  // Colonne MagicItem (compatibilità con DB creati da versioni/backup precedenti)
+  ensureColumn('MagicItem', 'type', 'TEXT');
+  ensureColumn('MagicItem', 'rarity', 'TEXT');
+  ensureColumn('MagicItem', 'attunement', 'TEXT');
+  ensureColumn('MagicItem', 'description', 'TEXT');
+  ensureColumn('MagicItem', 'cost', 'TEXT');
+  ensureColumn('MagicItem', 'damage', 'TEXT');
+  ensureColumn('MagicItem', 'weight', 'TEXT');
+  ensureColumn('MagicItem', 'mastery', 'TEXT');
+  ensureColumn('MagicItem', 'techType', 'TEXT');
+  ensureColumn('MagicItem', 'imageUrl', 'TEXT');
+  ensureColumn('MagicItem', 'thumbnailUrl', 'TEXT');
+  ensureColumn('MagicItem', 'source', "TEXT DEFAULT 'created'");
+  ensureColumn('MagicItem', 'updatedAt', 'DATETIME');
+
+  // Colonne CharacterBackpackItem (mancavano del tutto nelle migrazioni incrementali)
+  ensureColumn('CharacterBackpackItem', 'category', "TEXT DEFAULT 'gear'");
+  ensureColumn('CharacterBackpackItem', 'rarity', 'TEXT');
+  ensureColumn('CharacterBackpackItem', 'quantity', 'INTEGER DEFAULT 1');
+  ensureColumn('CharacterBackpackItem', 'charges', 'TEXT');
+  ensureColumn('CharacterBackpackItem', 'cost', 'TEXT');
+  ensureColumn('CharacterBackpackItem', 'damage', 'TEXT');
+  ensureColumn('CharacterBackpackItem', 'properties', 'TEXT');
+  ensureColumn('CharacterBackpackItem', 'weight', 'TEXT');
+  ensureColumn('CharacterBackpackItem', 'mastery', 'TEXT');
+  ensureColumn('CharacterBackpackItem', 'description', 'TEXT');
+  ensureColumn('CharacterBackpackItem', 'imageUrl', 'TEXT');
+  ensureColumn('CharacterBackpackItem', 'isEquipped', 'INTEGER DEFAULT 0');
+  ensureColumn('CharacterBackpackItem', 'slot', 'TEXT');
+  ensureColumn('CharacterBackpackItem', 'source', "TEXT DEFAULT 'player_added'");
+}
+
 // Migrazioni incrementali sicure per database esistenti
-ensureColumn('MagicItem', 'weight', 'TEXT');
-ensureColumn('MagicItem', 'mastery', 'TEXT');
-ensureColumn('MagicItem', 'thumbnailUrl', 'TEXT');
-ensureColumn('MagicItem', 'source', "TEXT DEFAULT 'created'");
+ensureEquipmentSchema();
 ensureColumn('Monster', 'thumbnailUrl', 'TEXT');
 ensureColumn('Monster', 'source', "TEXT DEFAULT 'created'");
 ensureColumn('Monster', 'challengeRating', 'TEXT');

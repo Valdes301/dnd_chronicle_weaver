@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
-import db, { ensureSystemCampaignRow } from '@/lib/db';
+import db, { ensureEquipmentSchema, ensureSystemCampaignRow } from '@/lib/db';
 import {
   formatGeminiErrorMessage,
   getGenAI,
@@ -849,6 +849,7 @@ export async function POST(req: NextRequest) {
     }
 
     ensureSystemCampaignRow();
+    ensureEquipmentSchema();
 
     if (action === 'scan') {
       const { deterministicUpdated, createdFromSheets, updatedManualItems } = applyDeterministicBackfill(

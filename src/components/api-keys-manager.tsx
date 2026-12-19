@@ -45,7 +45,7 @@ const SOURCE_META: Record<
     className: 'text-emerald-400',
   },
   env: {
-    label: 'Rilevata da .env',
+    label: 'Rilevata da env / YAML',
     className: 'text-sky-400',
   },
   byok: {
@@ -57,7 +57,7 @@ const SOURCE_META: Record<
     className: 'text-amber-300',
   },
   disabled: {
-    label: 'Disattivata (.env)',
+    label: 'Disattivata (env / YAML)',
     className: 'text-amber-400',
   },
   missing: {
@@ -155,7 +155,7 @@ export function ApiKeysManager({ onKeysChanged }: { onKeysChanged?: () => void }
       });
       toast({
         title: slotItem.envDetected
-          ? `Chiave .env ${slotItem.slot === 'GLOBAL' ? 'Globale' : slotItem.slot} disattivata`
+          ? `Chiave env/YAML ${slotItem.slot === 'GLOBAL' ? 'Globale' : slotItem.slot} disattivata`
           : `Chiave ${slotItem.slot === 'GLOBAL' ? 'Globale' : slotItem.slot} rimossa`,
         description: slotItem.envDetected
           ? 'Puoi riattivarla o inserirne una nuova in qualsiasi momento.'
@@ -179,7 +179,7 @@ export function ApiKeysManager({ onKeysChanged }: { onKeysChanged?: () => void }
     try {
       const res = await actions.restoreEnvApiKeyAction(slot);
       if (!res?.success) {
-        throw new Error(res?.error || 'Impossibile ripristinare la chiave .env.');
+        throw new Error(res?.error || 'Impossibile ripristinare la chiave da environment / YAML.');
       }
       setTestResults((prev) => {
         const next = { ...prev };
@@ -187,15 +187,15 @@ export function ApiKeysManager({ onKeysChanged }: { onKeysChanged?: () => void }
         return next;
       });
       toast({
-        title: 'Chiave .env ripristinata',
-        description: `Lo slot ${slot} utilizza nuovamente la chiave rilevata dal file .env del server.`,
+        title: 'Chiave env / YAML ripristinata',
+        description: `Lo slot ${slot} utilizza nuovamente la chiave definita nelle variabili d'ambiente / YAML del server.`,
       });
       await loadOverview();
       onKeysChanged?.();
     } catch (err: any) {
       toast({
         variant: 'destructive',
-        title: 'Errore ripristino .env',
+        title: 'Errore ripristino env / YAML',
         description: err?.message || 'Operazione non riuscita.',
       });
     } finally {
@@ -265,7 +265,7 @@ export function ApiKeysManager({ onKeysChanged }: { onKeysChanged?: () => void }
     ? `App Nativa (${capabilities?.os?.toUpperCase() || 'MOBILE'}) · Memoria Locale Dispositivo`
     : capabilities?.target === 'pwa'
       ? 'PWA Installata · Server / Browser'
-      : 'Server Docker · File .env + Override Database';
+      : 'Server Docker · Environment / YAML + Override Database';
 
   const renderSlotCard = (slotItem: ApiKeySlotStatus, isGlobal: boolean) => {
     const typed = inputs[slotItem.slot] || '';
@@ -338,7 +338,7 @@ export function ApiKeysManager({ onKeysChanged }: { onKeysChanged?: () => void }
               </span>
               {slotItem.envDetected && slotItem.source === 'database' && slotItem.envMaskedPreview && (
                 <span className="block sm:inline sm:ml-2 text-[11px] text-sky-400/90 font-mono tabular-nums mt-0.5 sm:mt-0">
-                  (.env: {slotItem.envMaskedPreview})
+                  (env/YAML: {slotItem.envMaskedPreview})
                 </span>
               )}
             </div>
@@ -419,14 +419,14 @@ export function ApiKeysManager({ onKeysChanged }: { onKeysChanged?: () => void }
                 onClick={() => handleRestoreEnv(slotItem.slot)}
                 disabled={isBusy}
                 className="h-10 px-3 text-xs font-semibold gap-1.5 border-sky-500/40 text-sky-300 hover:bg-sky-500/10 whitespace-nowrap"
-                title="Rimuovi override o riattiva la chiave presente nel file .env del server"
+                title="Rimuovi override o riattiva la chiave definita nelle variabili d'ambiente / YAML del server"
               >
                 {isRestoring ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <RotateCcw className="h-3.5 w-3.5" />
                 )}
-                <span>Riattiva .env</span>
+                <span>Riattiva env/YAML</span>
               </Button>
             )}
 
@@ -438,7 +438,7 @@ export function ApiKeysManager({ onKeysChanged }: { onKeysChanged?: () => void }
               className="h-10 px-3 text-xs font-semibold gap-1.5 text-destructive hover:bg-destructive/15 hover:text-destructive whitespace-nowrap"
               title={
                 slotItem.source === 'env'
-                  ? 'Disattiva la chiave rilevata dal file .env'
+                  ? 'Disattiva la chiave rilevata da environment / YAML'
                   : 'Cancella la chiave salvata per questa sezione'
               }
             >

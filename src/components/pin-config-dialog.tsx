@@ -116,8 +116,8 @@ export function PinConfigDialog({ open, onOpenChange, onConfigSaved, forceSetup 
       }
     }
 
-    if (!/^\d{4,6}$/.test(pin.trim())) {
-      setErrorMsg('Il PIN deve contenere da 4 a 6 cifre numeriche (es. 1234 o 123456).');
+    if (!/^\d{4}$/.test(pin.trim())) {
+      setErrorMsg('Il PIN deve essere di 4 cifre numeriche (es. 1234).');
       return;
     }
 
@@ -204,10 +204,10 @@ export function PinConfigDialog({ open, onOpenChange, onConfigSaved, forceSetup 
             </div>
             <div className="min-w-0">
               <DialogTitle className="text-base sm:text-lg font-headline font-bold text-amber-200 truncate">
-                {configured ? 'Gestione Sigillo & Permessi' : 'Configura Blocco Schermo (PIN)'}
+                {configured ? 'Gestione Sigillo & Permessi' : 'Configura Blocco Schermo (PIN di 4 cifre)'}
               </DialogTitle>
               <DialogDescription className="text-[11px] sm:text-xs text-stone-400 line-clamp-2">
-                Proteggi i tuoi appunti del Master con un PIN e seleziona le schede visibili ai giocatori.
+                Proteggi i tuoi appunti del Master con un PIN di 4 cifre e seleziona le schede visibili ai giocatori.
               </DialogDescription>
             </div>
           </div>
@@ -217,7 +217,7 @@ export function PinConfigDialog({ open, onOpenChange, onConfigSaved, forceSetup 
           <div className="p-2.5 sm:p-3 rounded-md bg-amber-950/40 border border-amber-500/50 text-xs text-amber-200 flex items-start gap-2">
             <ShieldAlert className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
             <span>
-              <strong>Passaggio obbligatorio:</strong> imposta un PIN Master (4 cifre) e una Password di recupero prima di accedere alla campagna.
+              <strong>Passaggio obbligatorio:</strong> imposta un PIN Master di 4 cifre e una Password di recupero prima di accedere alla campagna.
             </span>
           </div>
         )}
@@ -264,7 +264,7 @@ export function PinConfigDialog({ open, onOpenChange, onConfigSaved, forceSetup 
                   <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
                   <span className="text-sm font-semibold text-emerald-300">Protezione Attiva</span>
                 </div>
-                <span className="text-xs text-stone-400">PIN a 4 cifre</span>
+                <span className="text-xs text-stone-400">PIN di 4 cifre</span>
               </div>
 
               {/* Timer di Blocco Automatico */}
@@ -376,7 +376,7 @@ export function PinConfigDialog({ open, onOpenChange, onConfigSaved, forceSetup 
               {/* Nuovo PIN */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <Label className="text-xs text-stone-300">Nuovo PIN (4 cifre):</Label>
+                  <Label className="text-xs text-stone-300">Nuovo PIN di 4 cifre:</Label>
                   <Input
                     type="password"
                     inputMode="numeric"

@@ -95,8 +95,8 @@ export function configurePinAndPass(pin: string, password: string, autoLockMinut
   const cleanPin = pin.trim();
   const cleanPass = password.trim();
 
-  if (!/^\d{4,6}$/.test(cleanPin)) {
-    return { success: false, error: 'Il PIN deve contenere da 4 a 6 cifre numeriche.' };
+  if (!/^\d{4}$/.test(cleanPin)) {
+    return { success: false, error: 'Il PIN deve essere di 4 cifre numeriche.' };
   }
   if (cleanPass.length < 3) {
     return { success: false, error: 'La Password deve contenere almeno 3 caratteri.' };

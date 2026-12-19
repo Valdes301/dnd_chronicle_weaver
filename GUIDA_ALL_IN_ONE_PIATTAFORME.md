@@ -11,7 +11,7 @@ Questa guida raccoglie l'architettura, le istruzioni operative e la checklist co
 
 | Piattaforma | Modalità | Database & File Immagini | Gestione API Key Gemini | Come si distribuisce / aggiorna |
 | :--- | :--- | :--- | :--- | :--- |
-| **Linux / Raspberry Pi / NAS** | Server Docker (`BUILD_STANDALONE=true`) | `better-sqlite3` (`data/dev.db`) + `data/assets/` su volume persistente | Variabile `.env` (`GEMINI_API_KEY`) lato server | Immagine Docker da GitHub Actions |
+| **Linux / Raspberry Pi / NAS** | Server Docker (`BUILD_STANDALONE=true`) | `better-sqlite3` (`data/dev.db`) + `data/assets/` su volume persistente | Variabile `GEMINI_API_KEY_MASTER` lato server (YAML / `.env`) | Immagine Docker da GitHub Actions |
 | **Windows** | Docker Desktop oppure Browser / PWA | Come Docker oppure installata come Web App da Edge/Chrome | Server `.env` o BYOK locale | Docker o installazione PWA dal browser |
 | **Android (Standalone)** | Capacitor (`BUILD_TARGET=mobile`, static export) | SQLite nativo Capacitor + Filesystem nativo dispositivo | **BYOK**: chiave personale salvata nello storage sicuro del telefono | `.apk` (test diretto) / `.aab` (Google Play Store) via GitHub Actions |
 | **iOS (Standalone)** | Capacitor (`BUILD_TARGET=mobile`, static export) | SQLite nativo Capacitor + Filesystem nativo (Keychain iOS) | **BYOK**: chiave personale salvata in iOS Keychain | `.ipa` via runner macOS / Xcode + Apple Developer |

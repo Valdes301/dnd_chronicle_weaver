@@ -291,10 +291,10 @@ export class GenkitAdapter {
   constructor(serviceNameOrConfig?: any, envVar?: string) {
     if (typeof serviceNameOrConfig === 'string') {
       this.serviceName = serviceNameOrConfig;
-      this.envVar = envVar || 'GEMINI_API_KEY';
+      this.envVar = envVar || 'GEMINI_API_KEY_MASTER';
     } else {
       this.serviceName = 'DEFAULT';
-      this.envVar = 'GEMINI_API_KEY';
+      this.envVar = 'GEMINI_API_KEY_MASTER';
     }
     this.options = { model: getActiveGenkitModel(this.serviceName) };
   }
