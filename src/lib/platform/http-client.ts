@@ -332,12 +332,13 @@ function detectCloudflareAccessChallenge(params: {
     } catch {}
   }
 
+  const diagSummary = `${diagParts.join(', ')}${targetHint}`;
   let message =
-    'Richiesta autenticazione Cloudflare Access (Email + Codice OTP). Premi "Autentica Cloudflare (OTP)" o configura un Service Token.';
+    `Richiesta autenticazione Cloudflare Access (Email + Codice OTP) (${diagSummary}). Premi "Autentica Cloudflare (OTP)" o configura un Service Token.`;
   if (isWafChallenge && !isCfUrl) {
-    message = `Cloudflare WAF/Bot Challenge ha bloccato la richiesta API (${diagParts.join(', ')}${targetHint}). Crea una regola WAF Skip/Allow per /api/* su Cloudflare oppure usa un Service Token.`;
+    message = `Cloudflare WAF/Bot Challenge ha bloccato la richiesta API (${diagSummary}). Crea una regola WAF Skip/Allow per /api/* su Cloudflare oppure usa un Service Token.`;
   } else if (params.sentCfCookie) {
-    message = `Cloudflare ha comunque rifiutato il cookie OTP inviato (${diagParts.join(', ')}${targetHint}). Premi "Riautentica OTP" (rigenera il cookie) oppure verifica che su Cloudflare Access non ci sia un secondo blocco/policy su /api/*.`;
+    message = `Cloudflare ha comunque rifiutato il cookie OTP inviato (${diagSummary}). Premi "Riautentica OTP" (rigenera il cookie) oppure verifica che su Cloudflare Access non ci sia un secondo blocco/policy su /api/*.`;
   }
 
   return {
@@ -641,6 +642,8 @@ export async function platformHttpJson<T = any>(
       headers: res.headers,
       rawText,
       parsedJson: parsed,
+      sentCfCookie: false,
+      usedMtls: false,
     });
     if (cfCheck.required) {
       return {
