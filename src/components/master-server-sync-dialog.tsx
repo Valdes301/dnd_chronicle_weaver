@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Progress } from '@/components/ui/progress';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -40,6 +41,7 @@ import {
   syncMasterWithServer,
   type MasterServerSyncConfig,
   type MasterServerSyncDirection,
+  type MasterServerSyncProgress,
   type MasterServerSyncResult,
 } from '@/lib/platform/mobile-sync';
 import { isCapacitorNative } from '@/lib/platform/runtime';
@@ -85,6 +87,7 @@ export function MasterServerSyncDialog() {
   // Sync Progress State
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncStepText, setSyncStepText] = useState('');
+  const [syncProgress, setSyncProgress] = useState<MasterServerSyncProgress | null>(null);
   const [syncResult, setSyncResult] = useState<MasterServerSyncResult | null>(null);
   const [lastDirection, setLastDirection] = useState<MasterServerSyncDirection>('pull');
 
@@ -487,13 +490,22 @@ export function MasterServerSyncDialog() {
     setIsSyncing(true);
     setSyncResult(null);
     setSyncStepText('Connessione al server e verifica credenziali in corso...');
+    setSyncProgress({
+      percent: 4,
+      phase: 'connecting',
+      label: 'Connessione al server in corso...',
+      detail: 'Verifica credenziali e canale attivo',
+    });
 
     try {
-      setSyncStepText('Sincronizzazione database SQLite, storie ed entità...');
       const res = await syncMasterWithServer(direction, {
         localUrl: nextConfig.localUrl,
         externalUrl: nextConfig.externalUrl,
         syncToken: nextConfig.syncToken,
+        onProgress: (p) => {
+          setSyncProgress(p);
+          setSyncStepText(p.detail ? `${p.label} — ${p.detail}` : p.label);
+        },
       });
       setSyncCfg(getMasterServerSyncConfig());
       setSyncResult(res);
@@ -523,6 +535,7 @@ export function MasterServerSyncDialog() {
     } finally {
       setIsSyncing(false);
       setSyncStepText('');
+      setSyncProgress(null);
     }
   };
 
@@ -545,14 +558,29 @@ export function MasterServerSyncDialog() {
         </DialogHeader>
 
         {isSyncing ? (
-          <div className="p-8 space-y-6 text-center">
-            <Loader2 className="h-12 w-12 animate-spin text-violet-400 mx-auto" />
-            <div className="space-y-2">
-              <h3 className="font-headline text-lg font-bold text-violet-200">Sincronizzazione in Corso...</h3>
-              <p className="text-xs text-stone-300 font-mono animate-pulse">{syncStepText}</p>
+          <div className="p-6 sm:p-8 space-y-5 text-center">
+            <Loader2 className="h-11 w-11 animate-spin text-violet-400 mx-auto" />
+            <div className="space-y-1.5">
+              <h3 className="font-headline text-lg font-bold text-violet-200">
+                {syncProgress?.label || 'Sincronizzazione in Corso...'}
+              </h3>
+              <p className="text-xs text-stone-300 font-mono truncate">
+                {syncProgress?.detail || syncStepText}
+              </p>
             </div>
-            <div className="w-full bg-stone-900 rounded-full h-2.5 overflow-hidden border border-stone-800">
-              <div className="bg-violet-500 h-2.5 rounded-full animate-pulse w-3/4" />
+            <div className="space-y-1.5 text-left">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-violet-200">
+                <span>
+                  {syncProgress?.total
+                    ? `File ${syncProgress.current ?? 0} di ${syncProgress.total}`
+                    : 'Trasferimento dati'}
+                </span>
+                <span className="font-mono text-emerald-300">{syncProgress?.percent ?? 5}%</span>
+              </div>
+              <Progress
+                value={syncProgress?.percent ?? 5}
+                className="h-3 bg-stone-900 border border-violet-500/30 [&>div]:bg-gradient-to-r [&>div]:from-violet-500 [&>div]:to-emerald-400 [&>div]:duration-300"
+              />
             </div>
           </div>
         ) : syncResult ? (

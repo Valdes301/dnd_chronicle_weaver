@@ -7,6 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Beer, Wand2, Loader2, RefreshCw, Copy, ChevronUp, ChevronDown, Globe, BookOpen, AlertCircle, CheckCircle2, Sparkles, Ghost, ShieldAlert, MessageSquare, CloudSun, Zap, Fingerprint } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import * as actions from '@/lib/platform/client-actions';
+import { queueQuickQuestSeed } from '@/lib/quick-quest-presets';
 import { useToast } from '@/hooks/use-toast';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Label } from '@/components/ui/label';
@@ -64,6 +65,23 @@ export function QuickImprovWidget({ campaignId, inline = false }: QuickImprovWid
     const handleCopy = (text: string) => {
         navigator.clipboard.writeText(text);
         toast({ title: "Testo copiato!" });
+    };
+
+    const handleCreateQuestFromRumor = (item: { text: string; focus: 'trama' | 'mondo'; isFalse: boolean }) => {
+        queueQuickQuestSeed({
+            hookText: item.text,
+            truthMode: item.isFalse ? 'false_rumor' : 'true_rumor',
+            situation: 'taverna',
+            sourceLabel: 'Taverna',
+            focus: item.focus,
+        });
+        if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('dnd-navigate-view', { detail: { view: 'quest-al-volo' } }));
+        }
+        toast({
+            title: item.isFalse ? 'Spunto inviato come diceria FALSA' : 'Spunto inviato come diceria VERA',
+            description: 'Apertura di Quest Rapida con veridicità preimpostata.',
+        });
     };
 
     return (
@@ -210,14 +228,29 @@ export function QuickImprovWidget({ campaignId, inline = false }: QuickImprovWid
                                                         className="text-sm leading-relaxed font-body text-foreground/90 italic pl-4 border-l-2 border-border/40"
                                                     />
                                                 </div>
-                                                <Button 
-                                                    variant="secondary" 
-                                                    size="sm" 
-                                                    className="w-full text-[10px] h-9 gap-2 uppercase tracking-widest font-bold transition-all hover:bg-primary hover:text-primary-foreground shadow-md" 
-                                                    onClick={() => handleCopy(item.text)}
-                                                >
-                                                    <Copy className="h-3.5 w-3.5" /> Copia Spunto
-                                                </Button>
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                    <Button 
+                                                        variant="secondary" 
+                                                        size="sm" 
+                                                        className="w-full text-[10px] h-9 gap-2 uppercase tracking-widest font-bold transition-all hover:bg-primary hover:text-primary-foreground shadow-md" 
+                                                        onClick={() => handleCopy(item.text)}
+                                                    >
+                                                        <Copy className="h-3.5 w-3.5" /> Copia Spunto
+                                                    </Button>
+                                                    <Button 
+                                                        variant="outline" 
+                                                        size="sm" 
+                                                        className={cn(
+                                                            "w-full text-[10px] h-9 gap-2 uppercase tracking-widest font-bold transition-all shadow-md",
+                                                            item.isFalse
+                                                                ? "border-rose-500/40 text-rose-300 hover:bg-rose-600 hover:text-white"
+                                                                : "border-emerald-500/40 text-emerald-300 hover:bg-emerald-600 hover:text-white"
+                                                        )}
+                                                        onClick={() => handleCreateQuestFromRumor(item)}
+                                                    >
+                                                        <Zap className="h-3.5 w-3.5" /> Crea Quest ({item.isFalse ? 'Falsa' : 'Vera'})
+                                                    </Button>
+                                                </div>
                                             </div>
                                         ))}
                                         

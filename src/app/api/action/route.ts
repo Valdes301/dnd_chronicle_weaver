@@ -3,6 +3,7 @@ import { buildCorsHeaders, handleCorsOptions } from '@/lib/sync/server-cors';
 import { extractSyncTokenFromHeaders, verifySyncToken } from '@/lib/sync/server-sync';
 
 export const dynamic = 'force-dynamic';
+export const fetchCache = 'force-no-store';
 export const maxDuration = 120;
 
 const HOST_ONLY_ACTIONS = new Set([
@@ -222,6 +223,7 @@ const ACTION_REGISTRY: Record<string, ActionLoader> = {
   deleteCombat: () => loadWorld().then((m) => m.deleteCombat),
   generateTreasureAction: () => loadWorld().then((m) => m.generateTreasureAction),
   quickImprovAction: () => loadWorld().then((m) => m.quickImprovAction),
+  generateQuickQuestAction: () => loadWorld().then((m) => m.generateQuickQuestAction),
   saveLetterPreset: () => loadWorld().then((m) => m.saveLetterPreset),
   deleteLetterPreset: () => loadWorld().then((m) => m.deleteLetterPreset),
   recordLoreVersion: () => loadWorld().then((m) => m.recordLoreVersion),
@@ -265,7 +267,18 @@ export async function OPTIONS(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const headers = buildCorsHeaders(req, 'POST, OPTIONS');
   try {
-    const body = await req.json();
+    const rawText = await req.text();
+    let body: any = {};
+    if (rawText && rawText.trim().length > 0) {
+      try {
+        body = JSON.parse(rawText);
+      } catch {
+        return NextResponse.json(
+          { ok: false, error: 'Payload JSON non valido.' },
+          { status: 400, headers }
+        );
+      }
+    }
     const actionName = typeof body?.action === 'string' ? body.action.trim() : '';
     const args = Array.isArray(body?.args) ? body.args : [];
 

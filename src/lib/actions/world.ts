@@ -17,6 +17,8 @@ import { generateNpc as generateNpcFlow } from '@/ai/flows/generate-npc';
 import { generateCombat as generateCombatFlow } from '@/ai/flows/generate-combat';
 import { generateTreasure as generateTreasureFlow } from '@/ai/flows/generate-treasure';
 import { quickImprov as quickImprovFlow } from '@/ai/flows/quick-improv';
+import { generateQuickQuest as generateQuickQuestFlow } from '@/ai/flows/generate-quick-quest';
+import type { QuickQuestInput } from '@/lib/quest-types';
 import { updateNpcIdentity as updateNpcIdentityFlow } from '@/ai/flows/update-npc-identity';
 import { deepNpcElaboration as deepNpcElaborationFlow } from '@/ai/flows/deep-npc-elaboration';
 import { extractLore } from '@/ai/flows/extract-lore';
@@ -526,6 +528,43 @@ export async function quickImprovAction(input: { campaignId: string; question: s
         return actionResponse(true, res);
     } catch (e: any) {
         return actionResponse(false, null, e?.message || "Errore Improvvisazione Rapida");
+    }
+}
+
+export async function generateQuickQuestAction(input: QuickQuestInput) {
+    try {
+        let campaignName = input.campaignName;
+        let campaignSetting = input.campaignSetting;
+        let homebrewRulesStr = input.homebrewRulesStr;
+
+        if (input.campaignId) {
+            try {
+                const camp = db.prepare("SELECT name, setting FROM Campaign WHERE id = ?").get(input.campaignId) as { name?: string; setting?: string } | undefined;
+                if (camp) {
+                    if (!campaignName && camp.name) campaignName = camp.name;
+                    if (!campaignSetting && camp.setting) campaignSetting = camp.setting;
+                }
+            } catch {}
+            if (!homebrewRulesStr) {
+                homebrewRulesStr = await getActiveHomebrewRulesString(input.campaignId);
+            }
+        }
+
+        const res = await runAiWithRetry(async (modelName) => {
+            return await generateQuickQuestFlow({
+                ...input,
+                campaignName,
+                campaignSetting,
+                homebrewRulesStr,
+                selectedModel: modelName,
+            });
+        }, undefined, 'STORY');
+
+        await logApiUsage('STORY', 'success');
+        return actionResponse(true, res);
+    } catch (e: any) {
+        await logApiUsage('STORY', 'error');
+        return actionResponse(false, null, e?.message || "Errore generazione Quest Rapida");
     }
 }
 

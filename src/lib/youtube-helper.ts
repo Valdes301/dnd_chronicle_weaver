@@ -24,7 +24,7 @@ export async function fetchYouTubeDetails(url: string): Promise<YouTubeInfo> {
   try {
     // Utilizza l'endpoint oEmbed di YouTube (pubblico, supportato da Google senza API key)
     const oembedUrl = `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`;
-    const res = await fetch(oembedUrl, { next: { revalidate: 3600 } });
+    const res = await fetch(oembedUrl, { cache: 'no-store' });
     
     if (res.ok) {
       const data = await res.json();

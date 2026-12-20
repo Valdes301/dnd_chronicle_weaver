@@ -42,7 +42,9 @@ import {
   Package,
   Radio,
   QrCode,
-  FileText
+  FileText,
+  Zap,
+  ChevronDown,
 } from 'lucide-react';
 import { SidebarTriggerIcon } from './sidebar-trigger-icon';
 import { cn } from "@/lib/utils";
@@ -74,45 +76,86 @@ type SidebarNavProps = {
   dbSettings?: Record<string, string>;
 };
 
-const navItems = [
-  { id: 'bacheca', label: 'Bacheca del Gruppo', icon: Shield },
-  { id: 'storia', label: 'Storia & Cronache', icon: ScrollText },
-  { id: 'quest-creator', label: 'Crea Nuova Quest', icon: Compass },
-  { id: 'oracolo-ai', label: 'Oracolo', icon: BrainCircuit },
-  { id: 'party-xp', label: 'Assegna PX Party', icon: Trophy },
-  { id: 'lore', label: 'Lore & Ambientazione', icon: BookMarked },
-  { id: 'scheda-pg', label: 'Scheda PG', icon: FileText },
-  { id: 'personaggi', label: 'Personaggi Giocanti', icon: Users },
-  { id: 'riepilogo-png', label: 'Anagrafe dei PNG', icon: UserCircle },
+type SidebarMenuEntry = {
+  id: string;
+  label: string;
+  icon: any;
+};
+
+type SidebarSectionGroup = {
+  id: string;
+  label: string;
+  items: SidebarMenuEntry[];
+};
+
+const SIDEBAR_GROUPS: SidebarSectionGroup[] = [
+  {
+    id: 'campagna',
+    label: 'Campagna',
+    items: [
+      { id: 'bacheca', label: 'Bacheca del Gruppo', icon: Shield },
+      { id: 'storia', label: 'Storia & Cronache', icon: ScrollText },
+      { id: 'lore', label: 'Lore & Ambientazione', icon: BookMarked },
+      { id: 'personaggi', label: 'Personaggi Giocanti', icon: Users },
+      { id: 'scheda-pg', label: 'Scheda PG', icon: FileText },
+      { id: 'riepilogo-png', label: 'Archivio PNG', icon: UserCircle },
+      { id: 'party-xp', label: 'Assegna PX Party', icon: Trophy },
+    ],
+  },
+  {
+    id: 'tavolo',
+    label: 'In Sessione',
+    items: [
+      { id: 'taverna', label: 'Taverna', icon: Beer },
+      { id: 'quest-al-volo', label: 'Quest Rapida', icon: Zap },
+      { id: 'oracolo-ai', label: 'Oracolo', icon: BrainCircuit },
+      { id: 'combattimenti', label: 'Arena del Destino', icon: Sword },
+      { id: 'mappe', label: 'Mappe', icon: Map },
+    ],
+  },
+  {
+    id: 'creazione',
+    label: 'Creazione & Generatori',
+    items: [
+      { id: 'quest-creator', label: 'Crea Nuova Quest', icon: Compass },
+      { id: 'anagrafe', label: 'Generatore PNG', icon: UserCircle },
+      { id: 'architetto', label: 'Architetto di Mondi', icon: MapPin },
+      { id: 'botteghe', label: 'Botteghe ed Empori', icon: Store },
+      { id: 'tesori', label: 'Generatore di Tesori', icon: Sparkles },
+      { id: 'lettere', label: 'Ordini e Lettere', icon: Mail },
+    ],
+  },
+  {
+    id: 'compendio',
+    label: 'Compendio',
+    items: [
+      { id: 'manuale', label: 'Manuale di Gioco', icon: BookOpen },
+      { id: 'magie', label: 'Incantesimi', icon: Wand },
+      { id: 'abilità', label: 'Abilità', icon: BrainCircuit },
+      { id: 'bestiario', label: 'Bestiario', icon: Skull },
+      { id: 'equipaggiamento', label: 'Armeria', icon: Sword },
+      { id: 'oggetti', label: 'Oggetti', icon: Package },
+      { id: 'zaino', label: 'Zaino & Equipaggiamento', icon: Package },
+    ],
+  },
+  {
+    id: 'carte-import',
+    label: 'Carte & Importazione',
+    items: [
+      { id: 'manuale-importa', label: 'Importazione Intelligente', icon: Sparkles },
+      { id: 'layout-sperimentale', label: 'Genera Carte Complete', icon: LayoutGrid },
+      { id: 'crea-carte', label: 'Crea Carte (Multiplo)', icon: Hammer },
+      { id: 'personalizza', label: 'Personalizza Sfondo', icon: Palette },
+    ],
+  },
 ];
 
-const creativeItems = [
-  { id: 'architetto', label: 'Architetto di Mondi', icon: MapPin },
-  { id: 'combattimenti', label: 'Arena del Destino', icon: Sword },
-  { id: 'botteghe', label: 'Botteghe ed Empori', icon: Store },
-  { id: 'anagrafe', label: 'Emporio dei Volti (PNG)', icon: UserCircle },
-  { id: 'tesori', label: 'Generatore di Tesori', icon: Sparkles },
-  { id: 'mappe', label: 'Mappe', icon: Map },
-  { id: 'lettere', label: 'Ordini e Lettere', icon: Mail },
-  { id: 'taverna', label: 'Taverna', icon: Beer },
-].sort((a, b) => a.label.localeCompare(b.label));
+const SIDEBAR_ITEM_LABELS: Record<string, string> = Object.fromEntries([
+  ...SIDEBAR_GROUPS.flatMap((g) => g.items.map((item) => [item.id, item.label])),
+  ['sistema', 'Sistema'],
+]);
 
-const handbookItems = [
-    { id: 'manuale', label: 'Manuale di Gioco', icon: BookOpen },
-    { id: 'manuale-importa', label: 'Importazione Intelligente', icon: Sparkles },
-    { id: 'abilità', label: 'Abilità', icon: BrainCircuit },
-    { id: 'zaino', label: 'Zaino & Equipaggiamento', icon: Package },
-    { id: 'equipaggiamento', label: 'Armeria', icon: Sword },
-    { id: 'oggetti', label: 'Oggetti', icon: Package },
-    { id: 'bestiario', label: 'Bestiario', icon: Skull },
-    { id: 'magie', label: 'Incantesimi', icon: Wand },
-];
-
-const supportItems = [
-  { id: 'layout-sperimentale', label: 'Genera Carte Complete', icon: LayoutGrid },
-  { id: 'crea-carte', label: 'Crea Carte (Multiplo)', icon: Hammer },
-  { id: 'personalizza', label: 'Personalizza Sfondo', icon: Palette },
-];
+const COLLAPSED_GROUPS_KEY = 'dnd_sidebar_collapsed_groups_v1';
 
 export const SidebarNav = memo(function SidebarNav({ activeView, onViewChange, onNewCampaign, onBackup, onOpenPinConfig, dbSettings }: SidebarNavProps) {
   const { isMobile, setOpenMobile, toggleSidebar, open, setOpen, openMobile } = useSidebar();
@@ -153,7 +196,45 @@ export const SidebarNav = memo(function SidebarNav({ activeView, onViewChange, o
   const [blockedBehavior, setBlockedBehaviorState] = useState<BlockedBehavior>(initialBehavior);
   const [promptView, setPromptView] = useState<string | null>(null);
   const [isExitPlayerPromptOpen, setIsExitPlayerPromptOpen] = useState<boolean>(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const { toast } = useToast();
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const raw = localStorage.getItem(COLLAPSED_GROUPS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          setCollapsedGroups(parsed);
+        }
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    if (!activeView) return;
+    const ownerGroup = SIDEBAR_GROUPS.find((g) => g.items.some((item) => item.id === activeView));
+    if (!ownerGroup) return;
+    setCollapsedGroups((prev) => {
+      if (!prev[ownerGroup.id]) return prev;
+      const next = { ...prev, [ownerGroup.id]: false };
+      try {
+        localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, [activeView]);
+
+  const toggleGroupCollapsed = (groupId: string) => {
+    setCollapsedGroups((prev) => {
+      const next = { ...prev, [groupId]: !prev[groupId] };
+      try {
+        localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
 
   const fallbackBlockedViews = Array.isArray(DEFAULT_BLOCKED_VIEWS) ? DEFAULT_BLOCKED_VIEWS : [];
   const activePlayerMode = isClient ? playerMode : true;
@@ -353,10 +434,7 @@ export const SidebarNav = memo(function SidebarNav({ activeView, onViewChange, o
     const isBlocked = isItemBlocked(id);
     return !(isBlocked && activeBlockedBehavior === 'hide');
   };
-  const hasVisibleNavItems = navItems.some(i => isItemVisible(i.id));
-  const hasVisibleCreativeItems = creativeItems.some(i => isItemVisible(i.id));
-  const hasVisibleHandbookItems = handbookItems.some(i => isItemVisible(i.id));
-  const hasVisibleSupportItems = supportItems.some(i => isItemVisible(i.id));
+  const visibleGroups = SIDEBAR_GROUPS.filter((g) => g.items.some((i) => isItemVisible(i.id)));
   
   return (
     <>
@@ -409,40 +487,52 @@ export const SidebarNav = memo(function SidebarNav({ activeView, onViewChange, o
           </SidebarMenu>
         </SidebarHeader>
         <SidebarContent>
-          {hasVisibleNavItems && (
-            <SidebarGroup>
-                <SidebarGroupLabel>Campagna</SidebarGroupLabel>
-                <SidebarMenu>
-                    {navItems.map(renderMenuItem)}
-                </SidebarMenu>
-            </SidebarGroup>
-          )}
-          {hasVisibleCreativeItems && (
-            <SidebarGroup>
-                <SidebarGroupLabel>Strumenti Creativi</SidebarGroupLabel>
-                <SidebarMenu>
-                    {creativeItems.map(renderMenuItem)}
-                </SidebarMenu>
-            </SidebarGroup>
-          )}
-          {hasVisibleHandbookItems && (
-            <SidebarGroup>
-                <SidebarGroupLabel>Manuali & Risorse</SidebarGroupLabel>
-                <SidebarMenu>
-                    {handbookItems.map(renderMenuItem)}
-                </SidebarMenu>
-            </SidebarGroup>
-          )}
-          {hasVisibleSupportItems && (
-            <SidebarGroup>
-                <SidebarGroupLabel>Supporto</SidebarGroupLabel>
-                <SidebarMenu>
-                    {supportItems.map(renderMenuItem)}
-                </SidebarMenu>
-            </SidebarGroup>
-          )}
-          <SidebarGroup>
-              <SidebarGroupLabel>{activePlayerMode ? "Tavolo Live" : "Sistema"}</SidebarGroupLabel>
+          {visibleGroups.map((group) => {
+            const isCollapsed = Boolean(collapsedGroups[group.id]);
+            return (
+              <SidebarGroup key={group.id} className="py-1">
+                <SidebarGroupLabel asChild>
+                  <button
+                    type="button"
+                    onClick={() => toggleGroupCollapsed(group.id)}
+                    aria-expanded={!isCollapsed}
+                    className="w-full flex items-center justify-between text-left cursor-pointer hover:text-foreground transition-colors"
+                  >
+                    <span className="truncate">{group.label}</span>
+                    <ChevronDown
+                      className={cn(
+                        'size-3.5 shrink-0 opacity-70 transition-transform duration-150',
+                        isCollapsed && '-rotate-90'
+                      )}
+                    />
+                  </button>
+                </SidebarGroupLabel>
+                {!isCollapsed && (
+                  <SidebarMenu>
+                    {group.items.map(renderMenuItem)}
+                  </SidebarMenu>
+                )}
+              </SidebarGroup>
+            );
+          })}
+          <SidebarGroup className="py-1">
+              <SidebarGroupLabel asChild>
+                <button
+                  type="button"
+                  onClick={() => toggleGroupCollapsed('tavolo-live')}
+                  aria-expanded={!collapsedGroups['tavolo-live']}
+                  className="w-full flex items-center justify-between text-left cursor-pointer hover:text-foreground transition-colors"
+                >
+                  <span className="truncate">Tavolo Live</span>
+                  <ChevronDown
+                    className={cn(
+                      'size-3.5 shrink-0 opacity-70 transition-transform duration-150',
+                      collapsedGroups['tavolo-live'] && '-rotate-90'
+                    )}
+                  />
+                </button>
+              </SidebarGroupLabel>
+              {!collapsedGroups['tavolo-live'] && (
               <SidebarMenu>
                   <SidebarMenuItem>
                       <SidebarMenuButton
@@ -503,28 +593,34 @@ export const SidebarNav = memo(function SidebarNav({ activeView, onViewChange, o
                       </SidebarMenuButton>
                     </SidebarMenuItem>
                   )}
-                  {!activePlayerMode && (
-                    <SidebarMenuItem>
-                        <SidebarMenuButton 
-                            onClick={() => {
-                              if (isPinConfigured()) {
-                                setPromptView('sistema');
-                              } else {
-                                handleViewChange('sistema');
-                              }
-                            }}
-                            isActive={activeView === 'sistema'} 
-                            tooltip={isClient && hasPin ? "Sistema (🔒 Protetto da PIN)" : "Pannello Sistema"}
-                            className="hover:text-amber-300 font-medium"
-                        >
-                          <Settings className="w-4 h-4 text-amber-400" />
-                          <span>Sistema</span>
-                          {isClient && hasPin && <Lock className="w-3.5 h-3.5 text-amber-500 ml-auto" />}
-                        </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  )}
               </SidebarMenu>
+              )}
           </SidebarGroup>
+          {!activePlayerMode && (
+            <SidebarGroup className="py-1">
+              <SidebarGroupLabel>Sistema</SidebarGroupLabel>
+              <SidebarMenu>
+                <SidebarMenuItem>
+                  <SidebarMenuButton 
+                    onClick={() => {
+                      if (isPinConfigured()) {
+                        setPromptView('sistema');
+                      } else {
+                        handleViewChange('sistema');
+                      }
+                    }}
+                    isActive={activeView === 'sistema'} 
+                    tooltip={isClient && hasPin ? "Sistema (🔒 Protetto da PIN)" : "Pannello Sistema"}
+                    className="hover:text-amber-300 font-medium"
+                  >
+                    <Settings className="w-4 h-4 text-amber-400" />
+                    <span>Sistema</span>
+                    {isClient && hasPin && <Lock className="w-3.5 h-3.5 text-amber-500 ml-auto" />}
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              </SidebarMenu>
+            </SidebarGroup>
+          )}
         </SidebarContent>
         <SidebarFooter />
 
@@ -534,7 +630,7 @@ export const SidebarNav = memo(function SidebarNav({ activeView, onViewChange, o
             open={Boolean(promptView)}
             onOpenChange={(open) => !open && setPromptView(null)}
             title="Sezione Protetta dal Dungeon Master"
-            description={`Inserisci il PIN per accedere alla scheda "${promptView === 'sistema' ? 'Sistema' : promptView}".`}
+            description={`Inserisci il PIN per accedere alla scheda "${SIDEBAR_ITEM_LABELS[promptView] || promptView}".`}
             onSuccess={() => {
               const target = promptView;
               setPromptView(null);

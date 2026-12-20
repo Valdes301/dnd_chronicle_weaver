@@ -107,3 +107,71 @@ export const GenerateNextSessionOutputSchema = z.object({
 });
 
 export type GenerateNextSessionOutput = z.infer<typeof GenerateNextSessionOutputSchema>;
+
+export const QuickQuestTruthModeSchema = z.enum(['normal', 'true_rumor', 'false_rumor']);
+export type QuickQuestTruthMode = z.infer<typeof QuickQuestTruthModeSchema>;
+
+export const QuickQuestDurationSchema = z.enum(['lampo', 'mini', 'sessione']);
+export type QuickQuestDuration = z.infer<typeof QuickQuestDurationSchema>;
+
+export const QuickQuestToneSchema = z.enum([
+  'misto',
+  'mistero',
+  'azione',
+  'sopravvivenza',
+  'intrigo',
+  'horror',
+]);
+export type QuickQuestTone = z.infer<typeof QuickQuestToneSchema>;
+
+export const QuickQuestInputSchema = z.object({
+  campaignId: z.string().optional(),
+  campaignName: z.string().optional(),
+  campaignSetting: z.string().optional(),
+  situation: z.string().min(1),
+  customSituation: z.string().optional(),
+  hookText: z.string().optional(),
+  truthMode: QuickQuestTruthModeSchema.optional().default('normal'),
+  partyLevel: z.number().int().min(1).max(20).optional().default(3),
+  partySize: z.number().int().min(1).max(10).optional().default(4),
+  duration: QuickQuestDurationSchema.optional().default('mini'),
+  tone: QuickQuestToneSchema.optional().default('misto'),
+  includeCombat: z.boolean().optional().default(true),
+  homebrewRulesStr: z.string().optional(),
+  selectedModel: z.string().optional(),
+});
+export type QuickQuestInput = z.infer<typeof QuickQuestInputSchema>;
+
+export const QuickQuestSceneSchema = z.object({
+  title: z.string(),
+  summary: z.string(),
+  choices: z.array(z.string()).optional().default([]),
+  skillCheck: z.string().optional().default(''),
+  twist: z.string().optional().default(''),
+});
+
+export const QuickQuestOutputSchema = z.object({
+  title: z.string(),
+  situationLabel: z.string().optional().default(''),
+  readAloudHook: z.string(),
+  dmTruth: z.string(),
+  rumorResolutionNote: z.string().optional().default(''),
+  npc: z.object({
+    name: z.string(),
+    role: z.string(),
+    trait: z.string(),
+    secret: z.string(),
+  }),
+  scenes: z.array(QuickQuestSceneSchema).default([]),
+  encounter: z.object({
+    title: z.string(),
+    threat: z.string(),
+    tactics: z.string(),
+    escapeOption: z.string().optional().default(''),
+    xpEstimate: z.number().optional().default(0),
+  }),
+  rewards: z.array(z.string()).default([]),
+  nextHook: z.string().optional().default(''),
+});
+export type QuickQuestOutput = z.infer<typeof QuickQuestOutputSchema>;
+

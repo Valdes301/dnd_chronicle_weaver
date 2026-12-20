@@ -172,6 +172,7 @@ export async function saveCombat(...args: Parameters<typeof worldActions.saveCom
 export async function deleteCombat(...args: Parameters<typeof worldActions.deleteCombat>) { return worldActions.deleteCombat(...args); }
 export async function generateTreasureAction(...args: Parameters<typeof worldActions.generateTreasureAction>) { return worldActions.generateTreasureAction(...args); }
 export async function quickImprovAction(...args: Parameters<typeof worldActions.quickImprovAction>) { return worldActions.quickImprovAction(...args); }
+export async function generateQuickQuestAction(...args: Parameters<typeof worldActions.generateQuickQuestAction>) { return worldActions.generateQuickQuestAction(...args); }
 export async function saveLetterPreset(...args: Parameters<typeof worldActions.saveLetterPreset>) { return worldActions.saveLetterPreset(...args); }
 export async function deleteLetterPreset(...args: Parameters<typeof worldActions.deleteLetterPreset>) { return worldActions.deleteLetterPreset(...args); }
 export async function recordLoreVersion(...args: Parameters<typeof worldActions.recordLoreVersion>) { return worldActions.recordLoreVersion(...args); }

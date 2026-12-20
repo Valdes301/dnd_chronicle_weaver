@@ -26,6 +26,7 @@ import type {
 } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
+export const fetchCache = 'force-no-store';
 
 const INLINE_IMAGE_OFFLOAD_THRESHOLD = 16384;
 

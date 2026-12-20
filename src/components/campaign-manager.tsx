@@ -112,7 +112,8 @@ import {
     FileText,
     ScrollText,
     ChevronRight,
-    X
+    X,
+    Zap
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -286,6 +287,10 @@ const GranularQuestCreator = dynamic(
   () => retryChunkImport(() => import('./dnd/granular-quest-creator').then((m) => m.GranularQuestCreator)),
   { loading: () => <SectionDynamicFallback />, ssr: false }
 );
+const QuickQuestGenerator = dynamic(
+  () => retryChunkImport(() => import('./quick-quest-generator').then((m) => m.QuickQuestGenerator)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
 const PartyXpManager = dynamic(
   () => retryChunkImport(() => import('./dnd/party-xp-manager').then((m) => m.PartyXpManager)),
   { loading: () => <SectionDynamicFallback />, ssr: false }
@@ -328,6 +333,7 @@ type CampaignManagerProps = {
 const VIEW_METADATA: Record<string, { title: string, desc: string, icon: any }> = {
     'storia': { title: 'Storia & Cronache', desc: 'Cronache & Trama del DM.', icon: ScrollText },
     'quest-creator': { title: 'Crea Nuova Quest (Granulare)', desc: 'Generatore avanzato per storie, PG, PNG e agganci.', icon: Compass },
+    'quest-al-volo': { title: 'Quest Rapida', desc: 'Generatore rapido per città, villaggi, viaggi e dicerie.', icon: Zap },
     'oracolo-ai': { title: 'Oracolo', desc: 'Chiedi consigli sulle regole, storia dei Forgotten Realms e pianifica le tue quest.', icon: BrainCircuit },
     'party-xp': { title: 'Assegnazione PX Party', desc: 'Calcolo e distribuzione ufficiale dei Punti Esperienza.', icon: Trophy },
     'lore': { title: 'Lore & Ambientazione', desc: 'Dossier canonici, fazioni, città e cronologie.', icon: BookMarked },
@@ -663,6 +669,16 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
                 reloadCampaignData();
               }}
               onPcsUpdated={() => {
+                reloadCampaignData();
+              }}
+            />
+          );
+        case 'quest-al-volo':
+          return (
+            <QuickQuestGenerator
+              campaign={activeCampaign}
+              sessions={sessions}
+              onQuestSaved={() => {
                 reloadCampaignData();
               }}
             />

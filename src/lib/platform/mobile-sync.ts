@@ -26,6 +26,23 @@ export interface MasterServerSyncConfig {
   lastSummary?: string;
 }
 
+export interface MasterServerSyncProgress {
+  percent: number;
+  phase:
+    | 'connecting'
+    | 'status'
+    | 'uploading_assets'
+    | 'pushing_db'
+    | 'pulling_db'
+    | 'downloading_assets'
+    | 'saving_db'
+    | 'done';
+  label: string;
+  detail?: string;
+  current?: number;
+  total?: number;
+}
+
 export interface MasterServerSyncResult {
   success: boolean;
   direction: MasterServerSyncDirection;
@@ -420,11 +437,21 @@ export async function syncMasterWithServer(
     externalUrl?: string;
     syncToken?: string;
     silent?: boolean;
+    onProgress?: (progress: MasterServerSyncProgress) => void;
   }
 ): Promise<MasterServerSyncResult> {
   if (activeSyncPromise) {
     return activeSyncPromise;
   }
+
+  const reportProgress = (p: MasterServerSyncProgress) => {
+    try {
+      overrideConfig?.onProgress?.({
+        ...p,
+        percent: Math.max(0, Math.min(100, Math.round(p.percent))),
+      });
+    } catch {}
+  };
 
   activeSyncPromise = (async () => {
     const saved = getMasterServerSyncConfig();
@@ -445,6 +472,13 @@ export async function syncMasterWithServer(
         error: 'Configurazione Server Sync mancante.',
       };
     }
+
+    reportProgress({
+      percent: 5,
+      phase: 'connecting',
+      label: 'Connessione al server in corso...',
+      detail: 'Verifica canale attivo (LAN o Proxy HTTPS)',
+    });
 
     const endpoint = await resolveDualServerEndpoint(
       { localUrl, externalUrl, serverUrl: fallbackUrl },
@@ -514,6 +548,13 @@ export async function syncMasterWithServer(
         statusData = statusRes.data;
       }
 
+      reportProgress({
+        percent: 12,
+        phase: 'status',
+        label: 'Lettura inventario dati e immagini...',
+        detail: endpoint.activeEndpoint === 'local' ? 'Connesso via LAN Locale' : 'Connesso via Proxy (HTTPS)',
+      });
+
       serverAssetsManifest = Array.isArray(statusData.assets) ? statusData.assets : [];
       const localAssets = await mobileGetAssetManifest();
       const serverAssetNamesLower = new Set(serverAssetsManifest.map((a) => String(a.name).toLowerCase()));
@@ -522,8 +563,18 @@ export async function syncMasterWithServer(
       if (direction === 'push' || direction === 'bidirectional') {
         const toUpload = localAssets.filter((a) => !serverAssetNamesLower.has(a.name.toLowerCase()));
         const BATCH_SIZE = 4;
+        const uploadEndPct = direction === 'push' ? 65 : 38;
         for (let i = 0; i < toUpload.length; i += BATCH_SIZE) {
           const slice = toUpload.slice(i, i + BATCH_SIZE);
+          const doneCount = Math.min(i + slice.length, toUpload.length);
+          reportProgress({
+            percent: 15 + (i / Math.max(1, toUpload.length)) * (uploadEndPct - 15),
+            phase: 'uploading_assets',
+            label: 'Invio immagini al server...',
+            detail: `${doneCount} / ${toUpload.length} (${slice[0]?.name || ''})`,
+            current: doneCount,
+            total: toUpload.length,
+          });
           const batchPayload: Array<{ name: string; content: string }> = [];
           for (const item of slice) {
             const dataUrl = await mobileGetAssetDataUrlByName(item.name);
@@ -543,6 +594,13 @@ export async function syncMasterWithServer(
             }
           }
         }
+
+        reportProgress({
+          percent: direction === 'push' ? 75 : 44,
+          phase: 'pushing_db',
+          label: 'Invio database SQLite al server...',
+          detail: direction === 'push' ? 'Caricamento campagne, schede e note' : 'Unione bidirezionale con il server',
+        });
 
         const mobileTables = await mobileExportSyncPayload();
         const pushRes = await platformHttpJson<any>(`${baseUrl}/api/sync`, {
@@ -587,6 +645,12 @@ export async function syncMasterWithServer(
 
       if (direction === 'pull' || direction === 'bidirectional') {
         if (!convergedTables) {
+          reportProgress({
+            percent: 20,
+            phase: 'pulling_db',
+            label: 'Scaricamento campagne e dati dal server...',
+            detail: 'Download tabelle SQLite in corso',
+          });
           const pullRes = await platformHttpJson<any>(`${baseUrl}/api/sync?action=pull`, {
             method: 'GET',
             headers: authHeaders,
@@ -625,7 +689,27 @@ export async function syncMasterWithServer(
             !SYSTEM_PRESET_NAMES.has(String(a.name).toLowerCase())
         );
 
-        for (const assetMeta of assetsToDownload) {
+        const dlStartPct = direction === 'pull' ? 32 : 52;
+        const dlEndPct = 88;
+        if (assetsToDownload.length === 0) {
+          reportProgress({
+            percent: dlEndPct,
+            phase: 'downloading_assets',
+            label: 'Controllo immagini completato',
+            detail: 'Tutte le immagini sono già presenti in locale',
+          });
+        }
+
+        for (let idx = 0; idx < assetsToDownload.length; idx++) {
+          const assetMeta = assetsToDownload[idx];
+          reportProgress({
+            percent: dlStartPct + (idx / assetsToDownload.length) * (dlEndPct - dlStartPct),
+            phase: 'downloading_assets',
+            label: 'Scaricamento immagini dal server...',
+            detail: `${idx + 1} / ${assetsToDownload.length} — ${assetMeta.name}`,
+            current: idx + 1,
+            total: assetsToDownload.length,
+          });
           const assetRes = await platformHttpJson<any>(
             `${baseUrl}/api/sync/assets?name=${encodeURIComponent(assetMeta.name)}`,
             {
@@ -645,6 +729,12 @@ export async function syncMasterWithServer(
         }
 
         if (convergedTables) {
+          reportProgress({
+            percent: 91,
+            phase: 'saving_db',
+            label: 'Salvataggio dati nel database locale...',
+            detail: 'Scrittura SQLite e collegamento immagini',
+          });
           const mergeMode = direction === 'pull' ? 'pull_overwrite' : 'merge';
           const applyRes = await mobileApplyServerSyncPayload(convergedTables, mergeMode);
           recordsInserted += applyRes.inserted;
@@ -672,6 +762,13 @@ export async function syncMasterWithServer(
         lastSyncAt: new Date().toISOString(),
         lastDirection: direction,
         lastSummary: summary,
+      });
+
+      reportProgress({
+        percent: 100,
+        phase: 'done',
+        label: 'Sincronizzazione completata!',
+        detail: summary,
       });
 
       const hasChanges = recordsInserted > 0 || recordsUpdated > 0 || assetsDownloaded > 0 || relinkedCount > 0;

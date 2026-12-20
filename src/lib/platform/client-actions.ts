@@ -297,6 +297,7 @@ async function callServerRpc<T = any>(action: string, ...args: any[]): Promise<T
         case 'deleteCombat': res = await mobileSql.mobileDeleteCombat(args[0]); break;
         case 'generateTreasureAction': res = await mobileAi.mobileGenerateTreasure(args[0]); break;
         case 'quickImprovAction': res = await mobileAi.mobileQuickImprov(args[0]); break;
+        case 'generateQuickQuestAction': res = await mobileAi.mobileGenerateQuickQuest(args[0]); break;
         case 'saveLetterPreset': res = await mobileSql.mobileSaveLetterPreset(args[0], args[1], args[2]); break;
         case 'deleteLetterPreset': res = await mobileSql.mobileDeleteLetterPreset(args[0]); break;
         case 'recordLoreVersion': res = await mobileSql.mobileRecordLoreVersion(args[0], args[1]); break;
@@ -735,6 +736,8 @@ export const generateTreasureAction = (...args: any[]) =>
   callServerRpc('generateTreasureAction', ...args);
 export const quickImprovAction = (...args: any[]) =>
   callServerRpc('quickImprovAction', ...args);
+export const generateQuickQuestAction = (...args: any[]) =>
+  callServerRpc('generateQuickQuestAction', ...args);
 export const saveLetterPreset = (...args: any[]) =>
   callServerRpc('saveLetterPreset', ...args);
 export const deleteLetterPreset = (id: string) =>

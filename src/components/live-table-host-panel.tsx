@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Progress } from '@/components/ui/progress';
 import { Switch } from '@/components/ui/switch';
 import {
   AlertTriangle,
@@ -65,6 +66,7 @@ import {
   testMasterServerSyncConnection,
   type MasterServerSyncConfig,
   type MasterServerSyncDirection,
+  type MasterServerSyncProgress,
 } from '@/lib/platform/mobile-sync';
 import { isCapacitorNative, isStandaloneMobileRuntime } from '@/lib/platform/runtime';
 import { useToast } from '@/hooks/use-toast';
@@ -106,6 +108,7 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
   const [showServerSyncToken, setShowServerSyncToken] = useState(false);
   const [isLoadingServerPairing, setIsLoadingServerPairing] = useState(false);
   const [isRegeneratingSyncToken, setIsRegeneratingSyncToken] = useState(false);
+  const [confirmRegenerateSyncToken, setConfirmRegenerateSyncToken] = useState(false);
 
   // Android Master client sync state (isMobileMaster)
   const [mobileSyncCfg, setMobileSyncCfg] = useState<MasterServerSyncConfig>(() => getMasterServerSyncConfig());
@@ -113,6 +116,7 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
   const [isTestingServerSync, setIsTestingServerSync] = useState(false);
   const [serverSyncTestMsg, setServerSyncTestMsg] = useState<string | null>(null);
   const [activeSyncDir, setActiveSyncDir] = useState<MasterServerSyncDirection | null>(null);
+  const [syncProgress, setSyncProgress] = useState<MasterServerSyncProgress | null>(null);
   const [mtlsStatus, setMtlsStatus] = useState<MtlsCertStatus>({
     supported: false,
     hasAlias: false,
@@ -361,6 +365,7 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
 
   const handleRegenerateServerToken = async () => {
     setIsRegeneratingSyncToken(true);
+    setConfirmRegenerateSyncToken(false);
     try {
       const res = await regenerateSyncTokenAction();
       const newTok = res?.data?.syncToken || res?.data?.token;
@@ -610,12 +615,19 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
 
   const handleRunMasterSync = async (direction: MasterServerSyncDirection, cfRetryDone = false) => {
     setActiveSyncDir(direction);
+    setSyncProgress({
+      percent: 4,
+      phase: 'connecting',
+      label: 'Avvio sincronizzazione...',
+      detail: direction === 'pull' ? 'Scaricamento dal Server' : direction === 'push' ? 'Invio al Server' : 'Sincronizzazione Bidirezionale',
+    });
     try {
       const res = await syncMasterWithServer(direction, {
         localUrl: mobileSyncCfg.localUrl,
         externalUrl: mobileSyncCfg.externalUrl,
         serverUrl: mobileSyncCfg.serverUrl,
         syncToken: mobileSyncCfg.syncToken,
+        onProgress: (p) => setSyncProgress(p),
       });
       setMobileSyncCfg(getMasterServerSyncConfig());
       if (res.success) {
@@ -647,6 +659,7 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
       }
     } finally {
       setActiveSyncDir(null);
+      setSyncProgress(null);
     }
   };
 
@@ -1041,21 +1054,48 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
                 </div>
 
                 <div className="flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={isRegeneratingSyncToken || isLoadingServerPairing}
-                    onClick={() => void handleRegenerateServerToken()}
-                    className="text-xs gap-1.5 border-violet-500/40 text-violet-200 hover:bg-violet-950/30"
-                  >
-                    {isRegeneratingSyncToken ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <KeyRound className="h-3.5 w-3.5" />
-                    )}
-                    Rigenera Token Sicuro
-                  </Button>
+                  {!confirmRegenerateSyncToken ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={isRegeneratingSyncToken || isLoadingServerPairing}
+                      onClick={() => setConfirmRegenerateSyncToken(true)}
+                      className="text-xs gap-1.5 border-violet-500/40 text-violet-200 hover:bg-violet-950/30"
+                    >
+                      {isRegeneratingSyncToken ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <KeyRound className="h-3.5 w-3.5" />
+                      )}
+                      Rigenera Token Sicuro
+                    </Button>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-lg bg-rose-950/40 border border-rose-500/40">
+                      <span className="text-[11px] text-rose-200 font-semibold px-1">
+                        Scollega i Master attuali:
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive"
+                        disabled={isRegeneratingSyncToken}
+                        onClick={() => void handleRegenerateServerToken()}
+                        className="h-7 text-[11px] px-2.5"
+                      >
+                        Conferma
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setConfirmRegenerateSyncToken(false)}
+                        className="h-7 text-[11px] px-2 text-stone-300"
+                      >
+                        Annulla
+                      </Button>
+                    </div>
+                  )}
                   {(serverLocalUrl.trim() || serverExternalUrl.trim()) && serverSyncToken && (
                     <Button
                       type="button"
@@ -1077,6 +1117,13 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
                       Copia Link Perenne
                     </Button>
                   )}
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-amber-950/35 border border-amber-500/40 text-[11px] text-amber-200 flex items-start gap-2 leading-snug">
+                  <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Non rigenerare questo token</strong> una volta che hai già collegato il tuo dispositivo Master Android: cambiare il token <strong>interrompe subito la sincronizzazione</strong> finché non riscansioni il nuovo QR o aggiorni il token sull&apos;app (fallo solo se vuoi revocare l&apos;accesso a vecchi dispositivi).
+                  </span>
                 </div>
 
                 <p className="text-[11px] text-stone-400 leading-snug">
@@ -1433,6 +1480,34 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
                   Scarica (Server → Master)
                 </Button>
               </div>
+
+              {activeSyncDir !== null && syncProgress && (
+                <div className="p-3 rounded-lg bg-stone-950/85 border border-violet-500/45 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-violet-400 shrink-0" />
+                      <span className="font-semibold text-violet-200 truncate">{syncProgress.label}</span>
+                    </div>
+                    <span className="font-mono font-bold text-emerald-300 shrink-0">
+                      {syncProgress.percent}%
+                    </span>
+                  </div>
+                  <Progress
+                    value={syncProgress.percent}
+                    className="h-2.5 bg-stone-900 border border-violet-500/30 [&>div]:bg-gradient-to-r [&>div]:from-violet-500 [&>div]:to-emerald-400 [&>div]:duration-300"
+                  />
+                  {syncProgress.detail && (
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-stone-300 font-mono">
+                      <span className="truncate">{syncProgress.detail}</span>
+                      {syncProgress.total ? (
+                        <span className="shrink-0 text-violet-300">
+                          {syncProgress.current ?? 0}/{syncProgress.total}
+                        </span>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {(mobileSyncCfg.lastSyncAt || mobileSyncCfg.lastSummary) && (
                 <div className="p-2.5 rounded-lg bg-stone-950/60 border border-stone-800 text-[11px] text-stone-300 space-y-0.5">

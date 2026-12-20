@@ -897,6 +897,145 @@ export async function mobileQuickImprov(input: any) {
   }
 }
 
+export async function mobileGenerateQuickQuest(input: any) {
+  try {
+    const db = await getMobileDb();
+    const camp = input?.campaignId ? db.Campaign.find((c) => c.id === input.campaignId) : null;
+    const homebrewRulesStr = input?.campaignId ? await getMobileActiveHomebrewRulesString(input.campaignId) : '';
+    const { getSituationLabel } = await import('@/lib/quick-quest-presets');
+
+    const situationLabel = input?.customSituation?.trim() || getSituationLabel(input?.situation || '');
+    const truthMode = input?.truthMode || 'normal';
+    const partyLevel = Number(input?.partyLevel) || 3;
+    const partySize = Number(input?.partySize) || 4;
+    const duration = input?.duration || 'mini';
+    const tone = input?.tone || 'misto';
+    const includeCombat = input?.includeCombat !== false;
+
+    const durationHint =
+      duration === 'lampo'
+        ? 'Incontro lampo da 15-30 min: crea esattamente 2 scene essenziali.'
+        : duration === 'sessione'
+          ? 'Quest completa da sessione (3+ ore): crea 4 scene ben ritmate.'
+          : 'Mini-quest da 1-2 ore: crea 3 scene dinamiche con bivi chiari.';
+
+    const truthRule =
+      truthMode === 'false_rumor'
+        ? 'DICERIA FALSA (DEPISTAGGIO): NON rendere MAI letteralmente vera la diceria. Spiega in dmTruth e rumorResolutionNote la vera realtà nascosta, chi ha sparso il falso e perché (trappola, copertura, equivoco, rivalità).'
+        : truthMode === 'true_rumor'
+          ? 'DICERIA VERA: conferma il nucleo dello spunto in dmTruth aggiungendo una complicazione o dettaglio nascosto interessante.'
+          : 'SPUNTO LIBERO: scegli la verità narrativa più coinvolgente per il DM.';
+
+    const combatRule = includeCombat
+      ? `Includi un incontro bilanciato per ${partySize} PG liv. ${partyLevel} con alternativa non violenta.`
+      : 'Evita combattimenti obbligati: usa pericolo ambientale, tensione sociale o fuga.';
+
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING' },
+        situationLabel: { type: 'STRING' },
+        readAloudHook: { type: 'STRING' },
+        dmTruth: { type: 'STRING' },
+        rumorResolutionNote: { type: 'STRING' },
+        npc: {
+          type: 'OBJECT',
+          properties: {
+            name: { type: 'STRING' },
+            role: { type: 'STRING' },
+            trait: { type: 'STRING' },
+            secret: { type: 'STRING' },
+          },
+          required: ['name', 'role', 'trait', 'secret'],
+        },
+        scenes: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              title: { type: 'STRING' },
+              summary: { type: 'STRING' },
+              choices: { type: 'ARRAY', items: { type: 'STRING' } },
+              skillCheck: { type: 'STRING' },
+              twist: { type: 'STRING' },
+            },
+            required: ['title', 'summary'],
+          },
+        },
+        encounter: {
+          type: 'OBJECT',
+          properties: {
+            title: { type: 'STRING' },
+            threat: { type: 'STRING' },
+            tactics: { type: 'STRING' },
+            escapeOption: { type: 'STRING' },
+            xpEstimate: { type: 'NUMBER' },
+          },
+          required: ['title', 'threat', 'tactics'],
+        },
+        rewards: { type: 'ARRAY', items: { type: 'STRING' } },
+        nextHook: { type: 'STRING' },
+      },
+      required: ['title', 'readAloudHook', 'dmTruth', 'npc', 'scenes', 'encounter', 'rewards'],
+    };
+
+    const prompt = `Genera una quest al volo per D&D 5e in italiano, giocabile immediatamente al tavolo.
+Campagna: ${input?.campaignName || camp?.name || 'Campagna D&D'} (${input?.campaignSetting || camp?.setting || 'Fantasy'})
+${homebrewRulesStr ? `Regole Homebrew:\n${homebrewRulesStr}\n` : ''}
+Situazione: ${situationLabel}
+Party: ${partySize} PG liv. ${partyLevel}
+Durata: ${durationHint}
+Tono: ${tone}
+Combattimento: ${combatRule}
+${input?.hookText?.trim() ? `Spunto / Diceria: "${input.hookText.trim()}"` : 'Spunto: inventa tu un aggancio immediato coerente con la situazione.'}
+${truthRule}
+Includi readAloudHook da leggere ad alta voce, dmTruth riservato al DM, un PNG con tratto e segreto, scene con scelte/prove CD/twist, encounter con alternativa non violenta e stima PX, ricompense e nextHook.`;
+
+    const raw = await runMobileAi(
+      'STORY',
+      prompt,
+      "Sei un assistente d'improvvisazione al tavolo per Dungeon Master di D&D 5e. Rispondi esclusivamente in JSON valido.",
+      schema
+    );
+
+    const normalized = {
+      title: formatTitleOrTag(raw?.title) || `Quest: ${situationLabel}`,
+      situationLabel,
+      readAloudHook: formatNarrativeText(raw?.readAloudHook || ''),
+      dmTruth: formatNarrativeText(raw?.dmTruth || ''),
+      rumorResolutionNote: formatNarrativeText(raw?.rumorResolutionNote || ''),
+      npc: {
+        name: formatTitleOrTag(raw?.npc?.name) || 'Sconosciuto',
+        role: formatTitleOrTag(raw?.npc?.role) || 'Contatto locale',
+        trait: formatNarrativeText(raw?.npc?.trait || ''),
+        secret: formatNarrativeText(raw?.npc?.secret || ''),
+      },
+      scenes: Array.isArray(raw?.scenes)
+        ? raw.scenes.map((s: any) => ({
+            title: formatTitleOrTag(s?.title) || 'Scena',
+            summary: formatNarrativeText(s?.summary || ''),
+            choices: Array.isArray(s?.choices) ? s.choices.map((c: any) => formatNarrativeText(String(c || ''))).filter(Boolean) : [],
+            skillCheck: formatNarrativeText(s?.skillCheck || ''),
+            twist: formatNarrativeText(s?.twist || ''),
+          })).filter((s: any) => s.summary.length > 0)
+        : [],
+      encounter: {
+        title: formatTitleOrTag(raw?.encounter?.title) || 'Ostacolo Imprevisto',
+        threat: formatNarrativeText(raw?.encounter?.threat || ''),
+        tactics: formatNarrativeText(raw?.encounter?.tactics || ''),
+        escapeOption: formatNarrativeText(raw?.encounter?.escapeOption || ''),
+        xpEstimate: Number.isFinite(Number(raw?.encounter?.xpEstimate)) ? Math.max(0, Math.round(Number(raw.encounter.xpEstimate))) : 0,
+      },
+      rewards: Array.isArray(raw?.rewards) ? raw.rewards.map((r: any) => formatNarrativeText(String(r || ''))).filter(Boolean) : [],
+      nextHook: formatNarrativeText(raw?.nextHook || ''),
+    };
+
+    return actionResponse(true, normalized);
+  } catch (e: any) {
+    return actionResponse(false, null, e?.message || 'Errore generazione Quest al Volo');
+  }
+}
+
 export async function mobileExtractLore(input: any) {
   try {
     const schema = {
