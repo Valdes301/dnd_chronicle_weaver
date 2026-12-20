@@ -238,6 +238,10 @@ export function DeviceSyncProvider({
   const onboardingDismissedRef = React.useRef(false);
   const commsDialogOpenRef = React.useRef(false);
   const fastPcSyncRef = React.useRef(false);
+  const lastCommsSigRef = React.useRef<string | null>(null);
+  const lastBlockedViewsSigRef = React.useRef<string | null>(null);
+  const lastDeviceConfigSigRef = React.useRef<string | null>(null);
+  const lastWhispersSigRef = React.useRef<string | null>(null);
 
   const syncDevice = React.useCallback(async (explicitMode?: 'master' | 'player') => {
     if (!deviceId || !deviceName) return;
@@ -273,27 +277,51 @@ export function DeviceSyncProvider({
           syncFromDatabase(systemSettings);
         }
         if (commsPermissions || Array.isArray(tableRoster)) {
-          window.dispatchEvent(
-            new CustomEvent('dnd-comms-sync', {
-              detail: {
-                commsPermissions,
-                tableRoster: Array.isArray(tableRoster) ? tableRoster : [],
-              },
-            })
-          );
+          const commsDetail = {
+            commsPermissions,
+            tableRoster: Array.isArray(tableRoster) ? tableRoster : [],
+          };
+          const commsSig = JSON.stringify(commsDetail);
+          if (commsSig !== lastCommsSigRef.current) {
+            lastCommsSigRef.current = commsSig;
+            window.dispatchEvent(
+              new CustomEvent('dnd-comms-sync', {
+                detail: commsDetail,
+              })
+            );
+          }
         }
 
         // 2. Salva le viste effettive calcolate dal DB specificamente per questo dispositivo
-        if (effective_blocked_views) {
-          localStorage.setItem('dnd_device_blocked_views', JSON.stringify(effective_blocked_views));
+        const blockedViewsJson = JSON.stringify(effective_blocked_views || []);
+        if (blockedViewsJson !== lastBlockedViewsSigRef.current) {
+          if (effective_blocked_views) {
+            localStorage.setItem('dnd_device_blocked_views', blockedViewsJson);
+          }
         }
-        localStorage.setItem('dnd_device_blocked_npcs', device.blocked_npcs || '[]');
-        localStorage.setItem('dnd_device_blocked_locations', device.blocked_locations || '[]');
-        localStorage.setItem('dnd_device_use_custom', device.use_custom_views ? 'true' : 'false');
+        const deviceConfigSig = JSON.stringify({
+          id: device.id,
+          name: device.name,
+          mode: device.mode,
+          is_blocked: Boolean(device.is_blocked),
+          use_custom_views: Boolean(device.use_custom_views),
+          blocked_npcs: device.blocked_npcs || '[]',
+          blocked_locations: device.blocked_locations || '[]',
+          character_name: device.character_name || '',
+          assigned_pc_id: device.assigned_pc_id || '',
+        });
+        const deviceConfigChanged = deviceConfigSig !== lastDeviceConfigSigRef.current;
+        if (deviceConfigChanged) {
+          localStorage.setItem('dnd_device_blocked_npcs', device.blocked_npcs || '[]');
+          localStorage.setItem('dnd_device_blocked_locations', device.blocked_locations || '[]');
+          localStorage.setItem('dnd_device_use_custom', device.use_custom_views ? 'true' : 'false');
+        }
         
         const nowBlocked = Boolean(device.is_blocked);
-        setIsBlocked(nowBlocked);
-        localStorage.setItem('dnd_device_is_blocked', nowBlocked ? 'true' : 'false');
+        setIsBlocked((prev) => (prev === nowBlocked ? prev : nowBlocked));
+        if (deviceConfigChanged) {
+          localStorage.setItem('dnd_device_is_blocked', nowBlocked ? 'true' : 'false');
+        }
 
         // 2b. Allinea eventuale nome PG salvato dal Master su Server se localmente vuoto
         const dbCharName = typeof device.character_name === 'string' ? device.character_name.trim() : '';
@@ -391,19 +419,32 @@ export function DeviceSyncProvider({
             }
           }
           firstWhisperPollDoneRef.current = true;
-          window.dispatchEvent(
-            new CustomEvent('dnd-whispers-received', {
-              detail: { whispers, notifyNew: hasNewWhisper },
-            })
-          );
+          const whispersSig = whispers
+            .map((w: any) => `${w?.id || ''}:${w?.isRead ? 1 : 0}:${w?.createdAt || ''}`)
+            .join('|');
+          if (hasNewWhisper || whispersSig !== lastWhispersSigRef.current) {
+            lastWhispersSigRef.current = whispersSig;
+            window.dispatchEvent(
+              new CustomEvent('dnd-whispers-received', {
+                detail: { whispers, notifyNew: hasNewWhisper },
+              })
+            );
+          }
         } else {
           firstWhisperPollDoneRef.current = true;
+          lastWhispersSigRef.current = '';
         }
 
-        window.dispatchEvent(new CustomEvent('dnd-blocked-views-changed', { 
-          detail: { blockedViews: effective_blocked_views || [] } 
-        }));
-        window.dispatchEvent(new CustomEvent('dnd-device-config-changed', { detail: device }));
+        if (blockedViewsJson !== lastBlockedViewsSigRef.current) {
+          lastBlockedViewsSigRef.current = blockedViewsJson;
+          window.dispatchEvent(new CustomEvent('dnd-blocked-views-changed', { 
+            detail: { blockedViews: effective_blocked_views || [] } 
+          }));
+        }
+        if (deviceConfigChanged) {
+          lastDeviceConfigSigRef.current = deviceConfigSig;
+          window.dispatchEvent(new CustomEvent('dnd-device-config-changed', { detail: device }));
+        }
       }
     } catch (err: any) {
       const msg = err?.message || String(err || '');

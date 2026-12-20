@@ -113,7 +113,8 @@ import {
     ScrollText,
     ChevronRight,
     X,
-    Zap
+    Zap,
+    Castle
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -243,6 +244,10 @@ const WorldArchitect = dynamic(
   () => retryChunkImport(() => import('./world-architect').then((m) => m.WorldArchitect)),
   { loading: () => <SectionDynamicFallback />, ssr: false }
 );
+const BastionManager = dynamic(
+  () => retryChunkImport(() => import('./bastion-manager').then((m) => m.BastionManager)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
 const NpcGenerator = dynamic(
   () => retryChunkImport(() => import('./npc-generator').then((m) => m.NpcGenerator)),
   { loading: () => <SectionDynamicFallback />, ssr: false }
@@ -327,7 +332,7 @@ type CampaignManagerProps = {
   customSpells?: Spell[];
   customSkills?: Skill[];
   dbSettings?: Record<string, string>;
-  onReloadData?: () => Promise<void> | void;
+  onReloadData?: (options?: boolean | { forceFull?: boolean }) => Promise<void> | void;
 };
 
 const VIEW_METADATA: Record<string, { title: string, desc: string, icon: any }> = {
@@ -338,6 +343,7 @@ const VIEW_METADATA: Record<string, { title: string, desc: string, icon: any }> 
     'party-xp': { title: 'Assegnazione PX Party', desc: 'Calcolo e distribuzione ufficiale dei Punti Esperienza.', icon: Trophy },
     'lore': { title: 'Lore & Ambientazione', desc: 'Dossier canonici, fazioni, città e cronologie.', icon: BookMarked },
     'scheda-pg': { title: 'Scheda PG', desc: 'Scheda personaggio completa D&D.', icon: FileText },
+    'bastioni': { title: 'Bastioni (2024)', desc: 'Gestione ufficiale dei Bastioni D&D 2024 (DMG Cap. 8) per ogni Personaggio Giocante.', icon: Castle },
     'personaggi': { title: 'Personaggi Giocanti', desc: 'Gestisci gli eroi della tua storia.', icon: Users },
     'taverna': { title: 'Taverna', desc: "L'Oste serve risposte e sussurra segreti...", icon: Beer },
     'biblioteca': { title: 'Biblioteca delle Cronache', desc: 'Ogni volume racchiude un\'era di gesta.', icon: LibraryBig },
@@ -482,14 +488,19 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
       setAssetsEpoch(Date.now());
     };
 
-    const handleDataUpdated = () => {
+    const handleDataUpdated = (e: Event) => {
+      const wantsFull = Boolean((e as CustomEvent)?.detail?.full);
+      const win = window as any;
+      if (wantsFull) win._refreshPendingFull = true;
       // Simple throttle to avoid rapid refreshes
-      if ((window as any)._refreshDebounce) clearTimeout((window as any)._refreshDebounce);
-      (window as any)._refreshDebounce = setTimeout(() => {
+      if (win._refreshDebounce) clearTimeout(win._refreshDebounce);
+      win._refreshDebounce = setTimeout(() => {
+        const forceFull = Boolean(win._refreshPendingFull);
+        win._refreshPendingFull = false;
         if (onReloadData) {
-          void onReloadData();
+          void onReloadData(forceFull ? { forceFull: true } : undefined);
         } else {
-          triggerBootstrapReload();
+          triggerBootstrapReload(forceFull ? { full: true } : undefined);
           router.refresh();
         }
       }, 300);
@@ -578,7 +589,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
       setViewStack((prev) => {
         if (prev.includes(normalized)) return prev;
         const next = [...prev, normalized];
-        if (next.length > 6) {
+        if (next.length > 3) {
           const dropIdx = next.findIndex((item) => item !== 'storia' && item !== normalized && item !== overlayView);
           if (dropIdx !== -1) {
             const [dropped] = next.splice(dropIdx, 1);
@@ -719,6 +730,15 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
               onSave={savePlayerCharacter}
               onDelete={deletePlayerCharacter}
               onCharactersUpdated={reloadCampaignData}
+            />
+          );
+        case 'bastioni':
+          return (
+            <BastionManager
+              campaign={activeCampaign}
+              worldLocations={worldLocations}
+              npcs={npcs}
+              playerModeActive={playerModeActive}
             />
           );
         case 'biblioteca': return <ArchiveView campaignId={activeCampaign.id} />;

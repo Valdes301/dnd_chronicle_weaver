@@ -43,7 +43,22 @@ import {
 } from '@/lib/formatter';
 import { DND5E_LEVEL_XP, getLevelFromXp, resolvePcLevelAndXp } from '@/lib/dnd5e-xp';
 import { calcProficiencyBonus } from '@/lib/character-sheet-types';
+import {
+  BASTION_TURN_DAYS,
+  getBastionEventForRoll,
+  getDefaultStarterBasicFacilities,
+  getSpecialFacilityById,
+  rollAttackEvent,
+} from '@/lib/bastion-rules';
 import type {
+  Bastion,
+  BastionBasicFacilityInstance,
+  BastionCompletedReward,
+  BastionFacilityInstance,
+  BastionLogEntry,
+  BastionOrder,
+  BastionProductionTask,
+  BastionStatus,
   Campaign,
   CampaignWithRelations,
   CharacterBackpackItem,
@@ -79,6 +94,7 @@ export type MobileTableName =
   | 'CharacterEvent'
   | 'PlayerCharacter'
   | 'CharacterBackpackItem'
+  | 'Bastion'
   | 'CustomSpell'
   | 'CustomSkill'
   | 'PossessedItems'
@@ -110,6 +126,7 @@ export const ALL_TABLES: MobileTableName[] = [
   'CharacterEvent',
   'PlayerCharacter',
   'CharacterBackpackItem',
+  'Bastion',
   'CustomSpell',
   'CustomSkill',
   'PossessedItems',
@@ -979,6 +996,7 @@ export async function mobileDeleteCampaign(campaignId: string) {
   db.CharacterEvent = db.CharacterEvent.filter((e) => e.campaignId !== campaignId);
   db.PlayerCharacter = db.PlayerCharacter.filter((p) => p.campaignId !== campaignId);
   db.CharacterBackpackItem = (db.CharacterBackpackItem || []).filter((b: any) => b.campaignId !== campaignId);
+  db.Bastion = (db.Bastion || []).filter((b: any) => b.campaignId !== campaignId);
   db.MagicItem = db.MagicItem.filter((i) => i.campaignId !== campaignId);
   db.Monster = db.Monster.filter((m) => m.campaignId !== campaignId);
   db.CustomSpell = db.CustomSpell.filter((s) => s.campaignId !== campaignId);
@@ -2295,6 +2313,7 @@ export async function mobileResetCampaignSystem(campaignId: string, targets: Rec
   if (targets.players) {
     const before = db.PlayerCharacter.length;
     db.PlayerCharacter = db.PlayerCharacter.filter((p) => p.campaignId !== campaignId && p.campaignId !== 'system');
+    db.Bastion = (db.Bastion || []).filter((b: any) => b.campaignId !== campaignId && b.campaignId !== 'system');
     counts.players = before - db.PlayerCharacter.length;
   }
 
@@ -3280,6 +3299,8 @@ export async function mobileRestoreBackupData(jsonInput: any) {
       characters: 'PlayerCharacter',
       character_backpack_items: 'CharacterBackpackItem',
       characterbackpackitem: 'CharacterBackpackItem',
+      bastions: 'Bastion',
+      bastion: 'Bastion',
       custom_spells: 'CustomSpell',
       customspell: 'CustomSpell',
       spells: 'CustomSpell',
@@ -3577,6 +3598,7 @@ export async function mobileRunVacuum() {
   cleanOrphans('Shop');
   cleanOrphans('Combat');
   cleanOrphans('LoreEntry');
+  cleanOrphans('Bastion');
 
   const loreIds = new Set(db.LoreEntry.map((l) => l.id));
   const beforeVer = db.LoreVersion.length;
@@ -4372,6 +4394,7 @@ const MOBILE_SYNC_TABLES: MobileTableName[] = [
   'CharacterEvent',
   'PlayerCharacter',
   'CharacterBackpackItem',
+  'Bastion',
   'CustomSpell',
   'CustomSkill',
   'PossessedItems',
@@ -4657,6 +4680,11 @@ export async function mobileApplyServerSyncPayload(
           (r) => String(r.name || '').trim().toLowerCase() === nameLow && r.campaignId === row.campaignId
         );
       }
+      if (idx === -1 && table === 'Bastion' && row.campaignId && row.playerCharacterId) {
+        idx = current.findIndex(
+          (r) => r.campaignId === row.campaignId && r.playerCharacterId === row.playerCharacterId
+        );
+      }
       if (idx === -1) {
         current.push(row);
         inserted++;
@@ -4727,5 +4755,373 @@ export async function mobileApplyServerSyncPayload(
     keptLocal,
     relinkedCount: relinkRes?.data?.relinkedCount || 0,
   };
+}
+
+// ============================================================
+// BASTIONS (D&D 2024 DMG Chapter 8)
+// ============================================================
+function safeBastionParseArray<T>(raw: any, fallback: T[] = []): T[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function mapMobileBastionRow(row: any): Bastion {
+  return {
+    id: row.id,
+    campaignId: row.campaignId,
+    playerCharacterId: row.playerCharacterId,
+    name: row.name,
+    locationId: row.locationId || null,
+    description: row.description || '',
+    imageUrl: row.imageUrl || null,
+    characterLevel: Number(row.characterLevel) || 5,
+    hasDefensiveWalls: Boolean(row.hasDefensiveWalls),
+    wallSquares: Number(row.wallSquares) || 0,
+    armoryStocked: Boolean(row.armoryStocked),
+    defendersCount: Number(row.defendersCount) || 0,
+    facilities: safeBastionParseArray<BastionFacilityInstance>(row.facilitiesJson, []),
+    basicFacilities: safeBastionParseArray<BastionBasicFacilityInstance>(row.basicFacilitiesJson, []),
+    productionQueue: safeBastionParseArray<BastionProductionTask>(row.productionQueueJson, []),
+    completedItems: safeBastionParseArray<BastionCompletedReward>(row.completedItemsJson, []),
+    treasuryGp: Number(row.treasuryGp) || 0,
+    currentDay: Number(row.currentDay) || 0,
+    currentTurn: Number(row.currentTurn) || 0,
+    missedTurns: Number(row.missedTurns) || 0,
+    status: (row.status || 'active') as BastionStatus,
+    eventLog: safeBastionParseArray<BastionLogEntry>(row.eventLogJson, []),
+    notes: row.notes || '',
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export async function mobileGetBastions(campaignId: string) {
+  const db = await getMobileDb();
+  if (!campaignId) return actionResponse([]);
+  const rows = (db.Bastion || [])
+    .filter((b: any) => b.campaignId === campaignId)
+    .sort((a: any, b: any) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  return actionResponse(rows.map(mapMobileBastionRow));
+}
+
+export async function mobileSaveBastion(
+  input: Partial<Bastion> & { campaignId: string; playerCharacterId: string; name: string }
+) {
+  const db = await getMobileDb();
+  if (!Array.isArray(db.Bastion)) db.Bastion = [];
+
+  const campaignId = String(input.campaignId || '').trim();
+  const playerCharacterId = String(input.playerCharacterId || '').trim();
+  const name = String(input.name || '').trim();
+
+  if (!campaignId || !playerCharacterId || !name) {
+    return actionResponse(null, 'Campagna, Personaggio Giocante e nome del Bastione sono obbligatori.');
+  }
+
+  const existing = input.id
+    ? db.Bastion.find((b: any) => b.id === input.id)
+    : db.Bastion.find(
+        (b: any) => b.campaignId === campaignId && b.playerCharacterId === playerCharacterId
+      );
+
+  const now = new Date().toISOString();
+  const id = existing?.id || input.id || `bastion_${makeUuid()}`;
+  const facilities = Array.isArray(input.facilities)
+    ? input.facilities
+    : existing
+      ? safeBastionParseArray<BastionFacilityInstance>(existing.facilitiesJson, [])
+      : [];
+  const basicFacilities = Array.isArray(input.basicFacilities)
+    ? input.basicFacilities
+    : existing
+      ? safeBastionParseArray<BastionBasicFacilityInstance>(existing.basicFacilitiesJson, [])
+      : getDefaultStarterBasicFacilities();
+  const productionQueue = Array.isArray(input.productionQueue)
+    ? input.productionQueue
+    : existing
+      ? safeBastionParseArray<BastionProductionTask>(existing.productionQueueJson, [])
+      : [];
+  const completedItems = Array.isArray(input.completedItems)
+    ? input.completedItems.slice(0, 200)
+    : existing
+      ? safeBastionParseArray<BastionCompletedReward>(existing.completedItemsJson, [])
+      : [];
+  const eventLog = Array.isArray(input.eventLog)
+    ? input.eventLog.slice(0, 150)
+    : existing
+      ? safeBastionParseArray<BastionLogEntry>(existing.eventLogJson, [])
+      : [
+          {
+            id: `log_${makeUuid()}`,
+            timestamp: now,
+            turn: 0,
+            day: 0,
+            type: 'system' as const,
+            title: 'Bastione Fondato',
+            description: `Creato "${name}" con 2 strutture base gratuite iniziali (1 Angusta e 1 Spaziosa, regole D&D 2024).`,
+          },
+        ];
+
+  const row = {
+    id,
+    campaignId,
+    playerCharacterId,
+    name,
+    locationId: input.locationId ?? existing?.locationId ?? null,
+    description: input.description ?? existing?.description ?? '',
+    imageUrl: input.imageUrl ?? existing?.imageUrl ?? null,
+    characterLevel: Math.max(1, Math.min(20, Number(input.characterLevel ?? existing?.characterLevel ?? 5))),
+    hasDefensiveWalls: (input.hasDefensiveWalls ?? existing?.hasDefensiveWalls) ? 1 : 0,
+    wallSquares: Math.max(0, Number(input.wallSquares ?? existing?.wallSquares ?? 0)),
+    armoryStocked: (input.armoryStocked ?? existing?.armoryStocked) ? 1 : 0,
+    defendersCount: Math.max(0, Number(input.defendersCount ?? existing?.defendersCount ?? 0)),
+    facilitiesJson: JSON.stringify(facilities),
+    basicFacilitiesJson: JSON.stringify(basicFacilities),
+    productionQueueJson: JSON.stringify(productionQueue),
+    completedItemsJson: JSON.stringify(completedItems),
+    treasuryGp: Number(input.treasuryGp ?? existing?.treasuryGp ?? 0),
+    currentDay: Math.max(0, Number(input.currentDay ?? existing?.currentDay ?? 0)),
+    currentTurn: Math.max(0, Number(input.currentTurn ?? existing?.currentTurn ?? 0)),
+    missedTurns: Math.max(0, Number(input.missedTurns ?? existing?.missedTurns ?? 0)),
+    status: (input.status ?? existing?.status ?? 'active') as BastionStatus,
+    eventLogJson: JSON.stringify(eventLog),
+    notes: input.notes ?? existing?.notes ?? '',
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+
+  if (existing) Object.assign(existing, row);
+  else db.Bastion.push(row);
+
+  await persist('Bastion');
+  return actionResponse(mapMobileBastionRow(row));
+}
+
+export async function mobileDeleteBastion(id: string) {
+  const db = await getMobileDb();
+  db.Bastion = (db.Bastion || []).filter((b: any) => b.id !== id);
+  await persist('Bastion');
+  return actionResponse({ id });
+}
+
+export async function mobileAdvanceBastionTurn(
+  bastionId: string,
+  mode: 'orders' | 'maintain',
+  options?: {
+    customRoll?: number;
+    ordersByInstance?: Record<string, { order: BastionOrder; notes?: string }>;
+  }
+) {
+  const db = await getMobileDb();
+  const row = (db.Bastion || []).find((b: any) => b.id === bastionId);
+  if (!row) return actionResponse(null, 'Bastione non trovato.');
+
+  const bastion = mapMobileBastionRow(row);
+  const nextTurn = bastion.currentTurn + 1;
+  const nextDay = bastion.currentDay + BASTION_TURN_DAYS;
+  const now = new Date().toISOString();
+
+  let nextDefenders = bastion.defendersCount;
+  let nextArmoryStocked = Boolean(bastion.armoryStocked);
+  const nextMissedTurns = mode === 'maintain' ? bastion.missedTurns + 1 : 0;
+  let nextStatus: BastionStatus = bastion.status;
+
+  if (nextMissedTurns >= bastion.characterLevel && bastion.status === 'active') {
+    nextStatus = 'abandoned';
+  } else if (nextMissedTurns >= Math.max(2, Math.floor(bastion.characterLevel / 2)) && bastion.status === 'active') {
+    nextStatus = 'neglected';
+  } else if (mode === 'orders' && bastion.status === 'neglected') {
+    nextStatus = 'active';
+  }
+
+  const updatedFacilities = bastion.facilities.map((fac) => {
+    if (fac.status === 'damaged') {
+      const left = (fac.damagedTurnsLeft ?? 1) - 1;
+      if (left <= 0) {
+        return { ...fac, status: 'active' as const, damagedTurnsLeft: 0 };
+      }
+      return { ...fac, damagedTurnsLeft: left };
+    }
+    if (mode === 'orders') {
+      const assigned = options?.ordersByInstance?.[fac.instanceId];
+      const chosenOrder = assigned?.order ?? fac.pendingOrder ?? null;
+      if (chosenOrder) {
+        return {
+          ...fac,
+          lastOrder: chosenOrder,
+          lastOrderNotes: assigned?.notes || fac.lastOrderNotes || '',
+          pendingOrder: null,
+        };
+      }
+    }
+    return fac;
+  });
+
+  const updatedBasicFacilities = bastion.basicFacilities.map((b) => {
+    if ((b.underConstructionDaysLeft ?? 0) > 0) {
+      return {
+        ...b,
+        underConstructionDaysLeft: Math.max(0, (b.underConstructionDaysLeft ?? 0) - BASTION_TURN_DAYS),
+      };
+    }
+    return b;
+  });
+
+  const activeFacilityIds = new Set(
+    updatedFacilities.filter((f) => f.status === 'active').map((f) => f.instanceId)
+  );
+  const remainingQueue: BastionProductionTask[] = [];
+  const newlyCompleted: BastionCompletedReward[] = [];
+
+  for (const task of bastion.productionQueue || []) {
+    if (mode === 'orders' && activeFacilityIds.has(task.facilityInstanceId)) {
+      const nextRemaining = Math.max(0, Number(task.remainingDays || 0) - BASTION_TURN_DAYS);
+      if (nextRemaining <= 0) {
+        newlyCompleted.push({
+          id: `done_${makeUuid()}`,
+          itemName: task.itemName,
+          itemCategory: task.itemCategory || 'Artigianato Bastione',
+          quantity: Math.max(1, Number(task.quantity) || 1),
+          facilityName: task.facilityName,
+          completedTurn: nextTurn,
+          completedDay: nextDay,
+          claimed: false,
+          notes: task.notes,
+          createdAt: now,
+        });
+      } else {
+        remainingQueue.push({ ...task, remainingDays: nextRemaining });
+      }
+    } else {
+      remainingQueue.push(task);
+    }
+  }
+
+  const nextCompletedItems = [...newlyCompleted, ...(bastion.completedItems || [])].slice(0, 200);
+  const newEntries: BastionLogEntry[] = [];
+
+  if (newlyCompleted.length > 0) {
+    newEntries.push({
+      id: `log_${makeUuid()}`,
+      timestamp: now,
+      turn: nextTurn,
+      day: nextDay,
+      type: 'build',
+      title: `Produzione Completata (${newlyCompleted.length})`,
+      description: newlyCompleted
+        .map((c) => `${c.itemName}${c.quantity > 1 ? ` ×${c.quantity}` : ''} (${c.facilityName})`)
+        .join(' · '),
+    });
+  }
+
+  if (mode === 'maintain') {
+    const roll =
+      options?.customRoll && options.customRoll >= 1 && options.customRoll <= 100
+        ? Math.floor(options.customRoll)
+        : Math.floor(Math.random() * 100) + 1;
+    const evt = getBastionEventForRoll(roll);
+
+    let attackSummary = '';
+    let defendersDelta = 0;
+
+    if (evt.id === 'attack') {
+      const atk = rollAttackEvent({
+        hasDefensiveWalls: Boolean(bastion.hasDefensiveWalls),
+        armoryStocked: Boolean(bastion.armoryStocked),
+      });
+      const prevDef = nextDefenders;
+      nextDefenders = Math.max(0, nextDefenders - atk.defendersLost);
+      defendersDelta = nextDefenders - prevDef;
+      if (nextArmoryStocked) nextArmoryStocked = false;
+      attackSummary = ` Tiro Attacco ${atk.diceNotation}: [${atk.rolls.join(', ')}] → ${atk.defendersLost} Difensori persi${bastion.armoryStocked ? ' (Armeria esaurita)' : ''}.`;
+      if (nextDefenders === 0 && updatedFacilities.length > 0) {
+        const targetIdx = updatedFacilities.findIndex((f) => f.status === 'active');
+        if (targetIdx !== -1) {
+          updatedFacilities[targetIdx] = {
+            ...updatedFacilities[targetIdx],
+            status: 'damaged',
+            damagedTurnsLeft: 1,
+          };
+          const def = getSpecialFacilityById(updatedFacilities[targetIdx].facilityId);
+          attackSummary += ` Nessun Difensore rimasto: "${updatedFacilities[targetIdx].customName || def?.name || 'Struttura'}" danneggiata per 1 turno!`;
+        }
+      }
+    }
+
+    newEntries.push({
+      id: `log_${makeUuid()}`,
+      timestamp: now,
+      turn: nextTurn,
+      day: nextDay,
+      type: evt.id === 'attack' ? 'attack' : 'maintain',
+      title: `Turno #${nextTurn} — Manutenzione: ${evt.title}`,
+      description: `${evt.summary}${attackSummary}`,
+      details: evt.mechanics,
+      roll,
+      defendersDelta,
+    });
+
+    if (nextStatus === 'abandoned' && bastion.status !== 'abandoned') {
+      newEntries.push({
+        id: `log_${makeUuid()}`,
+        timestamp: now,
+        turn: nextTurn,
+        day: nextDay,
+        type: 'event',
+        title: 'Bastione Trascurato e Abbandonato!',
+        description: `Raggiunti ${nextMissedTurns} turni consecutivi senza ordini (pari al livello ${bastion.characterLevel} del PG): i dipendenti lasciano il Bastione secondo le regole DMG 2024.`,
+      });
+    }
+  } else {
+    const summaryParts = updatedFacilities
+      .filter((f) => options?.ordersByInstance?.[f.instanceId] || f.lastOrder)
+      .map((f) => {
+        const def = getSpecialFacilityById(f.facilityId);
+        const ord = options?.ordersByInstance?.[f.instanceId]?.order || f.lastOrder;
+        return `${f.customName || def?.name || f.facilityId}: ${ord}`;
+      });
+    newEntries.push({
+      id: `log_${makeUuid()}`,
+      timestamp: now,
+      turn: nextTurn,
+      day: nextDay,
+      type: 'turn',
+      title: `Turno Bastione #${nextTurn} (+${BASTION_TURN_DAYS} gg)`,
+      description:
+        summaryParts.length > 0
+          ? `Ordini impartiti: ${summaryParts.join(' · ')}`
+          : 'Turno avanzato di 7 giorni con ordini alle strutture.',
+    });
+  }
+
+  const nextLog = [...newEntries, ...bastion.eventLog].slice(0, 150);
+
+  Object.assign(row, {
+    defendersCount: nextDefenders,
+    armoryStocked: nextArmoryStocked ? 1 : 0,
+    facilitiesJson: JSON.stringify(updatedFacilities),
+    basicFacilitiesJson: JSON.stringify(updatedBasicFacilities),
+    productionQueueJson: JSON.stringify(remainingQueue),
+    completedItemsJson: JSON.stringify(nextCompletedItems),
+    currentDay: nextDay,
+    currentTurn: nextTurn,
+    missedTurns: nextMissedTurns,
+    status: nextStatus,
+    eventLogJson: JSON.stringify(nextLog),
+    updatedAt: now,
+  });
+
+  await persist('Bastion');
+  return actionResponse({
+    bastion: mapMobileBastionRow(row),
+    createdEntries: newEntries,
+    completedItems: newlyCompleted,
+  });
 }
 

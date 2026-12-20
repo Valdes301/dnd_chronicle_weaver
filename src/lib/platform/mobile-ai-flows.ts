@@ -1401,3 +1401,50 @@ export async function mobileReconstructCompendiumFromCampaign(campaignId: string
   }
 }
 
+export async function mobileGenerateBastionContent(input: {
+  mode: 'event' | 'facility' | 'overview';
+  bastionName: string;
+  ownerName: string;
+  characterLevel?: number;
+  locationName?: string;
+  facilityName?: string;
+  eventTitle?: string;
+  eventMechanics?: string;
+  customPrompt?: string;
+}) {
+  try {
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING' },
+        narrative: { type: 'STRING' },
+        hirelingNote: { type: 'STRING' },
+        plotHook: { type: 'STRING' },
+      },
+      required: ['title', 'narrative'],
+    };
+
+    const locPart = input.locationName ? ` situato presso ${input.locationName}` : '';
+    const extraPart = input.customPrompt ? `\nIndicazioni DM: ${input.customPrompt}` : '';
+    let prompt = '';
+    if (input.mode === 'facility') {
+      prompt = `Sei un DM esperto di D&D 5e (regole Bastioni DMG 2024).\nDescrivi in italiano la struttura "${input.facilityName || 'Struttura'}" del Bastione "${input.bastionName}" di ${input.ownerName} (Livello ${input.characterLevel ?? 5})${locPart}.${extraPart}\nIncludi titolo evocativo, descrizione sensoriale breve, descrizione/nome del dipendente responsabile e uno spunto narrativo.`;
+    } else if (input.mode === 'overview') {
+      prompt = `Sei un DM esperto di D&D 5e (regole Bastioni DMG 2024).\nDescrivi in italiano il Bastione "${input.bastionName}" di ${input.ownerName} (Livello ${input.characterLevel ?? 5})${locPart}.${extraPart}\nIncludi titolo araldico, descrizione atmosferica dell'architettura e una voce locale.`;
+    } else {
+      prompt = `Sei un DM esperto di D&D 5e (regole Bastioni DMG 2024).\nRacconta in italiano l'evento "${input.eventTitle || 'Evento del Bastione'}" per "${input.bastionName}" di ${input.ownerName}${locPart}.\n${input.eventMechanics ? `Meccanica: ${input.eventMechanics}` : ''}${extraPart}\nIncludi titolo, narrazione giocabile, nota del siniscalco e 1-2 scelte immediate per il tavolo.`;
+    }
+
+    const parsed = await runMobileAi('WORLD', prompt, undefined, schema);
+    return actionResponse({
+      title: formatTitleOrTag(String(parsed?.title || input.eventTitle || input.facilityName || input.bastionName)),
+      narrative: formatNarrativeText(String(parsed?.narrative || '')),
+      hirelingNote: parsed?.hirelingNote ? formatNarrativeText(String(parsed.hirelingNote)) : '',
+      plotHook: parsed?.plotHook ? formatNarrativeText(String(parsed.plotHook)) : '',
+    });
+  } catch (e: any) {
+    return actionResponse(null, e?.message || 'Errore generazione IA Bastione offline.');
+  }
+}
+
+

@@ -514,6 +514,7 @@ export async function GET(req: NextRequest) {
   const headers = buildCorsHeaders(req, 'GET, OPTIONS');
   try {
     const campaignId = req.nextUrl.searchParams.get('campaignId') || undefined;
+    const lite = req.nextUrl.searchParams.get('lite') === '1';
     const deviceId =
       req.nextUrl.searchParams.get('deviceId') ||
       req.headers.get('x-device-id') ||
@@ -521,12 +522,14 @@ export async function GET(req: NextRequest) {
     const raw = await loadBootstrapData(campaignId, deviceId);
     const dbSettings = sanitizeDbSettingsForBootstrap(readSystemSettingsDirect(), Boolean(raw.callerIsMaster));
 
-    const compendia = getResolvedCompendia({
-      createdItems: raw.magicItems,
-      createdMonsters: raw.monsters,
-      customSpells: raw.customSpells || [],
-      customSkills: raw.customSkills || [],
-    });
+    const compendia = lite
+      ? null
+      : getResolvedCompendia({
+          createdItems: raw.magicItems,
+          createdMonsters: raw.monsters,
+          customSpells: raw.customSpells || [],
+          customSkills: raw.customSkills || [],
+        });
 
     const activeCampaign: CampaignWithRelations | null = raw.activeCampaign
       ? {
@@ -555,14 +558,18 @@ export async function GET(req: NextRequest) {
           customSpells: raw.customSpells,
           customSkills: raw.customSkills,
           dbSettings,
-          dbMagicItems: compendia.dbMagicItems,
-          dbMonsters: compendia.dbMonsters,
-          dbSpells: compendia.dbSpells,
-          allArmor: compendia.allArmor,
-          allWeapons: compendia.allWeapons,
-          magicArmor: compendia.magicArmor,
-          magicWeapons: compendia.magicWeapons,
-          skills: compendia.skills,
+          ...(compendia
+            ? {
+                dbMagicItems: compendia.dbMagicItems,
+                dbMonsters: compendia.dbMonsters,
+                dbSpells: compendia.dbSpells,
+                allArmor: compendia.allArmor,
+                allWeapons: compendia.allWeapons,
+                magicArmor: compendia.magicArmor,
+                magicWeapons: compendia.magicWeapons,
+                skills: compendia.skills,
+              }
+            : { compendiaOmitted: true }),
         },
         error: null,
       },

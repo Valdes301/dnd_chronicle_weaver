@@ -403,6 +403,36 @@ export const CORE_SQLITE_SCHEMA = `
         createdAt DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS Bastion (
+        id TEXT PRIMARY KEY,
+        campaignId TEXT NOT NULL,
+        playerCharacterId TEXT NOT NULL,
+        name TEXT NOT NULL,
+        locationId TEXT,
+        description TEXT,
+        imageUrl TEXT,
+        characterLevel INTEGER NOT NULL DEFAULT 5,
+        hasDefensiveWalls BOOLEAN DEFAULT 0,
+        wallSquares INTEGER DEFAULT 0,
+        armoryStocked BOOLEAN DEFAULT 0,
+        defendersCount INTEGER DEFAULT 0,
+        facilitiesJson TEXT DEFAULT '[]',
+        basicFacilitiesJson TEXT DEFAULT '[]',
+        productionQueueJson TEXT DEFAULT '[]',
+        completedItemsJson TEXT DEFAULT '[]',
+        treasuryGp INTEGER DEFAULT 0,
+        currentDay INTEGER DEFAULT 0,
+        currentTurn INTEGER DEFAULT 0,
+        missedTurns INTEGER DEFAULT 0,
+        status TEXT DEFAULT 'active',
+        eventLogJson TEXT DEFAULT '[]',
+        notes TEXT,
+        createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (campaignId, playerCharacterId),
+        FOREIGN KEY (campaignId) REFERENCES Campaign (id) ON DELETE CASCADE
+    );
+
     CREATE INDEX IF NOT EXISTS idx_storyarc_campaign ON StoryArc (campaignId, status);
     CREATE INDEX IF NOT EXISTS idx_session_campaign ON Session (campaignId, is_archived, session_number);
     CREATE INDEX IF NOT EXISTS idx_session_arc ON Session (arcId);
@@ -417,6 +447,8 @@ export const CORE_SQLITE_SCHEMA = `
     CREATE INDEX IF NOT EXISTS idx_customskill_campaign ON CustomSkill (campaignId);
     CREATE INDEX IF NOT EXISTS idx_shop_campaign ON Shop (campaignId);
     CREATE INDEX IF NOT EXISTS idx_worldloc_campaign ON WorldLocation (campaignId);
+    CREATE INDEX IF NOT EXISTS idx_bastion_campaign ON Bastion (campaignId);
+    CREATE INDEX IF NOT EXISTS idx_bastion_pc ON Bastion (playerCharacterId);
     CREATE INDEX IF NOT EXISTS idx_campaignmap_campaign ON CampaignMap (campaignId, updatedAt DESC);
     CREATE INDEX IF NOT EXISTS idx_campaignmap_session ON CampaignMap (sessionId, updatedAt DESC);
     CREATE INDEX IF NOT EXISTS idx_npc_campaign ON Npc (campaignId);

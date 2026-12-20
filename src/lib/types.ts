@@ -654,3 +654,106 @@ export type CatalogRouterInput = {
     selectedModel?: string;
 };
 
+export type BastionSpace = 'cramped' | 'roomy' | 'vast';
+export type BastionOrder = 'craft' | 'empower' | 'harvest' | 'maintain' | 'recruit' | 'research' | 'trade';
+export type BastionStatus = 'active' | 'neglected' | 'abandoned' | 'ruined';
+export type BastionFacilityStatus = 'active' | 'damaged' | 'under_construction';
+
+export interface BastionFacilityInstance {
+  instanceId: string;
+  facilityId: string;
+  customName?: string;
+  space: BastionSpace;
+  status: BastionFacilityStatus;
+  damagedTurnsLeft?: number;
+  hirelingsCount: number;
+  hirelingNames?: string;
+  npcId?: string | null;
+  lastOrder?: BastionOrder | null;
+  lastOrderNotes?: string;
+  pendingOrder?: BastionOrder | null;
+  notes?: string;
+}
+
+export interface BastionBasicFacilityInstance {
+  instanceId: string;
+  facilityId: string;
+  customName?: string;
+  space: BastionSpace;
+  isStarterFree?: boolean;
+  underConstructionDaysLeft?: number;
+  notes?: string;
+}
+
+export interface BastionLogEntry {
+  id: string;
+  timestamp: string;
+  turn?: number;
+  day?: number;
+  type: 'turn' | 'maintain' | 'event' | 'attack' | 'build' | 'treasury' | 'system';
+  title: string;
+  description: string;
+  roll?: number;
+  goldDelta?: number;
+  defendersDelta?: number;
+  details?: string;
+}
+
+export interface BastionProductionTask {
+  id: string;
+  facilityInstanceId: string;
+  facilityName: string;
+  order: BastionOrder;
+  itemName: string;
+  itemCategory?: string;
+  costGp?: number;
+  totalDays: number;
+  remainingDays: number;
+  quantity?: number;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface BastionCompletedReward {
+  id: string;
+  itemName: string;
+  itemCategory?: string;
+  quantity: number;
+  facilityName: string;
+  completedTurn: number;
+  completedDay: number;
+  claimed?: boolean;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface Bastion {
+  id: string;
+  campaignId: string;
+  playerCharacterId: string;
+  name: string;
+  locationId?: string | null;
+  description?: string;
+  imageUrl?: string | null;
+  characterLevel: number;
+  hasDefensiveWalls: boolean | number;
+  wallSquares: number;
+  armoryStocked: boolean | number;
+  defendersCount: number;
+  facilities: BastionFacilityInstance[];
+  basicFacilities: BastionBasicFacilityInstance[];
+  productionQueue?: BastionProductionTask[];
+  completedItems?: BastionCompletedReward[];
+  treasuryGp: number;
+  currentDay: number;
+  currentTurn: number;
+  missedTurns: number;
+  status: BastionStatus;
+  eventLog: BastionLogEntry[];
+  notes?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+
+

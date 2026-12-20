@@ -26,6 +26,7 @@ const SYNC_TABLE_ORDER = [
   'LetterPreset',
   'Shop',
   'WorldLocation',
+  'Bastion',
   'CampaignMap',
   'Npc',
   'Combat',
@@ -466,7 +467,7 @@ export function getServerSyncStatus() {
     : [];
 
   const counts: Record<string, number> = {};
-  for (const t of ['Campaign', 'Session', 'PlayerCharacter', 'Npc', 'WorldLocation', 'MagicItem', 'Monster', 'LoreEntry']) {
+  for (const t of ['Campaign', 'Session', 'PlayerCharacter', 'Npc', 'WorldLocation', 'Bastion', 'MagicItem', 'Monster', 'LoreEntry']) {
     if (!existingTables.has(t)) continue;
     const row = db.prepare(`SELECT COUNT(*) as c FROM "${t}"`).get() as { c: number } | undefined;
     counts[t] = row?.c || 0;
@@ -648,6 +649,10 @@ export function applyClientSyncToServer(
         const selectByNameCamp = hasUniqueNameScope
           ? db.prepare(`SELECT * FROM "${table}" WHERE name = ? AND campaignId = ?`)
           : null;
+        const selectBastionByCampPc =
+          table === 'Bastion'
+            ? db.prepare('SELECT * FROM "Bastion" WHERE campaignId = ? AND playerCharacterId = ?')
+            : null;
 
         for (const row of cleanRows) {
           const rowId = row.id ? String(row.id) : '';
@@ -657,6 +662,9 @@ export function applyClientSyncToServer(
           let matchedByComposite = false;
           if (!existing && selectByNameCamp && row.name && row.campaignId) {
             existing = selectByNameCamp.get(String(row.name), String(row.campaignId)) as Record<string, any> | undefined;
+            if (existing) matchedByComposite = true;
+          } else if (!existing && selectBastionByCampPc && row.campaignId && row.playerCharacterId) {
+            existing = selectBastionByCampPc.get(String(row.campaignId), String(row.playerCharacterId)) as Record<string, any> | undefined;
             if (existing) matchedByComposite = true;
           }
 
@@ -686,6 +694,13 @@ export function applyClientSyncToServer(
             db.prepare(`DELETE FROM "${table}" WHERE name = ? AND campaignId = ? AND id != ?`).run(
               String(effectiveRow.name || ''),
               String(effectiveRow.campaignId || ''),
+              String(effectiveRow.id)
+            );
+          }
+          if (table === 'Bastion' && effectiveRow.campaignId && effectiveRow.playerCharacterId) {
+            db.prepare('DELETE FROM "Bastion" WHERE campaignId = ? AND playerCharacterId = ? AND id != ?').run(
+              String(effectiveRow.campaignId),
+              String(effectiveRow.playerCharacterId),
               String(effectiveRow.id)
             );
           }

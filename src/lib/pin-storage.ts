@@ -243,6 +243,7 @@ export const NAV_SECTIONS: NavSectionMeta[] = [
   { id: 'lore', label: 'Lore & Ambientazione', description: 'Voci di lore, fazioni ed enciclopedia del mondo', category: 'master' },
   { id: 'scheda-pg', label: 'Scheda PG', description: 'Scheda personaggio completa D&D 5e', category: 'master' },
   { id: 'personaggi', label: 'Personaggi Giocanti', description: 'Schede dei PG, allineamenti e inventario', category: 'master' },
+  { id: 'bastioni', label: 'Bastioni (2024)', description: 'Gestione dei Bastioni D&D 2024 per ogni PG (strutture, ordini, turni ed eventi)', category: 'master' },
   { id: 'riepilogo-png', label: 'Archivio PNG', description: 'Dossier dei personaggi non giocanti incontrati', category: 'master' },
   { id: 'quest-creator', label: 'Crea Nuova Quest', description: 'Generatore avanzato per storie, PG, PNG e agganci', category: 'master', defaultBlocked: true },
   { id: 'quest-al-volo', label: 'Quest Rapida', description: 'Generatore rapido per città, villaggi, viaggi e dicerie', category: 'master', defaultBlocked: true },

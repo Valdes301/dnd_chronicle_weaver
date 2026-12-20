@@ -123,28 +123,51 @@ export async function registerDeviceAction(
     const existing = db.prepare('SELECT * FROM Device WHERE id = ?').get(id) as any;
     const now = new Date().toISOString();
     if (existing) {
-      db.prepare(`
-        UPDATE Device
-        SET name = ?, last_active = ?, campaignId = COALESCE(?, campaignId),
-            ip_address = COALESCE(NULLIF(?, ''), ip_address),
-            network_name = COALESCE(NULLIF(?, ''), network_name),
-            userAgent = COALESCE(NULLIF(?, ''), userAgent),
-            mode = COALESCE(?, mode),
-            character_name = COALESCE(NULLIF(?, ''), character_name),
-            assigned_pc_id = COALESCE(NULLIF(?, ''), assigned_pc_id)
-        WHERE id = ?
-      `).run(
-        name,
-        now,
-        validCampaignId,
-        ip || null,
-        clientNetwork || null,
-        ua || null,
-        mode || null,
-        cleanCharName || null,
-        cleanAssignedPcId || null,
-        id
-      );
+      const lastActiveMs = existing.last_active ? Date.parse(existing.last_active) : 0;
+      const nowMs = Date.parse(now);
+      const isFresh = Number.isFinite(lastActiveMs) && nowMs - lastActiveMs < 20000;
+      const nextCampaignId = validCampaignId ?? existing.campaignId ?? null;
+      const nextIp = ip || existing.ip_address || null;
+      const nextNetwork = clientNetwork || existing.network_name || null;
+      const nextUa = ua || existing.userAgent || null;
+      const nextMode = mode ?? existing.mode ?? null;
+      const nextCharName = cleanCharName || existing.character_name || null;
+      const nextAssignedPcId = cleanAssignedPcId || existing.assigned_pc_id || null;
+
+      const hasChanges =
+        existing.name !== name ||
+        (existing.campaignId ?? null) !== nextCampaignId ||
+        (existing.ip_address ?? null) !== nextIp ||
+        (existing.network_name ?? null) !== nextNetwork ||
+        (existing.userAgent ?? null) !== nextUa ||
+        (existing.mode ?? null) !== nextMode ||
+        (existing.character_name ?? null) !== nextCharName ||
+        (existing.assigned_pc_id ?? null) !== nextAssignedPcId;
+
+      if (!isFresh || hasChanges) {
+        db.prepare(`
+          UPDATE Device
+          SET name = ?, last_active = ?, campaignId = COALESCE(?, campaignId),
+              ip_address = COALESCE(NULLIF(?, ''), ip_address),
+              network_name = COALESCE(NULLIF(?, ''), network_name),
+              userAgent = COALESCE(NULLIF(?, ''), userAgent),
+              mode = COALESCE(?, mode),
+              character_name = COALESCE(NULLIF(?, ''), character_name),
+              assigned_pc_id = COALESCE(NULLIF(?, ''), assigned_pc_id)
+          WHERE id = ?
+        `).run(
+          name,
+          now,
+          validCampaignId,
+          ip || null,
+          clientNetwork || null,
+          ua || null,
+          mode || null,
+          cleanCharName || null,
+          cleanAssignedPcId || null,
+          id
+        );
+      }
     } else {
       db.prepare(`
         INSERT INTO Device (id, name, mode, blocked_views, blocked_npcs, blocked_locations, is_blocked, last_active, campaignId, ip_address, network_name, userAgent, use_custom_views, character_name, assigned_pc_id)

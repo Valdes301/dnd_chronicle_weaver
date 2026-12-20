@@ -141,6 +141,7 @@ export async function resetCampaignSystemAction(campaignId: string, targets: Res
       }
       if (targets.players) {
         const res = db.prepare("DELETE FROM PlayerCharacter WHERE campaignId = ? OR campaignId = 'system'").run(campaignId);
+        db.prepare("DELETE FROM Bastion WHERE campaignId = ? OR campaignId = 'system'").run(campaignId);
         counts.players = res.changes;
       }
     })();

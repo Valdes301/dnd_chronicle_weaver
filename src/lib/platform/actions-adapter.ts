@@ -6,9 +6,9 @@ import * as clientActions from './client-actions';
 
 export const BOOTSTRAP_RELOAD_EVENT = 'dnd-bootstrap-reload';
 
-export function triggerBootstrapReload() {
+export function triggerBootstrapReload(options?: { full?: boolean }) {
   if (typeof window === 'undefined') return;
-  window.dispatchEvent(new CustomEvent(BOOTSTRAP_RELOAD_EVENT));
+  window.dispatchEvent(new CustomEvent(BOOTSTRAP_RELOAD_EVENT, { detail: options }));
 }
 
 async function runMobileAction(payload: Record<string, any>) {
@@ -124,7 +124,7 @@ export function hydrateBootstrapPayload<T = any>(rawData: T): T {
   } as T;
 }
 
-export async function fetchBootstrapData(campaignId?: string) {
+export async function fetchBootstrapData(campaignId?: string, options?: { lite?: boolean }) {
   if (isStandaloneMobileRuntime()) {
     const { fetchMobileBootstrapData } = await import('./mobile-sqlite');
     const mobileRes = await fetchMobileBootstrapData(campaignId);
@@ -135,6 +135,7 @@ export async function fetchBootstrapData(campaignId?: string) {
   }
   const params = new URLSearchParams();
   if (campaignId) params.set('campaignId', campaignId);
+  if (options?.lite) params.set('lite', '1');
   if (typeof localStorage !== 'undefined') {
     const devId = localStorage.getItem('dnd_device_id');
     if (devId) params.set('deviceId', devId);
@@ -143,7 +144,11 @@ export async function fetchBootstrapData(campaignId?: string) {
   const res = await safeApiFetch(`/api/bootstrap${qs}`, { method: 'GET', timeoutMs: 35000 });
   return {
     success: res.success,
-    data: res.data ? hydrateBootstrapPayload(res.data) : null,
+    data: res.data
+      ? res.data.compendiaOmitted
+        ? res.data
+        : hydrateBootstrapPayload(res.data)
+      : null,
     error: res.error,
   };
 }
@@ -207,9 +212,9 @@ export async function deletePlayerCharacterAdapter(id: string) {
   return postPlatformAction('/api/compendium', { action: 'deletePlayerCharacter', id });
 }
 
-function notifyCompendiumUpdated<T extends { success?: boolean }>(res: T): T {
+function notifyCompendiumUpdated<T extends { success?: boolean }>(res: T, full = true): T {
   if (typeof window !== 'undefined' && res?.success) {
-    window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+    window.dispatchEvent(new CustomEvent('dnd-data-updated', full ? { detail: { full: true } } : undefined));
   }
   return res;
 }
@@ -223,7 +228,10 @@ export async function deleteSkillAdapter(id: string) {
 }
 
 export async function toggleItemPossessionAdapter(campaignId: string, itemName: string) {
-  return notifyCompendiumUpdated(await postPlatformAction('/api/compendium', { action: 'toggleItemPossession', campaignId, itemName }));
+  return notifyCompendiumUpdated(
+    await postPlatformAction('/api/compendium', { action: 'toggleItemPossession', campaignId, itemName }),
+    false
+  );
 }
 
 export async function saveMagicItemAdapter(item: any) {

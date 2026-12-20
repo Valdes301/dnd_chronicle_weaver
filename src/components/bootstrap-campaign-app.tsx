@@ -41,9 +41,18 @@ function BootstrapCampaignInner() {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const hasLoadedRef = useRef(false);
+  const hasFullCompendiaRef = useRef(false);
+  const lastFullCampaignIdRef = useRef<string | undefined>(undefined);
   const requestSeqRef = useRef(0);
 
-  const loadBootstrap = useCallback(async (isManualRetry = false) => {
+  const loadBootstrap = useCallback(async (options?: boolean | { forceFull?: boolean }) => {
+    const isManualRetry = options === true;
+    const forceFull = isManualRetry || (typeof options === 'object' && Boolean(options?.forceFull));
+    const useLite =
+      !forceFull &&
+      hasFullCompendiaRef.current &&
+      lastFullCampaignIdRef.current === campaignId;
+
     const reqSeq = ++requestSeqRef.current;
     if (!hasLoadedRef.current || isManualRetry) {
       setIsLoading(true);
@@ -61,12 +70,12 @@ function BootstrapCampaignInner() {
     }
 
     try {
-      let res = await fetchBootstrapData(campaignId);
+      let res = await fetchBootstrapData(campaignId, useLite ? { lite: true } : undefined);
       const retryDelays = [1000, 1800, 2800, 4000];
       for (let i = 0; i < retryDelays.length && (!res.success || !res.data) && !hasLoadedRef.current; i++) {
         await new Promise((r) => setTimeout(r, retryDelays[i]));
         if (requestSeqRef.current !== reqSeq) return;
-        res = await fetchBootstrapData(campaignId);
+        res = await fetchBootstrapData(campaignId, useLite ? { lite: true } : undefined);
       }
 
       if (requestSeqRef.current !== reqSeq) return;
@@ -75,7 +84,30 @@ function BootstrapCampaignInner() {
       }
 
       hasLoadedRef.current = true;
-      setPayload(res.data);
+      if (!res.data.compendiaOmitted) {
+        hasFullCompendiaRef.current = true;
+        lastFullCampaignIdRef.current = campaignId;
+        setPayload(res.data);
+      } else {
+        const nextData = { ...res.data };
+        delete nextData.compendiaOmitted;
+        setPayload((prev: any) => {
+          if (!prev) return hydrateBootstrapPayload(nextData);
+          const merged = {
+            ...nextData,
+            dbMagicItems: prev.dbMagicItems,
+            dbMonsters: prev.dbMonsters,
+            dbSpells: prev.dbSpells,
+            allArmor: prev.allArmor,
+            allWeapons: prev.allWeapons,
+            magicArmor: prev.magicArmor,
+            magicWeapons: prev.magicWeapons,
+            skills: prev.skills,
+            allItems: prev.allItems ?? prev.dbMagicItems,
+          };
+          return hydrateBootstrapPayload(merged);
+        });
+      }
       setError(null);
     } catch (err: any) {
       if (requestSeqRef.current !== reqSeq) return;
@@ -93,8 +125,9 @@ function BootstrapCampaignInner() {
   }, [loadBootstrap]);
 
   useEffect(() => {
-    const handleReload = () => {
-      void loadBootstrap();
+    const handleReload = (e: Event) => {
+      const full = Boolean((e as CustomEvent)?.detail?.full);
+      void loadBootstrap(full ? { forceFull: true } : undefined);
     };
     window.addEventListener(BOOTSTRAP_RELOAD_EVENT, handleReload);
     return () => {

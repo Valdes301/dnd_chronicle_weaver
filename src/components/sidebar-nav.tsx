@@ -45,6 +45,7 @@ import {
   FileText,
   Zap,
   ChevronDown,
+  Castle,
 } from 'lucide-react';
 import { SidebarTriggerIcon } from './sidebar-trigger-icon';
 import { cn } from "@/lib/utils";
@@ -98,6 +99,7 @@ const SIDEBAR_GROUPS: SidebarSectionGroup[] = [
       { id: 'lore', label: 'Lore & Ambientazione', icon: BookMarked },
       { id: 'personaggi', label: 'Personaggi Giocanti', icon: Users },
       { id: 'scheda-pg', label: 'Scheda PG', icon: FileText },
+      { id: 'bastioni', label: 'Bastioni (2024)', icon: Castle },
       { id: 'riepilogo-png', label: 'Archivio PNG', icon: UserCircle },
       { id: 'party-xp', label: 'Assegna PX Party', icon: Trophy },
     ],

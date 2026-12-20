@@ -46,6 +46,7 @@ const loadCompendium = () => import('@/lib/actions/compendium');
 const loadWorld = () => import('@/lib/actions/world');
 const loadImporter = () => import('@/lib/actions/importer');
 const loadPdfFallback = () => import('@/lib/pdf-actions');
+const loadBastions = () => import('@/lib/actions/bastions');
 
 const ACTION_REGISTRY: Record<string, ActionLoader> = {
   // Pure-SQLite startup & device sync (zero Genkit/AI imports)
@@ -258,6 +259,13 @@ const ACTION_REGISTRY: Record<string, ActionLoader> = {
   deleteAssetAction: () => loadImporter().then((m) => m.deleteAssetAction),
   listAssetsAction: () => loadImporter().then((m) => m.listAssetsAction),
   analyzeManualQuestAction: () => loadImporter().then((m) => m.analyzeManualQuestAction),
+
+  // Bastions (D&D 2024 DMG Chapter 8)
+  getBastionsAction: () => loadBastions().then((m) => m.getBastionsAction),
+  saveBastionAction: () => loadBastions().then((m) => m.saveBastionAction),
+  deleteBastionAction: () => loadBastions().then((m) => m.deleteBastionAction),
+  advanceBastionTurnAction: () => loadBastions().then((m) => m.advanceBastionTurnAction),
+  generateBastionContentAction: () => loadBastions().then((m) => m.generateBastionContentAction),
 };
 
 export async function OPTIONS(req: NextRequest) {

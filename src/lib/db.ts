@@ -287,6 +287,35 @@ db.exec(`
     updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP
   );
 
+  CREATE TABLE IF NOT EXISTS Bastion (
+    id TEXT PRIMARY KEY,
+    campaignId TEXT NOT NULL,
+    playerCharacterId TEXT NOT NULL,
+    name TEXT NOT NULL,
+    locationId TEXT,
+    description TEXT,
+    imageUrl TEXT,
+    characterLevel INTEGER NOT NULL DEFAULT 5,
+    hasDefensiveWalls BOOLEAN DEFAULT 0,
+    wallSquares INTEGER DEFAULT 0,
+    armoryStocked BOOLEAN DEFAULT 0,
+    defendersCount INTEGER DEFAULT 0,
+    facilitiesJson TEXT DEFAULT '[]',
+    basicFacilitiesJson TEXT DEFAULT '[]',
+    productionQueueJson TEXT DEFAULT '[]',
+    completedItemsJson TEXT DEFAULT '[]',
+    treasuryGp INTEGER DEFAULT 0,
+    currentDay INTEGER DEFAULT 0,
+    currentTurn INTEGER DEFAULT 0,
+    missedTurns INTEGER DEFAULT 0,
+    status TEXT DEFAULT 'active',
+    eventLogJson TEXT DEFAULT '[]',
+    notes TEXT,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (campaignId, playerCharacterId)
+  );
+
   CREATE TABLE IF NOT EXISTS CampaignMap (
     id TEXT PRIMARY KEY,
     campaignId TEXT NOT NULL,

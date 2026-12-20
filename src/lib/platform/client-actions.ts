@@ -105,6 +105,24 @@ const MUTATING_ACTIONS_THAT_REFRESH_BOOTSTRAP = new Set<string>([
   'reconstructCompendiumFromCampaignAction',
 ]);
 
+const COMPENDIUM_MUTATING_ACTIONS = new Set<string>([
+  'saveMagicItem',
+  'deleteMagicItem',
+  'saveMonster',
+  'deleteMonster',
+  'saveSpell',
+  'deleteSpell',
+  'saveSkill',
+  'deleteSkill',
+  'bulkImportAction',
+  'saveCustomMonsterAction',
+  'saveWeapon',
+  'saveArmor',
+  'bulkSaveImportedContentAction',
+  'resetCampaignSystemAction',
+  'reconstructCompendiumFromCampaignAction',
+]);
+
 async function callServerRpc<T = any>(action: string, ...args: any[]): Promise<T> {
   if (isStandaloneMobileRuntime()) {
     try {
@@ -319,8 +337,15 @@ async function callServerRpc<T = any>(action: string, ...args: any[]): Promise<T
         case 'catalogHandbookNewAction': res = await mobileAi.mobileCatalogHandbookNew(args[0]); break;
         case 'parsePdfAction': res = await mobileAi.mobileParsePdf(args[0], args[1]); break;
         case 'analyzeManualQuestAction': res = await mobileAi.mobileAnalyzeManualQuest(args[0], args[1]); break;
-        case 'resetCampaignSystemAction': res = await mobileSql.mobileResetCampaignSystemAction(args[0], args[1]); break;
+        case 'resetCampaignSystemAction': res = await mobileSql.mobileResetCampaignSystem(args[0], args[1]); break;
         case 'reconstructCompendiumFromCampaignAction': res = await mobileAi.mobileReconstructCompendiumFromCampaign(args[0]); break;
+
+        // Bastions (D&D 2024 DMG Chapter 8)
+        case 'getBastionsAction': res = await mobileSql.mobileGetBastions(args[0]); break;
+        case 'saveBastionAction': res = await mobileSql.mobileSaveBastion(args[0]); break;
+        case 'deleteBastionAction': res = await mobileSql.mobileDeleteBastion(args[0]); break;
+        case 'advanceBastionTurnAction': res = await mobileSql.mobileAdvanceBastionTurn(args[0], args[1], args[2]); break;
+        case 'generateBastionContentAction': res = await mobileAi.mobileGenerateBastionContent(args[0]); break;
 
         default:
           return {
@@ -334,7 +359,8 @@ async function callServerRpc<T = any>(action: string, ...args: any[]): Promise<T
         typeof window !== 'undefined' &&
         MUTATING_ACTIONS_THAT_REFRESH_BOOTSTRAP.has(action)
       ) {
-        window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+        const isFull = COMPENDIUM_MUTATING_ACTIONS.has(action);
+        window.dispatchEvent(new CustomEvent('dnd-data-updated', isFull ? { detail: { full: true } } : undefined));
       }
 
       return res as unknown as T;
@@ -411,7 +437,8 @@ async function callServerRpc<T = any>(action: string, ...args: any[]): Promise<T
       MUTATING_ACTIONS_THAT_REFRESH_BOOTSTRAP.has(action) &&
       (result as any)?.success
     ) {
-      window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+      const isFull = COMPENDIUM_MUTATING_ACTIONS.has(action);
+      window.dispatchEvent(new CustomEvent('dnd-data-updated', isFull ? { detail: { full: true } } : undefined));
     }
 
     return result;
@@ -787,5 +814,32 @@ export const deleteAssetAction = (fileName: string) =>
 export const listAssetsAction = () => callServerRpc('listAssetsAction');
 export const analyzeManualQuestAction = (...args: any[]) =>
   callServerRpc('analyzeManualQuestAction', ...args);
+
+// Bastions (D&D 2024 DMG Chapter 8)
+export const getBastionsAction = (campaignId: string) =>
+  callServerRpc('getBastionsAction', campaignId);
+export const saveBastionAction = (input: any) =>
+  callServerRpc('saveBastionAction', input);
+export const deleteBastionAction = (id: string) =>
+  callServerRpc('deleteBastionAction', id);
+export const advanceBastionTurnAction = (
+  bastionId: string,
+  mode: 'orders' | 'maintain',
+  options?: { customRoll?: number; ordersByInstance?: Record<string, { order: string; notes?: string }> }
+) => callServerRpc('advanceBastionTurnAction', bastionId, mode, options);
+export const generateBastionContentAction = (input: {
+  campaignId?: string;
+  mode: 'event' | 'facility' | 'overview';
+  bastionName: string;
+  ownerName: string;
+  characterLevel?: number;
+  locationName?: string;
+  facilityName?: string;
+  eventTitle?: string;
+  eventMechanics?: string;
+  customPrompt?: string;
+  selectedModel?: string;
+}) => callServerRpc('generateBastionContentAction', input);
+
 
 
