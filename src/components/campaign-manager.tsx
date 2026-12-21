@@ -114,7 +114,8 @@ import {
     ChevronRight,
     X,
     Zap,
-    Castle
+    Castle,
+    Dices
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -248,6 +249,10 @@ const BastionManager = dynamic(
   () => retryChunkImport(() => import('./bastion-manager').then((m) => m.BastionManager)),
   { loading: () => <SectionDynamicFallback />, ssr: false }
 );
+const DiceRoller = dynamic(
+  () => retryChunkImport(() => import('@/components/dice-roller').then((m) => m.DiceRoller)),
+  { loading: () => <SectionDynamicFallback />, ssr: false }
+);
 const NpcGenerator = dynamic(
   () => retryChunkImport(() => import('./npc-generator').then((m) => m.NpcGenerator)),
   { loading: () => <SectionDynamicFallback />, ssr: false }
@@ -344,6 +349,7 @@ const VIEW_METADATA: Record<string, { title: string, desc: string, icon: any }> 
     'lore': { title: 'Lore & Ambientazione', desc: 'Dossier canonici, fazioni, città e cronologie.', icon: BookMarked },
     'scheda-pg': { title: 'Scheda PG', desc: 'Scheda personaggio completa D&D.', icon: FileText },
     'bastioni': { title: 'Bastioni (2024)', desc: 'Gestione ufficiale dei Bastioni D&D 2024 (DMG Cap. 8) per ogni Personaggio Giocante.', icon: Castle },
+    'dadi': { title: 'Lancia Dadi', desc: 'Tutti i dadi di D&D (d4–d100) con formule, vantaggio, effetti e storico.', icon: Dices },
     'personaggi': { title: 'Personaggi Giocanti', desc: 'Gestisci gli eroi della tua storia.', icon: Users },
     'taverna': { title: 'Taverna', desc: "L'Oste serve risposte e sussurra segreti...", icon: Beer },
     'biblioteca': { title: 'Biblioteca delle Cronache', desc: 'Ogni volume racchiude un\'era di gesta.', icon: LibraryBig },
@@ -589,7 +595,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
       setViewStack((prev) => {
         if (prev.includes(normalized)) return prev;
         const next = [...prev, normalized];
-        if (next.length > 3) {
+        if (next.length > 5) {
           const dropIdx = next.findIndex((item) => item !== 'storia' && item !== normalized && item !== overlayView);
           if (dropIdx !== -1) {
             const [dropped] = next.splice(dropIdx, 1);
@@ -741,6 +747,8 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
               playerModeActive={playerModeActive}
             />
           );
+        case 'dadi':
+          return <DiceRoller />;
         case 'biblioteca': return <ArchiveView campaignId={activeCampaign.id} />;
         case 'homebrew': return <HomebrewCompendium campaign={activeCampaign} />;
         case 'riepilogo-png': return <NpcSummary campaignId={activeCampaign.id} npcs={npcs} />;

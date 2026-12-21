@@ -259,6 +259,7 @@ export const NAV_SECTIONS: NavSectionMeta[] = [
   { id: 'mappe', label: 'Mappe', description: 'Visualizzatore e mappe del territorio', category: 'creativi' },
   { id: 'lettere', label: 'Ordini e Lettere', description: 'Pergamene, proclami e corrispondenza di gioco', category: 'creativi' },
   { id: 'taverna', label: 'Taverna & Improvvisazione', description: 'Generatore di voci, bevande e incontri casuali', category: 'creativi' },
+  { id: 'dadi', label: 'Lancia Dadi', description: 'Lancio dadi completo D&D (d4–d100), formule, vantaggio e storico', category: 'creativi' },
 
   // Manuale
   { id: 'manuale-importa', label: 'Importazione Intelligente', description: 'Caricamento ed estrazione di dati dai manuali', category: 'manuale', defaultBlocked: true },
@@ -329,7 +330,7 @@ export function getVisibleViews(): string[] {
   // Se siamo in Modalità Giocatore e il PIN del Master NON è stato ancora configurato (e non siamo un client Live),
   // la vista Giocatore mostra esclusivamente la Bacheca ('bacheca') e la creazione della propria Scheda PG ('scheda-pg').
   if (isPlayerMode() && !isPolicyEnforcementReady()) {
-    return ['bacheca', 'scheda-pg'];
+    return ['bacheca', 'scheda-pg', 'dadi'];
   }
   if (typeof window === 'undefined') return RECOMMENDED_VISIBLE_VIEWS;
   const raw = localStorage.getItem('dnd_master_visible_views');
@@ -349,14 +350,21 @@ export function getVisibleViews(): string[] {
   try {
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
+      let next = parsed;
       if (
-        !parsed.includes('scheda-pg') &&
-        parsed.includes('personaggi') &&
+        !next.includes('scheda-pg') &&
+        next.includes('personaggi') &&
         localStorage.getItem('dnd_scheda_pg_explicit_pref') !== 'true'
       ) {
-        return [...parsed, 'scheda-pg'];
+        next = [...next, 'scheda-pg'];
       }
-      return parsed;
+      if (
+        !next.includes('dadi') &&
+        localStorage.getItem('dnd_dadi_explicit_pref') !== 'true'
+      ) {
+        next = [...next, 'dadi'];
+      }
+      return next;
     }
     return RECOMMENDED_VISIBLE_VIEWS;
   } catch {
@@ -369,6 +377,7 @@ export function setVisibleViews(views: string[]): void {
   const raw = JSON.stringify(views);
   localStorage.setItem('dnd_master_visible_views', raw);
   localStorage.setItem('dnd_scheda_pg_explicit_pref', 'true');
+  localStorage.setItem('dnd_dadi_explicit_pref', 'true');
   // Also update blocked views for compatibility
   const blocked = NAV_SECTIONS.map(s => s.id).filter(id => !views.includes(id));
   localStorage.setItem(STORAGE_KEYS.BLOCKED_VIEWS, JSON.stringify(blocked));
@@ -388,7 +397,7 @@ export function setVisibleViews(views: string[]): void {
 // Keep legacy wrapper for backwards compatibility
 export function getBlockedViews(): string[] {
   if (isPlayerMode() && !isPolicyEnforcementReady()) {
-    return NAV_SECTIONS.map(s => s.id).filter(id => id !== 'bacheca');
+    return NAV_SECTIONS.map(s => s.id).filter(id => id !== 'bacheca' && id !== 'scheda-pg' && id !== 'dadi');
   }
   const visible = getVisibleViews();
   return NAV_SECTIONS.map(s => s.id).filter(id => !visible.includes(id));
@@ -401,9 +410,9 @@ export function setBlockedViews(blocked: string[]): void {
 
 export function isViewBlockedInPlayerMode(viewId: string): boolean {
   if (!isPlayerMode()) return false;
-  if (viewId === 'bacheca' || viewId === 'scheda-pg') return false;
+  if (viewId === 'bacheca' || viewId === 'scheda-pg' || viewId === 'dadi') return false;
 
-  // Se il PIN del Master NON è ancora configurato (e non siamo un client Live), la schermata giocatore consente solo Bacheca e Scheda PG
+  // Se il PIN del Master NON è ancora configurato (e non siamo un client Live), la schermata giocatore consente Bacheca, Scheda PG e Lancia Dadi
   if (!isPolicyEnforcementReady()) {
     return true;
   }

@@ -52,22 +52,22 @@ export function ApiKeyGuidedModal({ open: externalOpen, onOpenChange, onNavigate
 
   return (
     <Dialog open={isOpen} onOpenChange={(val) => { if (!val) handleClose(); else setIsOpen(true); }}>
-      <DialogContent className="sm:max-w-[640px] w-[95vw] rounded-2xl border-primary/30 bg-card/95 backdrop-blur-xl p-0 overflow-hidden shadow-2xl">
-        <DialogHeader className="p-4 sm:p-6 pb-3 border-b bg-muted/20">
-          <div className="flex items-center gap-2.5">
+      <DialogContent className="flex flex-col gap-0 max-h-[88dvh] sm:max-w-[640px] w-[95vw] rounded-2xl border-primary/30 bg-card/95 backdrop-blur-xl p-0 overflow-hidden shadow-2xl">
+        <DialogHeader className="shrink-0 p-4 sm:p-6 pr-12 pb-3 border-b bg-muted/20 text-left">
+          <div className="flex items-start sm:items-center gap-2.5">
             <div className="p-2 rounded-xl bg-primary/20 text-primary shrink-0">
-              <KeyRound className="h-6 w-6" />
+              <KeyRound className="h-5 w-5 sm:h-6 sm:w-6" />
             </div>
-            <div className="min-w-0">
-              <DialogTitle className="font-headline text-lg sm:text-xl truncate">Guida Guidata: IA &amp; Sistema API Key</DialogTitle>
-              <DialogDescription className="text-xs">
+            <div className="min-w-0 space-y-0.5">
+              <DialogTitle className="font-headline text-base sm:text-xl leading-snug">Guida Guidata: IA &amp; Sistema API Key</DialogTitle>
+              <DialogDescription className="text-xs leading-snug">
                 Passo {step} di 3 — Usa l'app liberamente o attiva l'Intelligenza Artificiale
               </DialogDescription>
             </div>
           </div>
         </DialogHeader>
 
-        <div className="p-4 sm:p-6 space-y-4 max-h-[70vh] overflow-y-auto text-sm">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4 text-sm">
           {step === 1 && (
             <div className="space-y-3.5">
               <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs space-y-1.5 text-foreground/90">
@@ -155,8 +155,8 @@ export function ApiKeyGuidedModal({ open: externalOpen, onOpenChange, onNavigate
           )}
         </div>
 
-        <DialogFooter className="p-3 sm:p-6 pt-3 border-t bg-muted/20 flex flex-row items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
+        <DialogFooter className="shrink-0 p-3 sm:px-6 sm:py-4 border-t bg-muted/20 flex flex-row items-center justify-between sm:justify-between sm:space-x-0 gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             {[1, 2, 3].map((s) => (
               <span
                 key={s}

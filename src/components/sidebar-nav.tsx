@@ -46,6 +46,7 @@ import {
   Zap,
   ChevronDown,
   Castle,
+  Dices,
 } from 'lucide-react';
 import { SidebarTriggerIcon } from './sidebar-trigger-icon';
 import { cn } from "@/lib/utils";
@@ -113,6 +114,7 @@ const SIDEBAR_GROUPS: SidebarSectionGroup[] = [
       { id: 'oracolo-ai', label: 'Oracolo', icon: BrainCircuit },
       { id: 'combattimenti', label: 'Arena del Destino', icon: Sword },
       { id: 'mappe', label: 'Mappe', icon: Map },
+      { id: 'dadi', label: 'Lancia Dadi', icon: Dices },
     ],
   },
   {
@@ -372,10 +374,10 @@ export const SidebarNav = memo(function SidebarNav({ activeView, onViewChange, o
   };
 
   const isItemBlocked = (id: string) => {
-    if (id === 'bacheca' || id === 'scheda-pg') return false;
+    if (id === 'bacheca' || id === 'scheda-pg' || id === 'dadi') return false;
     if (!activePlayerMode) return false;
 
-    // Se il PIN del Master NON è configurato, solo Bacheca e Scheda PG sono accessibili ai giocatori
+    // Se il PIN del Master NON è configurato, solo Bacheca, Scheda PG e Lancia Dadi sono accessibili ai giocatori
     if (!hasPin) {
       return true;
     }
@@ -425,10 +427,10 @@ export const SidebarNav = memo(function SidebarNav({ activeView, onViewChange, o
   };
 
   const isItemVisible = (id: string) => {
-    if (id === 'bacheca' || id === 'scheda-pg') return true;
+    if (id === 'bacheca' || id === 'scheda-pg' || id === 'dadi') return true;
     if (!activePlayerMode) return true;
 
-    // Se il PIN del Master NON è configurato, la vista Giocatore mostra Bacheca e Scheda PG
+    // Se il PIN del Master NON è configurato, la vista Giocatore mostra Bacheca, Scheda PG e Lancia Dadi
     if (!hasPin) {
       return false;
     }
