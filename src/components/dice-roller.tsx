@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   Dices,
-  RotateCcw,
   Trash2,
   Volume2,
   VolumeX,
@@ -1193,11 +1192,24 @@ export function DiceRoller() {
     setFormulaError(null);
   };
 
-  const handleQuickDieRoll = (sides: StandardDie) => {
-    const modStr = modifier === 0 ? '' : modifier > 0 ? `+${modifier}` : `${modifier}`;
-    const formula = `1d${sides}${modStr}`;
-    setTray({ [sides]: 1 });
-    executeRoll(formula, sides === 20 ? rollMode : 'normal', `Lancio ${sides === 100 ? 'd%' : `d${sides}`}`);
+  const handleSelectPreset = (formula: string, mode?: RollMode) => {
+    setFormulaError(null);
+    setFormulaInput(formula);
+    setRollMode(mode ?? 'normal');
+
+    // Sync tray & modifier preview when the formula uses standard dice without keep rules
+    const { parsed } = parseFormula(formula);
+    if (parsed && parsed.terms.every((t) => t.sign === 1 && !t.keep && STANDARD_DICE.some((d) => d.sides === t.sides))) {
+      const nextTray: Record<number, number> = {};
+      parsed.terms.forEach((t) => {
+        nextTray[t.sides] = (nextTray[t.sides] || 0) + t.count;
+      });
+      setTray(nextTray);
+      setModifier(parsed.modifier);
+    } else {
+      setTray({});
+      setModifier(parsed?.modifier ?? 0);
+    }
   };
 
   const stats = useMemo(() => {
@@ -1252,7 +1264,7 @@ export function DiceRoller() {
             Altare dei Dadi
           </h2>
           <p className="text-xs sm:text-sm text-muted-foreground">
-            Tocca un dado per lanciarlo subito, oppure usa <span className="text-foreground font-medium">+</span> e la formula per combo personalizzate.
+            Seleziona uno o più dadi, regola il modificatore e poi premi <span className="text-foreground font-medium">Lancia</span>.
           </p>
         </div>
 
@@ -1396,9 +1408,9 @@ export function DiceRoller() {
                 <div className="flex flex-col items-center gap-3 text-muted-foreground">
                   <button
                     type="button"
-                    onClick={() => handleQuickDieRoll(20)}
+                    onClick={() => handleSelectPreset(modifier === 0 ? '1d20' : `1d20${modifier > 0 ? `+${modifier}` : modifier}`, rollMode)}
                     className="group transition-transform duration-200 hover:scale-105 active:scale-95 focus:outline-none"
-                    aria-label="Lancia 1d20"
+                    aria-label="Seleziona 1d20"
                   >
                     <DieShapeSvg
                       sides={20}
@@ -1409,7 +1421,7 @@ export function DiceRoller() {
                     />
                   </button>
                   <p className="text-sm text-muted-foreground">
-                    Tocca il d20 o scegli i dadi qui sotto per lanciare
+                    Seleziona i dadi qui sotto e poi premi Lancia
                   </p>
                 </div>
               ) : (
@@ -1555,20 +1567,6 @@ export function DiceRoller() {
                   <Dices className={cn('mr-2 h-4 w-4', isRolling && 'animate-spin')} />
                   Lancia
                 </Button>
-                {activeRoll && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    disabled={isRolling}
-                    onClick={() => executeRoll(activeRoll.formula, activeRoll.mode, activeRoll.label)}
-                    className="h-11 w-11 border-border/70 bg-background/70 shrink-0"
-                    title="Rilancia l'ultimo tiro"
-                    aria-label="Rilancia ultimo tiro"
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                  </Button>
-                )}
                 {(totalInTray > 0 || modifier !== 0 || formulaInput) && (
                   <Button
                     type="button"
@@ -1613,9 +1611,9 @@ export function DiceRoller() {
                     <button
                       type="button"
                       disabled={isRolling}
-                      onClick={() => handleQuickDieRoll(die.sides)}
+                      onClick={() => adjustTray(die.sides, 1)}
                       className="flex flex-col items-center gap-1.5 w-full focus:outline-none transition-transform duration-150 active:scale-90 hover:scale-105 touch-manipulation"
-                      title={`Lancia subito 1${die.label}`}
+                      title={`Aggiungi 1${die.label} alla selezione`}
                     >
                       <DieShapeSvg
                         sides={die.sides}
@@ -1664,7 +1662,7 @@ export function DiceRoller() {
           <div className="space-y-2">
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-semibold uppercase tracking-wider px-0.5">
               <Zap className="h-3.5 w-3.5 text-primary" />
-              Lanci Rapidi
+              Preset Rapidi
             </div>
             <div className="flex flex-wrap gap-2">
               {QUICK_PRESETS.map((preset) => (
@@ -1672,11 +1670,13 @@ export function DiceRoller() {
                   key={preset.label}
                   type="button"
                   disabled={isRolling}
-                  onClick={() => {
-                    if (preset.mode) setRollMode(preset.mode);
-                    executeRoll(preset.formula, preset.mode ?? 'normal', preset.label);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-card/70 px-3 py-2 text-xs hover:border-primary/50 hover:bg-primary/10 transition-colors active:scale-95 touch-manipulation"
+                  onClick={() => handleSelectPreset(preset.formula, preset.mode)}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs transition-colors active:scale-95 touch-manipulation',
+                    formulaInput === preset.formula && rollMode === (preset.mode ?? 'normal')
+                      ? 'border-primary/70 bg-primary/15 text-foreground'
+                      : 'border-border/60 bg-card/70 hover:border-primary/50 hover:bg-primary/10'
+                  )}
                 >
                   <span className="font-medium text-foreground">{preset.label}</span>
                   <span className="font-mono text-muted-foreground">{preset.formula}</span>
