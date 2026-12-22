@@ -603,7 +603,8 @@ export function getAppSetting(key: string, defaultValue?: string): string | null
       return row.value;
     }
     return defaultValue ?? null;
-  } catch {
+  } catch (err) {
+    console.error(`[DB] Errore lettura AppSetting "${key}":`, err);
     return defaultValue ?? null;
   }
 }
@@ -613,7 +614,15 @@ export function setAppSetting(key: string, value: string) {
     db.prepare(
       'INSERT INTO AppSetting (key, value, updatedAt) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = CURRENT_TIMESTAMP'
     ).run(key, value);
-  } catch {}
+  } catch (err) {
+    console.error(`[DB] Errore scrittura AppSetting "${key}":`, err);
+  }
+}
+
+export function setAppSettingStrict(key: string, value: string) {
+  db.prepare(
+    'INSERT INTO AppSetting (key, value, updatedAt) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = CURRENT_TIMESTAMP'
+  ).run(key, value);
 }
 
 export function logApiUsage(service: string, status: string) {

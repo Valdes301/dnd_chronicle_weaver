@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import db, { ensureSystemCampaignRow, getAppSetting, setAppSetting } from '@/lib/db';
+import db, { dbPath, ensureSystemCampaignRow, getAppSetting, setAppSetting, setAppSettingStrict } from '@/lib/db';
 import { getAssetDir } from '@/lib/actions/utils';
 
 export const SYNC_SECRET_SETTING_KEY = 'sync_master_secret';
@@ -60,26 +60,61 @@ function isSensitiveSettingKey(key: string): boolean {
   return false;
 }
 
+function getEnvSyncSecret(): string {
+  const raw = String(process.env.SYNC_MASTER_SECRET || '').trim();
+  return raw.length >= 24 ? raw : '';
+}
+
+function persistSyncSecretOrThrow(secret: string): string {
+  try {
+    setAppSettingStrict(SYNC_SECRET_SETTING_KEY, secret);
+    const readBack = (getAppSetting(SYNC_SECRET_SETTING_KEY) || '').trim();
+    if (readBack !== secret) {
+      throw new Error('verifica rilettura fallita');
+    }
+    return secret;
+  } catch (err: any) {
+    const detail = err?.message ? ` (${err.message})` : '';
+    throw new Error(
+      `Impossibile salvare il Token di sincronizzazione nel database SQLite "${dbPath}"${detail}. Verifica i permessi di scrittura della cartella /data del container Docker (non deve essere read-only).`
+    );
+  }
+}
+
 export function getOrCreateSyncSecret(): string {
+  const envSecret = getEnvSyncSecret();
+  if (envSecret) {
+    return envSecret;
+  }
   const existing = (getAppSetting(SYNC_SECRET_SETTING_KEY) || '').trim();
   if (existing && existing.length >= 24) {
     return existing;
   }
   const secret = crypto.randomBytes(24).toString('base64url');
-  setAppSetting(SYNC_SECRET_SETTING_KEY, secret);
-  return secret;
+  return persistSyncSecretOrThrow(secret);
 }
 
 export function regenerateSyncSecret(): string {
+  if (getEnvSyncSecret()) {
+    throw new Error(
+      'Il Token di sincronizzazione è fissato tramite variabile ambiente SYNC_MASTER_SECRET nel container Docker. Modifica quella variabile per cambiarlo.'
+    );
+  }
   const secret = crypto.randomBytes(24).toString('base64url');
-  setAppSetting(SYNC_SECRET_SETTING_KEY, secret);
-  return secret;
+  return persistSyncSecretOrThrow(secret);
 }
 
 function normalizeServerUrlInput(raw?: string | null): string {
   const clean = String(raw || '').trim().replace(/\/+$/, '');
   if (!clean) return '';
   if (!/^https?:\/\//i.test(clean)) return '';
+  const portSlashMatch = clean.match(/^(https?:\/\/)(\d{1,3}(?:\.\d{1,3}){3}|localhost|[^/:?#]+\.local)\/(\d{2,5})$/i);
+  if (portSlashMatch) {
+    const portNum = Number(portSlashMatch[3]);
+    if (Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535) {
+      return `${portSlashMatch[1]}${portSlashMatch[2]}:${portNum}`;
+    }
+  }
   return clean;
 }
 
@@ -353,17 +388,17 @@ export function saveServerEndpointConfig(localUrl: string, externalUrl: string, 
 }
 
 export function extractSyncTokenFromHeaders(headers: Headers): string {
-  const direct = (headers.get('x-sync-token') || '').trim();
+  const direct = (headers.get('x-sync-token') || '').trim().replace(/^["']|["']$/g, '');
   if (direct) return direct;
   const auth = (headers.get('authorization') || '').trim();
   if (/^bearer\s+/i.test(auth)) {
-    return auth.replace(/^bearer\s+/i, '').trim();
+    return auth.replace(/^bearer\s+/i, '').trim().replace(/^["']|["']$/g, '');
   }
   return '';
 }
 
 export function verifySyncToken(candidateToken: string): boolean {
-  const candidate = (candidateToken || '').trim();
+  const candidate = (candidateToken || '').trim().replace(/^["']|["']$/g, '');
   if (!candidate) return false;
   const stored = getOrCreateSyncSecret();
   const a = Buffer.from(candidate, 'utf8');
@@ -373,14 +408,20 @@ export function verifySyncToken(candidateToken: string): boolean {
 }
 
 export function diagnoseSyncTokenFailure(candidateToken: string): string {
-  const clean = (candidateToken || '').trim();
+  const clean = (candidateToken || '').trim().replace(/^["']|["']$/g, '');
   if (!clean) {
     return 'Token di sincronizzazione mancante nella richiesta.';
   }
   if (/^TAV-/i.test(clean) || /^[A-Z2-7]{16,32}$/.test(clean)) {
     return 'Token non valido: sembra un codice/QR per Giocatori (Sezione 1 o 3). Usa il Token o QR della Sezione 4 (Sync Master Android ↔ Server).';
   }
-  return 'Token di sincronizzazione non valido o rigenerato sul Server. Verifica o riscansiona il Token dalla Sezione 4 del Server.';
+  const envSecret = getEnvSyncSecret();
+  const persisted = (getAppSetting(SYNC_SECRET_SETTING_KEY) || '').trim();
+  if (!envSecret && !persisted) {
+    return 'Il Server non riesce a leggere o salvare il Token di sincronizzazione nel database SQLite (permessi cartella /data o volume read-only?).';
+  }
+  const expectedLen = (envSecret || persisted).length;
+  return `Token di sincronizzazione non valido o rigenerato sul Server (lunghezza ricevuta: ${clean.length}, attesa: ${expectedLen}). Verifica o riscansiona il Token dalla Sezione 4 del Server.`;
 }
 
 export function canonicalizeAssetReference(rawUrl?: string | null): string | null | undefined {

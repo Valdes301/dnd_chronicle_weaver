@@ -1606,14 +1606,14 @@ export async function restoreBackupData(jsonString: string) {
         try {
             db.transaction(() => {
                 const existingTables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((t: any) => t.name);
-                const preservedApiKeys = existingTables.includes('AppSetting')
-                    ? (db.prepare(`SELECT key FROM AppSetting WHERE key = 'gemini_api_key' OR key LIKE 'api_key_override_%'`).all() as Array<{ key: string }>)
+                const preservedAppSettings = existingTables.includes('AppSetting')
+                    ? (db.prepare(`SELECT key FROM AppSetting WHERE key = 'gemini_api_key' OR key LIKE 'api_key_override_%' OR key IN ('sync_master_secret', 'server_local_url', 'server_external_url', 'server_last_container_port')`).all() as Array<{ key: string }>)
                     : [];
-                const preservedKeyNames = new Set(preservedApiKeys.map((r) => r.key));
+                const preservedKeyNames = new Set(preservedAppSettings.map((r) => r.key));
                 for (const table of existingTables) {
                     if (table === 'sqlite_sequence' || table.startsWith('sqlite_')) continue;
                     if (table === 'AppSetting') {
-                        db.prepare(`DELETE FROM AppSetting WHERE key != 'gemini_api_key' AND key NOT LIKE 'api_key_override_%'`).run();
+                        db.prepare(`DELETE FROM AppSetting WHERE key != 'gemini_api_key' AND key NOT LIKE 'api_key_override_%' AND key NOT IN ('sync_master_secret', 'server_local_url', 'server_external_url', 'server_last_container_port')`).run();
                     } else {
                         db.prepare(`DELETE FROM ${table}`).run();
                     }
@@ -1628,7 +1628,15 @@ export async function restoreBackupData(jsonString: string) {
                         if (!row || typeof row !== 'object') continue;
                         if (targetTable === 'AppSetting') {
                             const rowKey = String((row as any).key || '');
-                            if ((rowKey === 'gemini_api_key' || rowKey.startsWith('api_key_override_')) && preservedKeyNames.has(rowKey)) {
+                            if (
+                                (rowKey === 'gemini_api_key' ||
+                                    rowKey.startsWith('api_key_override_') ||
+                                    rowKey === 'sync_master_secret' ||
+                                    rowKey === 'server_local_url' ||
+                                    rowKey === 'server_external_url' ||
+                                    rowKey === 'server_last_container_port') &&
+                                preservedKeyNames.has(rowKey)
+                            ) {
                                 continue;
                             }
                         }

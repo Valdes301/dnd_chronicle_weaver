@@ -22,6 +22,8 @@ import {
   ChevronDown,
   CloudCog,
   Copy,
+  Eye,
+  EyeOff,
   Globe,
   ImageUp,
   KeyRound,
@@ -89,6 +91,7 @@ export function MasterServerSyncDialog() {
 
   // QR Code generated for Server Mode
   const [serverQrDataUrl, setServerQrDataUrl] = useState<string>('');
+  const [showSyncToken, setShowSyncToken] = useState(false);
 
   // Sync Progress State
   const [isSyncing, setIsSyncing] = useState(false);
@@ -129,7 +132,8 @@ export function MasterServerSyncDialog() {
     const handleOpen = () => {
       const cfg = getMasterServerSyncConfig();
       setSyncCfg(cfg);
-      const nextLocal = cfg.localUrl || (typeof window !== 'undefined' ? window.location.origin : '');
+      const nextLocal =
+        cfg.localUrl || (!isCapacitorApp && !isMobileRuntime && typeof window !== 'undefined' ? window.location.origin : '');
       const nextExternal = cfg.externalUrl || '';
       setLocalUrlInput(nextLocal);
       setExternalUrlInput(nextExternal);
@@ -224,9 +228,14 @@ export function MasterServerSyncDialog() {
     return () => window.removeEventListener('dnd-cloudflare-auth-changed', onCfChanged);
   }, [isCapacitorApp, externalUrlInput, localUrlInput]);
 
-  // Generate QR code for server pairing
+  // Generate QR code for server pairing (Server/Web only)
   useEffect(() => {
-    if (!isOpen || typeof window === 'undefined') return;
+    if (!isOpen || isCapacitorApp || isMobileRuntime || typeof window === 'undefined') {
+      if (isCapacitorApp || isMobileRuntime) {
+        setServerQrDataUrl('');
+      }
+      return;
+    }
     const origin = window.location.origin;
     const publicOrigin = isPublicHttpsUrl(origin) ? origin : '';
     const resolvedExt = isPublicHttpsUrl(externalUrlInput.trim()) ? externalUrlInput.trim() : publicOrigin;
@@ -245,7 +254,7 @@ export function MasterServerSyncDialog() {
         setServerQrDataUrl(url);
       }
     });
-  }, [isOpen, localUrlInput, externalUrlInput, tokenInput]);
+  }, [isOpen, isCapacitorApp, isMobileRuntime, localUrlInput, externalUrlInput, tokenInput]);
 
   const stopCamera = () => {
     if (rafRef.current !== null) {
@@ -555,6 +564,8 @@ export function MasterServerSyncDialog() {
       syncToken: tokenInput.trim(),
     });
     setSyncCfg(nextConfig);
+    setLocalUrlInput(nextConfig.localUrl || '');
+    setExternalUrlInput(nextConfig.externalUrl || '');
     setLastDirection(direction);
 
     setIsSyncing(true);
@@ -618,6 +629,14 @@ export function MasterServerSyncDialog() {
     Boolean(syncResult && !syncResult.success) &&
     /pagina html|openmediavault|porta corretta/i.test(`${syncResult?.error || ''} ${syncResult?.summary || ''}`);
 
+  const isTokenMismatch =
+    Boolean(syncResult && !syncResult.success) &&
+    /token di sincronizzazione non valido|rigenerato sul server|non riesce a leggere o salvare il token/i.test(
+      `${syncResult?.error || ''} ${syncResult?.summary || ''}`
+    );
+
+  const isClientSyncOnly = isCapacitorApp || isMobileRuntime;
+
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
       <DialogContent className="sm:max-w-2xl w-[95vw] max-h-[92vh] overflow-y-auto border-violet-500/40 bg-stone-950 text-stone-100 rounded-2xl">
@@ -627,7 +646,9 @@ export function MasterServerSyncDialog() {
             <span>Centro Sincronizzazione Master &amp; Server</span>
           </DialogTitle>
           <DialogDescription className="text-xs text-stone-400">
-            Mostra il QR code del server per collegare i dispositivi Android, oppure scansiona il QR del server master per sincronizzare campagne e dati.
+            {isClientSyncOnly
+              ? 'Scansiona il QR della Sezione 4 del Server oppure inserisci indirizzi e Token per sincronizzare campagne e dati.'
+              : 'Mostra il QR code del server per collegare i dispositivi Android, oppure scansiona il QR del server master per sincronizzare campagne e dati.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -703,6 +724,16 @@ export function MasterServerSyncDialog() {
               </div>
             )}
 
+            {isTokenMismatch && (
+              <div className="p-3 rounded-lg bg-rose-950/35 border border-rose-500/40 text-[11px] text-rose-100 space-y-1">
+                <p className="font-semibold">Come risolvere l&apos;errore di Token:</p>
+                <p className="text-rose-100/90 leading-relaxed">
+                  1) Torna alla configurazione, tocca l&apos;icona occhio sul campo <strong>Token Segreto</strong> e confrontalo con quello mostrato nella <strong>Sezione 4 del Server</strong>.<br />
+                  2) Se il token continua a fallire anche dopo averlo rigenerato, verifica che nel container Docker la cartella dati (<span className="font-mono">/app/data</span>) abbia permessi di scrittura.
+                </p>
+              </div>
+            )}
+
             {needsCloudflareAuth && (
               <div className="pt-2 border-t border-stone-800 space-y-2">
                 {renderRemoteSecurityControls(syncResult.cloudflareAuthUrl, true)}
@@ -737,51 +768,57 @@ export function MasterServerSyncDialog() {
           </div>
         ) : (
           <div className="space-y-6">
-            {/* GRIGLIA DOPPIA: 1. QR Code Server (da far scansionare) | 2. Scanner & Config (per Android) */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* GRIGLIA DOPPIA su Server/Web | COLONNA UNICA su App Android */}
+            <div className={isClientSyncOnly ? 'grid grid-cols-1 gap-4' : 'grid grid-cols-1 md:grid-cols-2 gap-4'}>
               
-              {/* COLONNA 1: QR CODE CREATO DAL SERVER */}
-              <div className="p-4 rounded-xl border border-violet-500/30 bg-violet-950/15 flex flex-col items-center text-center space-y-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-violet-300">
-                  <QrCode className="h-4 w-4 text-violet-400" />
-                  QR Code del Server (Mostra ad Android)
-                </div>
-                <p className="text-[11px] text-stone-400 leading-tight">
-                  Inquadra questo QR con l'app Android per sincronizzare automaticamente istantaneamente dati e immagini.
-                </p>
+              {/* COLONNA 1: QR CODE CREATO DAL SERVER (solo Server/Web) */}
+              {!isClientSyncOnly && (
+                <div className="p-4 rounded-xl border border-violet-500/30 bg-violet-950/15 flex flex-col items-center text-center space-y-3">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-violet-300">
+                    <QrCode className="h-4 w-4 text-violet-400" />
+                    QR Code del Server (Mostra ad Android)
+                  </div>
+                  <p className="text-[11px] text-stone-400 leading-tight">
+                    Inquadra questo QR con l&apos;app Android per sincronizzare automaticamente istantaneamente dati e immagini.
+                  </p>
 
-                <div className="p-3 bg-white rounded-xl shadow-lg inline-block my-1">
-                  {serverQrDataUrl ? (
-                    <img src={serverQrDataUrl} alt="Server QR Pairing" className="w-40 h-40 object-contain mx-auto" />
-                  ) : (
-                    <div className="w-40 h-40 flex items-center justify-center text-stone-400 text-xs">
-                      <Loader2 className="h-6 w-6 animate-spin text-violet-600" />
-                    </div>
-                  )}
-                </div>
+                  <div className="p-3 bg-white rounded-xl shadow-lg inline-block my-1">
+                    {serverQrDataUrl ? (
+                      <img src={serverQrDataUrl} alt="Server QR Pairing" className="w-40 h-40 object-contain mx-auto" />
+                    ) : (
+                      <div className="w-40 h-40 flex items-center justify-center text-stone-600 text-[11px] px-2 text-center leading-snug">
+                        {tokenInput.trim() ? (
+                          <Loader2 className="h-6 w-6 animate-spin text-violet-600" />
+                        ) : (
+                          'Attendi il caricamento del Token dal Server o inseriscilo qui accanto per generare il QR.'
+                        )}
+                      </div>
+                    )}
+                  </div>
 
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    const origin = typeof window !== 'undefined' ? window.location.origin : '';
-                    const publicOrigin = origin && !isPrivateLanOrLocalUrl(origin) ? origin : '';
-                    const pairingString = JSON.stringify({
-                      serverUrl: localUrlInput.trim() || externalUrlInput.trim() || origin,
-                      localUrl: localUrlInput.trim() || (origin && isPrivateLanOrLocalUrl(origin) ? origin : ''),
-                      externalUrl: externalUrlInput.trim() || publicOrigin,
-                      syncToken: tokenInput.trim(),
-                    });
-                    navigator.clipboard.writeText(pairingString);
-                    toast({ title: 'Dati di accoppiamento copiati negli appunti!' });
-                  }}
-                  className="gap-1.5 text-xs border-violet-500/30 hover:bg-violet-900/40 text-violet-200 w-full"
-                >
-                  <Copy className="h-3.5 w-3.5 text-violet-400" />
-                  Copia Stringa Accoppiamento
-                </Button>
-              </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+                      const publicOrigin = origin && !isPrivateLanOrLocalUrl(origin) ? origin : '';
+                      const pairingString = JSON.stringify({
+                        serverUrl: localUrlInput.trim() || externalUrlInput.trim() || origin,
+                        localUrl: localUrlInput.trim() || (origin && isPrivateLanOrLocalUrl(origin) ? origin : ''),
+                        externalUrl: externalUrlInput.trim() || publicOrigin,
+                        syncToken: tokenInput.trim(),
+                      });
+                      navigator.clipboard.writeText(pairingString);
+                      toast({ title: 'Dati di accoppiamento copiati negli appunti!' });
+                    }}
+                    className="gap-1.5 text-xs border-violet-500/30 hover:bg-violet-900/40 text-violet-200 w-full"
+                  >
+                    <Copy className="h-3.5 w-3.5 text-violet-400" />
+                    Copia Stringa Accoppiamento
+                  </Button>
+                </div>
+              )}
 
               {/* COLONNA 2: SCANSIONE QR & CONFIGURAZIONE */}
               <div className="p-4 rounded-xl border border-violet-500/30 bg-violet-950/15 flex flex-col justify-between space-y-3">
@@ -892,14 +929,24 @@ export function MasterServerSyncDialog() {
                     <Label htmlFor="master-sync-token" className="text-[11px] text-stone-300 font-medium">
                       Token Segreto
                     </Label>
-                    <Input
-                      id="master-sync-token"
-                      type="password"
-                      placeholder="Token di sincronizzazione"
-                      value={tokenInput}
-                      onChange={(e) => setTokenInput(e.target.value)}
-                      className="bg-stone-900 border-stone-700 h-8 text-xs font-mono text-stone-100"
-                    />
+                    <div className="relative">
+                      <Input
+                        id="master-sync-token"
+                        type={showSyncToken ? 'text' : 'password'}
+                        placeholder="Token di sincronizzazione"
+                        value={tokenInput}
+                        onChange={(e) => setTokenInput(e.target.value)}
+                        className="bg-stone-900 border-stone-700 h-8 pr-9 text-xs font-mono text-stone-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowSyncToken((prev) => !prev)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-100"
+                        title={showSyncToken ? 'Nascondi token' : 'Mostra token'}
+                      >
+                        {showSyncToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 </div>
 

@@ -3,7 +3,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { registerDeviceAction, saveSystemSetting, unlockDeviceToMasterAction } from '@/lib/platform/client-actions';
 import { triggerBootstrapReload } from '@/lib/platform/actions-adapter';
-import { isStandaloneMobileRuntime } from '@/lib/platform/runtime';
 import {
   clearLocalPinProtection,
   isPinConfigured,
@@ -127,10 +126,10 @@ export function DeviceSyncProvider({
         if (storedChar) {
           setCharacterNameState(storedChar);
           setPgOnboardingInput(storedChar);
-        } else if (joinParam === 'server' && !isStandaloneMobileRuntime()) {
+        } else if (joinParam === 'server') {
           setOnboardingStep('player');
           setShowRoleOnboarding(true);
-        } else if (!isStandaloneMobileRuntime() && !isLiveClientActive() && !roleDone) {
+        } else if (!isLiveClientActive() && !roleDone) {
           setOnboardingStep('choose');
           setShowRoleOnboarding(true);
         }
@@ -145,7 +144,7 @@ export function DeviceSyncProvider({
       if (storedChar) {
         setCharacterNameState(storedChar);
         setPgOnboardingInput(storedChar);
-      } else if (!isStandaloneMobileRuntime() && !isLiveClientActive() && !roleDone) {
+      } else if (!isLiveClientActive() && !roleDone) {
         setOnboardingStep('choose');
         setShowRoleOnboarding(true);
       }
@@ -359,7 +358,6 @@ export function DeviceSyncProvider({
         const resolvedCharName = (localStorage.getItem('dnd_player_character_name') || dbCharName || '').trim();
         const roleAlreadyChosen = localStorage.getItem('dnd_role_onboarding_done') === '1';
         if (
-          !isStandaloneMobileRuntime() &&
           device.mode === 'player' &&
           !nowBlocked &&
           !resolvedCharName &&

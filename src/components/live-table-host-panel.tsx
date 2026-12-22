@@ -195,7 +195,17 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
     setIsLoadingServerPairing(true);
     void getSyncPairingInfoAction()
       .then((res) => {
-        if (cancelled || !res?.success || !res.data) return;
+        if (cancelled) return;
+        if (!res?.success || !res.data) {
+          if (res?.error) {
+            toast({
+              variant: 'destructive',
+              title: 'Errore Token di Sincronizzazione Server',
+              description: res.error,
+            });
+          }
+          return;
+        }
         const tok = String(res.data.syncToken || res.data.token || '');
         if (tok) setServerSyncToken(tok);
 

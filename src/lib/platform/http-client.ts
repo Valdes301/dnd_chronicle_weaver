@@ -17,6 +17,13 @@ const CF_SERVICE_TOKEN_STORAGE_KEY = 'dnd_cf_service_token_v1';
 export function normalizeServerBaseUrl(rawUrl: string): string {
   const trimmed = (rawUrl || '').trim().replace(/\/+$/, '');
   if (!trimmed) return '';
+  const portSlashMatch = trimmed.match(/^(https?:\/\/)(\d{1,3}(?:\.\d{1,3}){3}|localhost|[^/:?#]+\.local)\/(\d{2,5})$/i);
+  if (portSlashMatch) {
+    const portNum = Number(portSlashMatch[3]);
+    if (Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535) {
+      return `${portSlashMatch[1]}${portSlashMatch[2]}:${portNum}`;
+    }
+  }
   return trimmed;
 }
 
