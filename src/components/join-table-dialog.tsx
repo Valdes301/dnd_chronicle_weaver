@@ -46,6 +46,7 @@ import {
   getCloudflareCookieStatus,
   getCloudflareServiceToken,
   getMtlsCertificateStatus,
+  isPublicHttpsUrl,
   saveCloudflareServiceToken,
   selectMtlsClientCertificate,
   type MtlsCertStatus,
@@ -130,8 +131,12 @@ export function JoinTableDialog() {
       }
       if (isCapacitorApp) {
         void getMtlsCertificateStatus().then(setMtlsStatus).catch(() => {});
-        const targetCfUrl = savedExternal || (!/^https?:\/\/(localhost|127\.|192\.168\.|10\.|172\.)/i.test(savedUrl) ? savedUrl : '');
-        void getCloudflareCookieStatus(targetCfUrl).then((st) => setCfCookieHas(st.hasCookie)).catch(() => {});
+        const targetCfUrl = [savedExternal, savedUrl].find((u) => isPublicHttpsUrl(u)) || '';
+        if (targetCfUrl) {
+          void getCloudflareCookieStatus(targetCfUrl).then((st) => setCfCookieHas(st.hasCookie)).catch(() => {});
+        } else {
+          setCfCookieHas(false);
+        }
       }
     }
   }, [playerCharacterName, isCapacitorApp]);
@@ -145,8 +150,12 @@ export function JoinTableDialog() {
       setCharNameError(false);
       if (isCapacitorApp) {
         void getMtlsCertificateStatus().then(setMtlsStatus).catch(() => {});
-        const targetCfUrl = serverExternalInput.trim() || serverLocalInput.trim();
-        void getCloudflareCookieStatus(targetCfUrl).then((st) => setCfCookieHas(st.hasCookie)).catch(() => {});
+        const targetCfUrl = [serverExternalInput.trim(), serverLocalInput.trim()].find((u) => isPublicHttpsUrl(u)) || '';
+        if (targetCfUrl) {
+          void getCloudflareCookieStatus(targetCfUrl).then((st) => setCfCookieHas(st.hasCookie)).catch(() => {});
+        } else {
+          setCfCookieHas(false);
+        }
       }
     }
   }, [isJoinDialogOpen, playerCharacterName, isCapacitorApp, serverExternalInput, serverLocalInput]);
@@ -154,8 +163,12 @@ export function JoinTableDialog() {
   useEffect(() => {
     if (typeof window === 'undefined' || !isCapacitorApp) return;
     const onCfChanged = () => {
-      const targetCfUrl = serverExternalInput.trim() || serverLocalInput.trim();
-      void getCloudflareCookieStatus(targetCfUrl).then((st) => setCfCookieHas(st.hasCookie)).catch(() => {});
+      const targetCfUrl = [serverExternalInput.trim(), serverLocalInput.trim()].find((u) => isPublicHttpsUrl(u)) || '';
+      if (targetCfUrl) {
+        void getCloudflareCookieStatus(targetCfUrl).then((st) => setCfCookieHas(st.hasCookie)).catch(() => {});
+      } else {
+        setCfCookieHas(false);
+      }
     };
     window.addEventListener('dnd-cloudflare-auth-changed', onCfChanged);
     return () => window.removeEventListener('dnd-cloudflare-auth-changed', onCfChanged);
@@ -422,13 +435,16 @@ export function JoinTableDialog() {
     toast({ title: 'Certificato mTLS rimosso' });
   };
 
+  const getCfTargetUrl = () =>
+    [serverExternalInput.trim(), serverLocalInput.trim()].find((u) => isPublicHttpsUrl(u)) || '';
+
   const handleAuthenticateCloudflare = async () => {
-    const targetUrl = (serverExternalInput.trim() || serverLocalInput.trim());
-    if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+    const targetUrl = getCfTargetUrl();
+    if (!targetUrl) {
       toast({
         variant: 'destructive',
-        title: 'Indirizzo HTTPS mancante',
-        description: 'Inserisci prima l’indirizzo Proxy (HTTPS) del server protetto da Cloudflare.',
+        title: 'Indirizzo HTTPS pubblico mancante',
+        description: 'Inserisci prima l’indirizzo Proxy (HTTPS) protetto da Cloudflare (es. https://tavolo.tuodominio.it), non un indirizzo locale LAN.',
       });
       return;
     }
@@ -451,7 +467,7 @@ export function JoinTableDialog() {
   };
 
   const handleClearCloudflare = async () => {
-    const targetUrl = (serverExternalInput.trim() || serverLocalInput.trim());
+    const targetUrl = getCfTargetUrl();
     await clearCloudflareAuth(targetUrl || undefined);
     setCfCookieHas(false);
     toast({ title: 'Sessione Cloudflare rimossa' });
@@ -887,7 +903,7 @@ export function JoinTableDialog() {
                               type="button"
                               size="sm"
                               variant="outline"
-                              disabled={cfAuthenticating || (!serverExternalInput.trim() && !serverLocalInput.trim())}
+                              disabled={cfAuthenticating || !getCfTargetUrl()}
                               onClick={() => void handleAuthenticateCloudflare()}
                               className="h-7 text-[11px] gap-1 border-amber-500/40 text-amber-200"
                             >

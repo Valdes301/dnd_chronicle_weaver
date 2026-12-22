@@ -30,6 +30,33 @@ export function getOriginSafe(rawUrl: string): string {
   }
 }
 
+export function isPrivateLanOrLocalUrl(rawUrl: string): boolean {
+  const normalized = normalizeServerBaseUrl(rawUrl);
+  if (!normalized) return false;
+  try {
+    const u = new URL(normalized);
+    const h = u.hostname.toLowerCase();
+    return (
+      h === 'localhost' ||
+      h === '127.0.0.1' ||
+      h === '::1' ||
+      h === '[::1]' ||
+      h.endsWith('.local') ||
+      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(h) ||
+      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h) ||
+      /^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(h)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isPublicHttpsUrl(rawUrl: string): boolean {
+  const normalized = normalizeServerBaseUrl(rawUrl);
+  if (!/^https:\/\//i.test(normalized)) return false;
+  return !isPrivateLanOrLocalUrl(normalized);
+}
+
 export function isCrossOriginExternalUrl(url: string): boolean {
   if (!/^https?:\/\//i.test(url)) return false;
   if (typeof window === 'undefined') return true;
@@ -183,6 +210,13 @@ export async function authenticateCloudflareAccess(
     return { authenticated: false, error: 'Inserisci prima un indirizzo HTTPS valido del server.' };
   }
   const origin = getOriginSafe(normalized);
+  if (!isPublicHttpsUrl(normalized)) {
+    return {
+      authenticated: false,
+      origin,
+      error: `Cloudflare Access (OTP) richiede l’indirizzo pubblico HTTPS del server (es. https://cronache.tuodominio.it), non un indirizzo locale come ${origin}.`,
+    };
+  }
 
   if (!isCapacitorNative()) {
     return {
@@ -265,6 +299,33 @@ function mergeCookieHeaders(existingCookie: string | undefined, extraCookie: str
     .join('; ');
 }
 
+function formatHostPath(rawUrl?: string): string {
+  if (!rawUrl) return '';
+  try {
+    const u = new URL(rawUrl);
+    return `${u.host}${u.pathname}`;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function buildHtmlResponseError(requestUrl: string, finalUrl?: string, status?: number): string {
+  const effectiveUrl = finalUrl || requestUrl;
+  const targetLabel = formatHostPath(effectiveUrl) || formatHostPath(requestUrl);
+  const reqHost = formatHostPath(requestUrl);
+  const reqIsPublicHttps = isPublicHttpsUrl(requestUrl);
+  const finalIsPrivateLan = Boolean(finalUrl && isPrivateLanOrLocalUrl(finalUrl));
+  const targetIsPrivateLan = isPrivateLanOrLocalUrl(effectiveUrl);
+
+  if (reqIsPublicHttps && finalIsPrivateLan) {
+    return `Il Proxy HTTPS (${reqHost}) ha reindirizzato alla pagina HTML locale ${targetLabel} invece dei dati JSON. Verifica che il Tunnel/Proxy punti alla porta di Tessitore di Cronache (es. :3000) e non a OpenMediaVault (:80).`;
+  }
+  if (targetIsPrivateLan) {
+    return `Ricevuta una pagina HTML (HTTP ${status || 200}) da ${targetLabel} invece dei dati JSON dell’app. Verifica che l’URL Locale includa la porta corretta (es. :3000) e non punti a OpenMediaVault (:80).`;
+  }
+  return `Il server ha restituito una pagina HTML (HTTP ${status || 200}) da ${targetLabel} invece dei dati JSON. Verifica che l’indirizzo punti a Tessitore di Cronache (es. :3000) e non a un altro pannello web.`;
+}
+
 function detectCloudflareAccessChallenge(params: {
   requestUrl: string;
   finalUrl?: string;
@@ -276,6 +337,8 @@ function detectCloudflareAccessChallenge(params: {
   usedMtls?: boolean;
 }): { required: boolean; authUrl: string; message: string } {
   const origin = getOriginSafe(params.requestUrl);
+  const requestIsPublicHttps = isPublicHttpsUrl(params.requestUrl);
+  const finalIsPrivateLan = Boolean(params.finalUrl && isPrivateLanOrLocalUrl(params.finalUrl));
   const finalLow = String(params.finalUrl || '').toLowerCase();
   const cfMitigated = getHeaderCaseInsensitive(params.headers, 'cf-mitigated').toLowerCase();
   const cfRay = getHeaderCaseInsensitive(params.headers, 'cf-ray');
@@ -308,15 +371,24 @@ function detectCloudflareAccessChallenge(params: {
 
   const isApiPath = /\/api\/(sync|bootstrap|action)/i.test(params.requestUrl);
 
-  const required =
+  const looksExplicitCloudflare =
     isWafChallenge ||
     cfMitigated === 'access' ||
     isCfUrl ||
-    isCfAccessBody ||
-    (params.parsedJson === null &&
-      looksHtml &&
-      isApiPath &&
-      (params.status === 200 || params.status === 302 || params.status === 401 || params.status === 403));
+    isCfAccessBody;
+
+  const looksPublicHttpsApiGate =
+    requestIsPublicHttps &&
+    params.parsedJson === null &&
+    looksHtml &&
+    isApiPath &&
+    (params.status === 302 ||
+      params.status === 401 ||
+      params.status === 403 ||
+      (params.status === 200 && Boolean(cfRay)));
+
+  const required =
+    !finalIsPrivateLan && (looksExplicitCloudflare || looksPublicHttpsApiGate);
 
   const diagParts = [
     `HTTP ${params.status || 0}`,
@@ -324,13 +396,8 @@ function detectCloudflareAccessChallenge(params: {
     `mTLS=${params.usedMtls ? 'attivo' : 'no'}`,
     cfRay ? `ray=${cfRay}` : '',
   ].filter(Boolean);
-  let targetHint = '';
-  if (params.finalUrl) {
-    try {
-      const fu = new URL(params.finalUrl);
-      targetHint = ` → ${fu.host}${fu.pathname}`;
-    } catch {}
-  }
+  const targetLabel = formatHostPath(params.finalUrl);
+  const targetHint = targetLabel ? ` → ${targetLabel}` : '';
 
   const diagSummary = `${diagParts.join(', ')}${targetHint}`;
   let message =
@@ -343,7 +410,7 @@ function detectCloudflareAccessChallenge(params: {
 
   return {
     required,
-    authUrl: origin,
+    authUrl: requestIsPublicHttps ? origin : '',
     message,
   };
 }
@@ -526,7 +593,7 @@ export async function platformHttpJson<T = any>(
                     parsed?.error ||
                     parsed?.message ||
                     (isHtmlResponse
-                      ? 'Il server ha restituito una pagina HTML invece dei dati JSON.'
+                      ? buildHtmlResponseError(url, mRes?.finalUrl, status)
                       : `Errore HTTP ${status || 'di rete'} dal server mTLS.`),
                 }),
           };
@@ -590,7 +657,7 @@ export async function platformHttpJson<T = any>(
           parsed?.error ||
           parsed?.message ||
           (isHtmlResponse
-            ? 'Il server ha restituito una pagina HTML invece dei dati JSON.'
+            ? buildHtmlResponseError(url, res?.url, status)
             : `Errore HTTP ${status || 'di rete'} dal server.`);
         const mtlsHint =
           !ok && /^https:\/\//i.test(url) && (status === 400 || status === 403)
@@ -669,7 +736,7 @@ export async function platformHttpJson<T = any>(
               parsed?.error ||
               parsed?.message ||
               (isHtmlResponse
-                ? 'Il server ha restituito una pagina HTML invece dei dati JSON.'
+                ? buildHtmlResponseError(url, res.url, res.status)
                 : rawText
                   ? rawText.slice(0, 140)
                   : `Errore HTTP ${res.status}`),

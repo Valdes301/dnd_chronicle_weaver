@@ -53,6 +53,7 @@ import {
   getCloudflareCookieStatus,
   getCloudflareServiceToken,
   getMtlsCertificateStatus,
+  isPublicHttpsUrl,
   saveCloudflareServiceToken,
   selectMtlsClientCertificate,
   type MtlsCertStatus,
@@ -97,6 +98,8 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
   const [serverLocalUrl, setServerLocalUrl] = useState('');
   const [serverExternalUrl, setServerExternalUrl] = useState('');
   const [detectedLanUrls, setDetectedLanUrls] = useState<string[]>([]);
+  const [detectedServerPort, setDetectedServerPort] = useState<string>('');
+  const [portAutoUpdated, setPortAutoUpdated] = useState(false);
   const [isSavingServerUrls, setIsSavingServerUrls] = useState(false);
   const [dockerQrUrl, setDockerQrUrl] = useState('');
   const [serverQrToken, setServerQrToken] = useState(() => generateSessionToken());
@@ -148,13 +151,24 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
       if (isCapacitorApp) {
         void getMtlsCertificateStatus().then(setMtlsStatus).catch(() => {});
       }
-      const targetCfUrl = cfg.externalUrl || cfg.serverUrl;
-      void getCloudflareCookieStatus(targetCfUrl).then((st) => setCfCookieHas(st.hasCookie)).catch(() => {});
+      const getCfTarget = (c: MasterServerSyncConfig) =>
+        [c.externalUrl, c.serverUrl, c.localUrl].find((u) => isPublicHttpsUrl(u)) || '';
+      const targetCfUrl = getCfTarget(cfg);
+      if (targetCfUrl) {
+        void getCloudflareCookieStatus(targetCfUrl).then((st) => setCfCookieHas(st.hasCookie)).catch(() => {});
+      } else {
+        setCfCookieHas(false);
+      }
       const handleCfChanged = () => {
         const latestCfg = getMasterServerSyncConfig();
-        void getCloudflareCookieStatus(latestCfg.externalUrl || latestCfg.serverUrl)
-          .then((st) => setCfCookieHas(st.hasCookie))
-          .catch(() => {});
+        const latestTarget = getCfTarget(latestCfg);
+        if (latestTarget) {
+          void getCloudflareCookieStatus(latestTarget)
+            .then((st) => setCfCookieHas(st.hasCookie))
+            .catch(() => {});
+        } else {
+          setCfCookieHas(false);
+        }
       };
       window.addEventListener('dnd-cloudflare-auth-changed', handleCfChanged);
       return () => {
@@ -205,18 +219,34 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
 
         const serverLocal = String(res.data.localUrl || '').trim();
         const isStaleBridgeUrl = /^https?:\/\/172\.17\./i.test(serverLocal);
+        let originHasNewerPort = false;
+        if (isPrivateOrigin && serverLocal) {
+          try {
+            const origU = new URL(origin);
+            const savedU = new URL(serverLocal);
+            const origPort = origU.port || (origU.protocol === 'https:' ? '443' : '80');
+            const savedPort = savedU.port || (savedU.protocol === 'https:' ? '443' : '80');
+            originHasNewerPort = origPort !== savedPort;
+          } catch {}
+        }
         const resolvedLocal =
-          (!isStaleBridgeUrl && serverLocal) ||
-          (isPrivateOrigin ? origin : '') ||
-          lanList[0] ||
-          (!isCurrentOriginPublic && /^https?:\/\//i.test(origin) && !origin.includes('localhost')
+          originHasNewerPort
             ? origin
-            : savedLegacy) ||
-          serverLocal ||
-          'http://192.168.1.50:3000';
+            : (!isStaleBridgeUrl && serverLocal) ||
+              (isPrivateOrigin ? origin : '') ||
+              lanList[0] ||
+              (!isCurrentOriginPublic && /^https?:\/\//i.test(origin) && !origin.includes('localhost')
+                ? origin
+                : savedLegacy) ||
+              serverLocal ||
+              '';
+        const rawExternal = String(res.data.externalUrl || '').trim();
         const resolvedExternal =
-          String(res.data.externalUrl || '').trim() ||
-          (isCurrentOriginPublic ? origin : '');
+          (isPublicHttpsUrl(rawExternal) ? rawExternal : '') ||
+          (isPublicHttpsUrl(origin) ? origin : '');
+
+        setDetectedServerPort(String(res.data.effectivePort || res.data.containerPort || '').trim());
+        setPortAutoUpdated(Boolean(res.data.portChangedFromSaved || originHasNewerPort));
 
         setServerLocalUrl(resolvedLocal);
         setServerExternalUrl(resolvedExternal);
@@ -512,19 +542,29 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
     toast({ title: 'Certificato mTLS rimosso' });
   };
 
+  const getCloudflareTargetUrl = (preferred?: string) => {
+    const candidates = [
+      preferred || '',
+      mobileSyncCfg.externalUrl,
+      mobileSyncCfg.serverUrl,
+      mobileSyncCfg.localUrl,
+    ];
+    return candidates.map((u) => u.trim()).find((u) => isPublicHttpsUrl(u)) || '';
+  };
+
   const handleAuthenticateCloudflare = async () => {
-    const targetUrl = (mobileSyncCfg.externalUrl || mobileSyncCfg.serverUrl || '').trim();
-    if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+    const targetUrl = getCloudflareTargetUrl();
+    if (!targetUrl) {
       toast({
         variant: 'destructive',
-        title: 'Indirizzo HTTPS mancante',
-        description: 'Inserisci prima l’indirizzo Internet Proxy (HTTPS) protetto da Cloudflare.',
+        title: 'Indirizzo HTTPS pubblico mancante',
+        description: 'Inserisci prima l’indirizzo Internet Proxy (HTTPS) protetto da Cloudflare (es. https://tavolo.tuodominio.it), non un indirizzo locale LAN.',
       });
       return false;
     }
     setCfAuthenticating(true);
     try {
-      const res = await authenticateCloudflareAccess(targetUrl);
+      const res = await authenticateCloudflareAccess(targetUrl, { forceReauth: cfCookieHas });
       const st = await getCloudflareCookieStatus(targetUrl);
       setCfCookieHas(st.hasCookie);
       if (res.authenticated) {
@@ -548,7 +588,7 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
   };
 
   const handleClearCloudflare = async () => {
-    const targetUrl = (mobileSyncCfg.externalUrl || mobileSyncCfg.serverUrl || '').trim();
+    const targetUrl = getCloudflareTargetUrl();
     await clearCloudflareAuth(targetUrl || undefined);
     setCfCookieHas(false);
     toast({ title: 'Sessione Cloudflare rimossa' });
@@ -587,9 +627,14 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
         const msg = `Connesso via ${routeTag}! ${campaignsCount} campagne e ${res.assetsCount ?? 0} immagini sul server.`;
         setServerSyncTestMsg(msg);
         toast({ title: 'Connessione al Server Riuscita', description: msg });
-      } else if (res.cloudflareAuthRequired && !cfRetryDone && isCapacitorApp) {
-        const cfUrl = res.cloudflareAuthUrl || mobileSyncCfg.externalUrl || mobileSyncCfg.serverUrl;
-        const authed = await authenticateCloudflareAccess(cfUrl);
+      } else if (
+        res.cloudflareAuthRequired &&
+        !cfRetryDone &&
+        isCapacitorApp &&
+        getCloudflareTargetUrl(res.cloudflareAuthUrl)
+      ) {
+        const cfUrl = getCloudflareTargetUrl(res.cloudflareAuthUrl);
+        const authed = await authenticateCloudflareAccess(cfUrl, { forceReauth: cfCookieHas });
         const st = await getCloudflareCookieStatus(cfUrl);
         setCfCookieHas(st.hasCookie);
         if (authed.authenticated) {
@@ -638,9 +683,14 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
               ? `${res.summary} Sync Perenne Bidirezionale ora attiva.`
               : res.summary,
         });
-      } else if (res.cloudflareAuthRequired && !cfRetryDone && isCapacitorApp) {
-        const cfUrl = res.cloudflareAuthUrl || mobileSyncCfg.externalUrl || mobileSyncCfg.serverUrl;
-        const authed = await authenticateCloudflareAccess(cfUrl);
+      } else if (
+        res.cloudflareAuthRequired &&
+        !cfRetryDone &&
+        isCapacitorApp &&
+        getCloudflareTargetUrl(res.cloudflareAuthUrl)
+      ) {
+        const cfUrl = getCloudflareTargetUrl(res.cloudflareAuthUrl);
+        const authed = await authenticateCloudflareAccess(cfUrl, { forceReauth: cfCookieHas });
         const st = await getCloudflareCookieStatus(cfUrl);
         setCfCookieHas(st.hasCookie);
         if (authed.authenticated) {
@@ -875,9 +925,17 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
           </CardHeader>
           <CardContent className="p-4 pt-2 space-y-2.5">
             <div className="space-y-1">
-              <Label htmlFor="host-docker-local-url" className="text-[10px] uppercase tracking-wider text-stone-400">
-                Indirizzo Locale (LAN)
-              </Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="host-docker-local-url" className="text-[10px] uppercase tracking-wider text-stone-400">
+                  Indirizzo Locale (LAN)
+                </Label>
+                {!isMobileMaster && detectedServerPort && (
+                  <span className="text-[10px] font-mono text-emerald-300">
+                    Porta rilevata: :{detectedServerPort}
+                    {portAutoUpdated ? ' (aggiornata)' : ''}
+                  </span>
+                )}
+              </div>
               <Input
                 id="host-docker-local-url"
                 value={serverLocalUrl}
@@ -1301,7 +1359,7 @@ export function LiveTableHostPanel({ campaignId }: { campaignId?: string }) {
                           type="button"
                           size="sm"
                           variant="outline"
-                          disabled={cfAuthenticating || !(mobileSyncCfg.externalUrl.trim() || mobileSyncCfg.serverUrl.trim())}
+                          disabled={cfAuthenticating || !getCloudflareTargetUrl()}
                           onClick={() => void handleAuthenticateCloudflare()}
                           className="h-7 text-[11px] gap-1 border-amber-500/40 text-amber-200 hover:bg-amber-950/30"
                         >

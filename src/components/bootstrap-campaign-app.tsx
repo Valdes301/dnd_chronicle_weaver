@@ -20,13 +20,52 @@ const MasterServerSyncDialog = dynamic(
   { ssr: false }
 );
 
-function BootstrapFallback() {
+function BootstrapFallback({
+  showRecovery = false,
+  onRetry,
+}: {
+  showRecovery?: boolean;
+  onRetry?: () => void;
+}) {
   return (
-    <ArcaneLoadingScreen
-      title="Caricamento Cronache"
-      subtitle="Risvegliando gli annali del Reame..."
-      variant="fullscreen"
-    />
+    <div className="relative min-h-[100dvh] w-full">
+      <ArcaneLoadingScreen
+        title="Caricamento Cronache"
+        subtitle="Risvegliando gli annali del Reame..."
+        variant="fullscreen"
+      />
+      {showRecovery && (
+        <div className="fixed inset-x-0 bottom-10 z-[99999] flex flex-col items-center gap-2 px-6 text-center">
+          <p className="text-xs text-stone-300/90">
+            Il caricamento sta richiedendo più tempo del solito.
+          </p>
+          <div className="flex items-center gap-2">
+            {onRetry && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={onRetry}
+                className="gap-1.5 border-amber-500/40 bg-stone-950/90 text-amber-200 hover:bg-amber-950/50 text-xs"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Riprova
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                if (typeof window !== 'undefined') window.location.reload();
+              }}
+              className="text-xs bg-amber-600/90 hover:bg-amber-500 text-stone-950 font-semibold"
+            >
+              Ricarica pagina
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -40,6 +79,7 @@ function BootstrapCampaignInner() {
   const [payload, setPayload] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [showSlowRecovery, setShowSlowRecovery] = useState(false);
   const hasLoadedRef = useRef(false);
   const hasFullCompendiaRef = useRef(false);
   const lastFullCampaignIdRef = useRef<string | undefined>(undefined);
@@ -56,17 +96,24 @@ function BootstrapCampaignInner() {
     const reqSeq = ++requestSeqRef.current;
     if (!hasLoadedRef.current || isManualRetry) {
       setIsLoading(true);
+      setShowSlowRecovery(false);
       if (isManualRetry) setError(null);
     }
 
+    let slowTimer: ReturnType<typeof setTimeout> | null = null;
     let watchdog: ReturnType<typeof setTimeout> | null = null;
     if (!hasLoadedRef.current) {
+      slowTimer = setTimeout(() => {
+        if (requestSeqRef.current === reqSeq && !hasLoadedRef.current) {
+          setShowSlowRecovery(true);
+        }
+      }, 10000);
       watchdog = setTimeout(() => {
         if (requestSeqRef.current === reqSeq && !hasLoadedRef.current) {
-          setError('Il caricamento sta impiegando più del previsto. Riprova.');
+          setError('Il caricamento sta impiegando più del previsto. Riprova o ricarica la pagina.');
           setIsLoading(false);
         }
-      }, 50000);
+      }, 30000);
     }
 
     try {
@@ -113,8 +160,10 @@ function BootstrapCampaignInner() {
       if (requestSeqRef.current !== reqSeq) return;
       setError(err?.message || 'Errore di caricamento iniziale.');
     } finally {
+      if (slowTimer) clearTimeout(slowTimer);
       if (watchdog) clearTimeout(watchdog);
       if (requestSeqRef.current === reqSeq) {
+        setShowSlowRecovery(false);
         setIsLoading(false);
       }
     }
@@ -141,7 +190,12 @@ function BootstrapCampaignInner() {
   }, [isClientConnected, remoteSnapshot, payload]);
 
   if (isLoading && !effectivePayload) {
-    return <BootstrapFallback />;
+    return (
+      <BootstrapFallback
+        showRecovery={showSlowRecovery}
+        onRetry={() => void loadBootstrap(true)}
+      />
+    );
   }
 
   if (error && !effectivePayload) {
@@ -154,9 +208,19 @@ function BootstrapCampaignInner() {
           </h2>
           <p className="text-xs text-muted-foreground">{error}</p>
         </div>
-        <Button onClick={() => void loadBootstrap(true)} variant="outline" className="gap-2 text-xs uppercase font-bold">
-          <RefreshCw className="h-3.5 w-3.5" /> Riprova
-        </Button>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Button onClick={() => void loadBootstrap(true)} variant="outline" className="gap-2 text-xs uppercase font-bold">
+            <RefreshCw className="h-3.5 w-3.5" /> Riprova
+          </Button>
+          <Button
+            onClick={() => {
+              if (typeof window !== 'undefined') window.location.reload();
+            }}
+            className="gap-2 text-xs uppercase font-bold"
+          >
+            Ricarica pagina
+          </Button>
+        </div>
       </div>
     );
   }

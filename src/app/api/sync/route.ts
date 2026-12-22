@@ -45,7 +45,16 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const status = getServerSyncStatus();
+    const host = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '').split(',')[0].trim();
+    const protoRaw = (req.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+    const proto =
+      protoRaw === 'https' || protoRaw === 'http'
+        ? protoRaw
+        : /^(\d{1,3}\.|localhost|127\.|.*\.local)/i.test(host)
+          ? 'http'
+          : 'https';
+    const requestOrigin = host ? `${proto}://${host}` : '';
+    const status = getServerSyncStatus(requestOrigin);
     return NextResponse.json({ success: true, ...status }, { status: 200, headers });
   } catch (err: any) {
     return NextResponse.json(

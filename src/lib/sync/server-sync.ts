@@ -8,6 +8,7 @@ import { getAssetDir } from '@/lib/actions/utils';
 export const SYNC_SECRET_SETTING_KEY = 'sync_master_secret';
 export const SERVER_LOCAL_URL_KEY = 'server_local_url';
 export const SERVER_EXTERNAL_URL_KEY = 'server_external_url';
+export const SERVER_LAST_CONTAINER_PORT_KEY = 'server_last_container_port';
 
 const SYNC_TABLE_ORDER = [
   'Campaign',
@@ -47,6 +48,7 @@ const SENSITIVE_SETTING_EXACT = new Set([
   'sync_master_secret',
   SERVER_LOCAL_URL_KEY,
   SERVER_EXTERNAL_URL_KEY,
+  SERVER_LAST_CONTAINER_PORT_KEY,
 ]);
 
 function isSensitiveSettingKey(key: string): boolean {
@@ -128,8 +130,46 @@ function isPublicHttpsOrigin(url: string): boolean {
   }
 }
 
+function getEffectiveContainerPort(): string {
+  const raw = String(process.env.HOST_PORT || process.env.APP_PORT || process.env.PORT || '3000').trim();
+  const parsed = Number(raw);
+  if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) {
+    return String(parsed);
+  }
+  return '3000';
+}
+
+function extractPortFromUrl(rawUrl?: string | null): string {
+  const clean = normalizeServerUrlInput(rawUrl);
+  if (!clean) return '';
+  try {
+    const u = new URL(clean);
+    if (u.port) return u.port;
+    return u.protocol === 'https:' ? '443' : '80';
+  } catch {
+    return '';
+  }
+}
+
+function replaceUrlPort(rawUrl: string, newPort: string): string {
+  const clean = normalizeServerUrlInput(rawUrl);
+  const portClean = String(newPort || '').trim();
+  if (!clean || !portClean) return clean;
+  try {
+    const u = new URL(clean);
+    if ((u.protocol === 'http:' && portClean === '80') || (u.protocol === 'https:' && portClean === '443')) {
+      u.port = '';
+    } else {
+      u.port = portClean;
+    }
+    return u.origin;
+  } catch {
+    return clean;
+  }
+}
+
 export function detectServerLanUrls(
-  port = process.env.PORT || '3000',
+  port = getEffectiveContainerPort(),
   requestOrigin?: string
 ): string[] {
   const urls: string[] = [];
@@ -146,12 +186,20 @@ export function detectServerLanUrls(
 
   const normalizedReq = normalizeServerUrlInput(requestOrigin);
   let effectivePort = port;
-  if (normalizedReq && isPrivateShareableOrigin(normalizedReq) && !isDockerBridgeUrl(normalizedReq)) {
-    pushUnique(normalizedReq);
+  if (normalizedReq) {
     try {
       const reqParsed = new URL(normalizedReq);
-      if (reqParsed.port) {
+      const isLanReq = isPrivateShareableOrigin(normalizedReq) && !isDockerBridgeUrl(normalizedReq);
+      const isLocalReq = isLocalhostHostname(reqParsed.hostname);
+      if (isLanReq) {
+        pushUnique(normalizedReq);
+      }
+      if ((isLanReq || isLocalReq) && reqParsed.port) {
         effectivePort = reqParsed.port;
+      } else if (isLanReq && !reqParsed.port && reqParsed.protocol === 'http:') {
+        // Solo se l'utente usa esplicitamente un IP LAN senza porta lasciamo invariato l'URL della richiesta,
+        // ma per gli IP rilevati dal container preferiamo la porta attiva del container.
+        effectivePort = port;
       }
     } catch {}
   }
@@ -188,25 +236,94 @@ export function detectServerLanUrls(
   return urls;
 }
 
-export function getServerEndpointConfig(requestOrigin?: string): {
+export function getServerEndpointConfig(
+  requestOrigin?: string,
+  options?: { persistDetectedPort?: boolean }
+): {
   localUrl: string;
   externalUrl: string;
   detectedLanUrls: string[];
+  containerPort: string;
+  effectivePort: string;
+  portChangedFromSaved: boolean;
 } {
-  const detectedLanUrls = detectServerLanUrls(process.env.PORT || '3000', requestOrigin);
+  const containerPort = getEffectiveContainerPort();
+  const lastContainerPort = String(getAppSetting(SERVER_LAST_CONTAINER_PORT_KEY) || '').trim();
+  const detectedLanUrls = detectServerLanUrls(containerPort, requestOrigin);
   const savedLocal = normalizeServerUrlInput(getAppSetting(SERVER_LOCAL_URL_KEY));
   const savedExternal = normalizeServerUrlInput(getAppSetting(SERVER_EXTERNAL_URL_KEY));
   const normalizedReq = normalizeServerUrlInput(requestOrigin);
+  const envLan = normalizeServerUrlInput(process.env.LAN_URL);
   const envPublic = normalizeServerUrlInput(process.env.PUBLIC_URL || process.env.APP_URL);
 
+  let reqIsLan = false;
+  let reqIsLocalhost = false;
+  let reqPort = '';
+  if (normalizedReq) {
+    try {
+      const reqParsed = new URL(normalizedReq);
+      reqIsLan = isPrivateShareableOrigin(normalizedReq) && !isDockerBridgeUrl(normalizedReq);
+      reqIsLocalhost = isLocalhostHostname(reqParsed.hostname);
+      reqPort = reqParsed.port || (reqParsed.protocol === 'https:' ? '443' : '80');
+    } catch {}
+  }
+
+  const savedLocalPort = extractPortFromUrl(savedLocal);
+  const containerPortChanged = Boolean(lastContainerPort && lastContainerPort !== containerPort);
+  const effectivePort =
+    envLan && isPrivateShareableOrigin(envLan)
+      ? extractPortFromUrl(envLan) || containerPort
+      : (reqIsLan || reqIsLocalhost) && reqPort
+        ? reqPort
+        : containerPortChanged
+          ? containerPort
+          : savedLocalPort || containerPort;
+
   const nonBridgeLan = detectedLanUrls.find((u) => !isDockerBridgeUrl(u)) || '';
-  const localUrl =
-    savedLocal && (!isDockerBridgeUrl(savedLocal) || !nonBridgeLan)
-      ? savedLocal
-      : nonBridgeLan || detectedLanUrls[0] || '';
+  let localUrl = '';
+  let shouldPersistLocal = false;
+  let portChangedFromSaved = false;
+
+  if (envLan && isPrivateShareableOrigin(envLan)) {
+    localUrl = envLan;
+  } else if (savedLocal && (!isDockerBridgeUrl(savedLocal) || !nonBridgeLan)) {
+    if (reqIsLan && reqPort && reqPort !== savedLocalPort) {
+      localUrl = replaceUrlPort(savedLocal, reqPort);
+      shouldPersistLocal = true;
+      portChangedFromSaved = true;
+    } else if (reqIsLocalhost && reqPort && reqPort !== savedLocalPort) {
+      localUrl = replaceUrlPort(savedLocal, reqPort);
+      shouldPersistLocal = true;
+      portChangedFromSaved = true;
+    } else if (containerPortChanged) {
+      localUrl = replaceUrlPort(savedLocal, containerPort);
+      shouldPersistLocal = true;
+      portChangedFromSaved = true;
+    } else if (savedLocalPort === '80' && containerPort !== '80' && !reqIsLan) {
+      localUrl = replaceUrlPort(savedLocal, containerPort);
+      shouldPersistLocal = true;
+      portChangedFromSaved = true;
+    } else {
+      localUrl = savedLocal;
+    }
+  } else {
+    localUrl = nonBridgeLan || detectedLanUrls[0] || '';
+    if (localUrl && !isDockerBridgeUrl(localUrl) && savedLocal !== localUrl) {
+      shouldPersistLocal = true;
+    }
+  }
+
+  if (options?.persistDetectedPort) {
+    if (shouldPersistLocal && localUrl && isPrivateShareableOrigin(localUrl) && !isDockerBridgeUrl(localUrl)) {
+      setAppSetting(SERVER_LOCAL_URL_KEY, localUrl);
+    }
+    if (lastContainerPort !== containerPort) {
+      setAppSetting(SERVER_LAST_CONTAINER_PORT_KEY, containerPort);
+    }
+  }
 
   const externalUrl =
-    savedExternal ||
+    (isPublicHttpsOrigin(savedExternal) ? savedExternal : '') ||
     (isPublicHttpsOrigin(envPublic) ? envPublic : '') ||
     (isPublicHttpsOrigin(normalizedReq) ? normalizedReq : '');
 
@@ -214,6 +331,9 @@ export function getServerEndpointConfig(requestOrigin?: string): {
     localUrl,
     externalUrl,
     detectedLanUrls,
+    containerPort,
+    effectivePort,
+    portChangedFromSaved,
   };
 }
 
@@ -228,6 +348,7 @@ export function saveServerEndpointConfig(localUrl: string, externalUrl: string, 
   }
   setAppSetting(SERVER_LOCAL_URL_KEY, cleanLocal);
   setAppSetting(SERVER_EXTERNAL_URL_KEY, cleanExternal);
+  setAppSetting(SERVER_LAST_CONTAINER_PORT_KEY, getEffectiveContainerPort());
   return getServerEndpointConfig(requestOrigin);
 }
 
@@ -456,7 +577,7 @@ export function saveServerAssetsFromPayload(
   return { saved, skipped };
 }
 
-export function getServerSyncStatus() {
+export function getServerSyncStatus(requestOrigin?: string) {
   const existingTables = new Set(
     (db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((r) => r.name)
   );
@@ -474,12 +595,14 @@ export function getServerSyncStatus() {
   }
 
   const assets = listServerAssets();
+  const network = getServerEndpointConfig(requestOrigin, { persistDetectedPort: true });
   return {
     serverTime: new Date().toISOString(),
     campaigns,
     counts,
     assetsCount: assets.length,
     assets,
+    network,
   };
 }
 
@@ -558,8 +681,13 @@ export function applyClientSyncToServer(
         if (mode === 'push_overwrite') {
           if (table === 'AppSetting' || table === 'SystemSetting') {
             db.prepare(
-              `DELETE FROM "${table}" WHERE key NOT IN (?, ?, ?, 'gemini_api_key') AND key NOT LIKE 'api_key_override_%' AND key NOT LIKE '__sys_json:%'`
-            ).run(SYNC_SECRET_SETTING_KEY, SERVER_LOCAL_URL_KEY, SERVER_EXTERNAL_URL_KEY);
+              `DELETE FROM "${table}" WHERE key NOT IN (?, ?, ?, ?, 'gemini_api_key') AND key NOT LIKE 'api_key_override_%' AND key NOT LIKE '__sys_json:%'`
+            ).run(
+              SYNC_SECRET_SETTING_KEY,
+              SERVER_LOCAL_URL_KEY,
+              SERVER_EXTERNAL_URL_KEY,
+              SERVER_LAST_CONTAINER_PORT_KEY
+            );
           } else if (table === 'Device') {
             // Non cancellare eventuali record Device di altri client se non necessario, ma aggiorna/unisci
           } else {

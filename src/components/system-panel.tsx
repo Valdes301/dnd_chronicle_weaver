@@ -72,6 +72,7 @@ import { isCapacitorNative, isStandaloneMobileRuntime } from '@/lib/platform/run
 import {
   clearMtlsClientCertificate,
   getMtlsCertificateStatus,
+  isPublicHttpsUrl,
   selectMtlsClientCertificate,
   type MtlsCertStatus,
 } from '@/lib/platform/http-client';
@@ -126,6 +127,8 @@ export function SystemPanel({
   const [serverLocalUrl, setServerLocalUrl] = useState('');
   const [serverExternalUrl, setServerExternalUrl] = useState('');
   const [detectedLanUrls, setDetectedLanUrls] = useState<string[]>([]);
+  const [detectedServerPort, setDetectedServerPort] = useState<string>('');
+  const [portAutoUpdated, setPortAutoUpdated] = useState(false);
   const [isLoadingServerNet, setIsLoadingServerNet] = useState(false);
   const [isSavingServerNet, setIsSavingServerNet] = useState(false);
 
@@ -181,14 +184,35 @@ export function SystemPanel({
 
             const serverLocal = String(res.data.localUrl || '').trim();
             const isStaleBridgeUrl = /^https?:\/\/172\.17\./i.test(serverLocal);
+            let originHasNewerPort = false;
+            if (isPrivateOrigin && serverLocal) {
+              try {
+                const origU = new URL(origin);
+                const savedU = new URL(serverLocal);
+                const origPort = origU.port || (origU.protocol === 'https:' ? '443' : '80');
+                const savedPort = savedU.port || (savedU.protocol === 'https:' ? '443' : '80');
+                originHasNewerPort = origPort !== savedPort;
+              } catch {}
+            }
             const resolvedLocal =
-              (!isStaleBridgeUrl && serverLocal) ||
-              (isPrivateOrigin ? origin : '') ||
-              lanList[0] ||
-              serverLocal;
+              originHasNewerPort
+                ? origin
+                : (!isStaleBridgeUrl && serverLocal) ||
+                  (isPrivateOrigin ? origin : '') ||
+                  lanList[0] ||
+                  serverLocal;
+
+            const rawExternal = String(res.data.externalUrl || '').trim();
+            const resolvedExternal =
+              (isPublicHttpsUrl(rawExternal) ? rawExternal : '') ||
+              (isPublicHttpsUrl(origin) ? origin : '');
+
+            const effPort = String(res.data.effectivePort || res.data.containerPort || '').trim();
+            setDetectedServerPort(effPort);
+            setPortAutoUpdated(Boolean(res.data.portChangedFromSaved || originHasNewerPort));
 
             setServerLocalUrl(resolvedLocal);
-            setServerExternalUrl(String(res.data.externalUrl || ''));
+            setServerExternalUrl(resolvedExternal);
           }
         })
         .catch(() => {})
@@ -598,9 +622,17 @@ export function SystemPanel({
               <CardContent className="p-4 sm:p-5 pt-0 space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <Label htmlFor="sys-server-local-url" className="text-xs font-medium text-foreground">
-                      Indirizzo Locale (LAN / Wi-Fi)
-                    </Label>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Label htmlFor="sys-server-local-url" className="text-xs font-medium text-foreground">
+                        Indirizzo Locale (LAN / Wi-Fi)
+                      </Label>
+                      {detectedServerPort && (
+                        <span className="text-[10px] font-mono text-emerald-300">
+                          Porta rilevata: :{detectedServerPort}
+                          {portAutoUpdated ? ' (aggiornata)' : ''}
+                        </span>
+                      )}
+                    </div>
                     <Input
                       id="sys-server-local-url"
                       value={serverLocalUrl}

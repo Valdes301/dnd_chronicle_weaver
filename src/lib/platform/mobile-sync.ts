@@ -1,7 +1,12 @@
 'use client';
 
 import { triggerBootstrapReload } from './actions-adapter';
-import { normalizeServerBaseUrl, platformHttpJson } from './http-client';
+import {
+  isPrivateLanOrLocalUrl,
+  isPublicHttpsUrl,
+  normalizeServerBaseUrl,
+  platformHttpJson,
+} from './http-client';
 import {
   mobileGetAssetDataUrlByName,
   mobileGetAssetManifest,
@@ -78,21 +83,54 @@ const SYSTEM_PRESET_NAMES = new Set([
   'card-back-oggetti.jpg',
 ]);
 
-function looksLikePrivateLanUrl(url: string): boolean {
+const looksLikePrivateLanUrl = isPrivateLanOrLocalUrl;
+
+function isDockerBridgeIpUrl(rawUrl: string): boolean {
   try {
-    const u = new URL(url);
-    const h = u.hostname.toLowerCase();
-    return (
-      h === 'localhost' ||
-      h === '127.0.0.1' ||
-      h.endsWith('.local') ||
-      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(h) ||
-      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h) ||
-      /^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(h)
-    );
+    const u = new URL(normalizeServerBaseUrl(rawUrl));
+    return /^172\.17\.\d{1,3}\.\d{1,3}$/.test(u.hostname);
   } catch {
     return false;
   }
+}
+
+function applyServerNetworkHint(
+  network: any,
+  currentLocal: string,
+  currentExternal: string
+): { localUrl: string; externalUrl: string; updated: boolean } {
+  let nextLocal = normalizeServerBaseUrl(currentLocal);
+  let nextExternal = normalizeServerBaseUrl(currentExternal);
+  let updated = false;
+
+  if (!network || typeof network !== 'object') {
+    return { localUrl: nextLocal, externalUrl: nextExternal, updated };
+  }
+
+  const hintLocal = normalizeServerBaseUrl(String(network.localUrl || ''));
+  if (
+    hintLocal &&
+    isPrivateLanOrLocalUrl(hintLocal) &&
+    !isDockerBridgeIpUrl(hintLocal) &&
+    hintLocal !== nextLocal
+  ) {
+    nextLocal = hintLocal;
+    updated = true;
+  }
+
+  const hintExternal = normalizeServerBaseUrl(String(network.externalUrl || ''));
+  if (hintExternal && isPublicHttpsUrl(hintExternal) && hintExternal !== nextExternal) {
+    nextExternal = hintExternal;
+    updated = true;
+  }
+
+  if (updated) {
+    saveMasterServerSyncConfig({
+      localUrl: nextLocal,
+      externalUrl: nextExternal,
+    });
+  }
+  return { localUrl: nextLocal, externalUrl: nextExternal, updated };
 }
 
 export function getMasterServerSyncConfig(): MasterServerSyncConfig {
@@ -308,37 +346,44 @@ export async function resolveDualServerEndpoint(
       };
     }
     if (i === ordered.length - 1) {
-      const cfSource = altRes.cloudflareAuthRequired
-        ? altRes
-        : primaryRes.cloudflareAuthRequired
-          ? primaryRes
-          : null;
+      const altCfUrl = altRes.cloudflareAuthUrl || alt.url;
+      const primaryCfUrl = primaryRes.cloudflareAuthUrl || primary.url;
+      const altValidCf = Boolean(altRes.cloudflareAuthRequired && isPublicHttpsUrl(altCfUrl));
+      const primaryValidCf = Boolean(primaryRes.cloudflareAuthRequired && isPublicHttpsUrl(primaryCfUrl));
+      const cfSource = altValidCf ? altRes : primaryValidCf ? primaryRes : null;
+      const resolvedCfUrl = altValidCf ? altCfUrl : primaryValidCf ? primaryCfUrl : '';
+
+      const combinedError =
+        primaryRes.error && altRes.error && primaryRes.error !== altRes.error
+          ? `${primary.kind === 'local' ? 'LAN' : 'Proxy HTTPS'} (${primary.url}): ${primaryRes.error} | ${alt.kind === 'local' ? 'LAN' : 'Proxy HTTPS'} (${alt.url}): ${altRes.error}`
+          : altRes.error || primaryRes.error || 'Server non raggiungibile né in LAN né su Proxy (HTTPS).';
+
       return {
         url: alt.url,
         activeEndpoint: alt.kind,
-        error:
-          cfSource?.error ||
-          altRes.error ||
-          primaryRes.error ||
-          'Server non raggiungibile né in LAN né su Proxy (HTTPS).',
-        ...(cfSource
+        error: cfSource?.error || combinedError,
+        ...(cfSource && resolvedCfUrl
           ? {
               cloudflareAuthRequired: true,
-              cloudflareAuthUrl: cfSource.cloudflareAuthUrl || alt.url,
+              cloudflareAuthUrl: resolvedCfUrl,
             }
           : {}),
       };
     }
   }
 
+  const singlePrimaryCfUrl = primaryRes.cloudflareAuthUrl || primary.url;
+  const singlePrimaryValidCf = Boolean(
+    primaryRes.cloudflareAuthRequired && isPublicHttpsUrl(singlePrimaryCfUrl)
+  );
   return {
     url: primary.url,
     activeEndpoint: primary.kind,
     error: primaryRes.error || 'Server non raggiungibile.',
-    ...(primaryRes.cloudflareAuthRequired
+    ...(singlePrimaryValidCf
       ? {
           cloudflareAuthRequired: true,
-          cloudflareAuthUrl: primaryRes.cloudflareAuthUrl || primary.url,
+          cloudflareAuthUrl: singlePrimaryCfUrl,
         }
       : {}),
   };
@@ -376,7 +421,8 @@ export async function testMasterServerSyncConnection(
       usedUrl: resolved.url,
       activeEndpoint: resolved.activeEndpoint,
       error: resolved.error || 'Connessione o token non validi.',
-      ...(resolved.cloudflareAuthRequired
+      ...(resolved.cloudflareAuthRequired &&
+      isPublicHttpsUrl(resolved.cloudflareAuthUrl || resolved.url)
         ? {
             cloudflareAuthRequired: true,
             cloudflareAuthUrl: resolved.cloudflareAuthUrl || resolved.url,
@@ -386,6 +432,13 @@ export async function testMasterServerSyncConnection(
   }
 
   if (resolved.probeStatus?.success) {
+    if (resolved.probeStatus.network) {
+      applyServerNetworkHint(
+        resolved.probeStatus.network,
+        candidates.localUrl || '',
+        candidates.externalUrl || ''
+      );
+    }
     return {
       ok: true,
       usedUrl: resolved.url,
@@ -408,13 +461,17 @@ export async function testMasterServerSyncConnection(
       usedUrl: resolved.url,
       activeEndpoint: resolved.activeEndpoint,
       error: res.error || res.data?.error || 'Connessione o token non validi.',
-      ...(res.cloudflareAuthRequired
+      ...(res.cloudflareAuthRequired && isPublicHttpsUrl(res.cloudflareAuthUrl || resolved.url)
         ? {
             cloudflareAuthRequired: true,
             cloudflareAuthUrl: res.cloudflareAuthUrl || resolved.url,
           }
         : {}),
     };
+  }
+
+  if (res.data.network) {
+    applyServerNetworkHint(res.data.network, candidates.localUrl || '', candidates.externalUrl || '');
   }
 
   return {
@@ -497,7 +554,8 @@ export async function syncMasterWithServer(
         recordsUpdated: 0,
         summary: endpoint.error || 'Server non raggiungibile né su LAN né su Proxy (HTTPS).',
         error: endpoint.error || 'Server non raggiungibile.',
-        ...(endpoint.cloudflareAuthRequired
+        ...(endpoint.cloudflareAuthRequired &&
+        isPublicHttpsUrl(endpoint.cloudflareAuthUrl || endpoint.url)
           ? {
               cloudflareAuthRequired: true,
               cloudflareAuthUrl: endpoint.cloudflareAuthUrl || endpoint.url,
@@ -537,7 +595,8 @@ export async function syncMasterWithServer(
             recordsUpdated: 0,
             summary: statusRes.error || statusRes.data?.error || 'Server non raggiungibile.',
             error: statusRes.error || statusRes.data?.error || 'Server non raggiungibile.',
-            ...(statusRes.cloudflareAuthRequired
+            ...(statusRes.cloudflareAuthRequired &&
+            isPublicHttpsUrl(statusRes.cloudflareAuthUrl || baseUrl)
               ? {
                   cloudflareAuthRequired: true,
                   cloudflareAuthUrl: statusRes.cloudflareAuthUrl || baseUrl,
@@ -547,6 +606,8 @@ export async function syncMasterWithServer(
         }
         statusData = statusRes.data;
       }
+
+      const hintedNet = applyServerNetworkHint(statusData?.network, localUrl, externalUrl);
 
       reportProgress({
         percent: 12,
@@ -625,7 +686,8 @@ export async function syncMasterWithServer(
             recordsUpdated: 0,
             summary: pushRes.error || pushRes.data?.error || 'Errore invio dati al Server.',
             error: pushRes.error || pushRes.data?.error || 'Errore invio dati al Server.',
-            ...(pushRes.cloudflareAuthRequired
+            ...(pushRes.cloudflareAuthRequired &&
+            isPublicHttpsUrl(pushRes.cloudflareAuthUrl || baseUrl)
               ? {
                   cloudflareAuthRequired: true,
                   cloudflareAuthUrl: pushRes.cloudflareAuthUrl || baseUrl,
@@ -668,7 +730,8 @@ export async function syncMasterWithServer(
               recordsUpdated,
               summary: pullRes.error || pullRes.data?.error || 'Errore scaricamento dati dal Server.',
               error: pullRes.error || pullRes.data?.error || 'Errore scaricamento dati dal Server.',
-              ...(pullRes.cloudflareAuthRequired
+              ...(pullRes.cloudflareAuthRequired &&
+              isPublicHttpsUrl(pullRes.cloudflareAuthUrl || baseUrl)
                 ? {
                     cloudflareAuthRequired: true,
                     cloudflareAuthUrl: pullRes.cloudflareAuthUrl || baseUrl,
@@ -754,8 +817,8 @@ export async function syncMasterWithServer(
 
       saveMasterServerSyncConfig({
         serverUrl: baseUrl,
-        localUrl,
-        externalUrl,
+        localUrl: hintedNet.localUrl,
+        externalUrl: hintedNet.externalUrl,
         activeEndpoint: endpoint.activeEndpoint,
         syncToken,
         ...(direction === 'pull' ? { autoSync: true } : {}),

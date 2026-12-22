@@ -63,6 +63,19 @@ public class CloudflareAuthPlugin extends Plugin {
         return low.contains("/cdn-cgi/access") || low.contains("cloudflareaccess.com");
     }
 
+    private static boolean isPrivateLanHost(String host) {
+        if (host == null || host.trim().isEmpty()) return false;
+        String h = host.trim().toLowerCase();
+        return h.equals("localhost")
+            || h.equals("127.0.0.1")
+            || h.equals("::1")
+            || h.equals("[::1]")
+            || h.endsWith(".local")
+            || h.matches("^192\\.168\\.\\d{1,3}\\.\\d{1,3}$")
+            || h.matches("^10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$")
+            || h.matches("^172\\.(1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3}$");
+    }
+
     private static String resolveTargetOrigin(String rawUrl) {
         try {
             Uri uri = Uri.parse(rawUrl);
@@ -142,8 +155,8 @@ public class CloudflareAuthPlugin extends Plugin {
         }
 
         String rawUrl = call.getString("url", "");
-        if (rawUrl == null || (!rawUrl.trim().startsWith("http://") && !rawUrl.trim().startsWith("https://"))) {
-            call.reject("Inserisci prima un URL HTTPS valido del server.");
+        if (rawUrl == null || !rawUrl.trim().toLowerCase().startsWith("https://")) {
+            call.reject("Cloudflare Access OTP richiede un indirizzo pubblico HTTPS valido (es. https://dominio.it).");
             return;
         }
 
@@ -155,6 +168,10 @@ public class CloudflareAuthPlugin extends Plugin {
             targetHost = Uri.parse(startUrl).getHost();
         } catch (Throwable t) {
             call.reject("URL non valido.");
+            return;
+        }
+        if (isPrivateLanHost(targetHost)) {
+            call.reject("Cloudflare Access OTP non può aprirsi su un indirizzo locale (" + targetHost + "). Usa l'URL pubblico HTTPS.");
             return;
         }
 
@@ -175,16 +192,28 @@ public class CloudflareAuthPlugin extends Plugin {
             int pad = (int) (10 * activity.getResources().getDisplayMetrics().density);
             toolbar.setPadding(pad, pad, pad, pad);
 
-            TextView titleView = new TextView(activity);
-            titleView.setText("Accesso Cloudflare OTP");
-            titleView.setTextColor(Color.parseColor("#fde68a"));
-            titleView.setTextSize(15f);
+            LinearLayout titleCol = new LinearLayout(activity);
+            titleCol.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
                 0,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 1f
             );
-            titleView.setLayoutParams(titleParams);
+            titleCol.setLayoutParams(titleParams);
+
+            TextView titleView = new TextView(activity);
+            titleView.setText("Accesso Cloudflare OTP");
+            titleView.setTextColor(Color.parseColor("#fde68a"));
+            titleView.setTextSize(15f);
+
+            TextView urlView = new TextView(activity);
+            urlView.setText(targetHost != null ? targetHost : startUrl);
+            urlView.setTextColor(Color.parseColor("#a8a29e"));
+            urlView.setTextSize(11f);
+            urlView.setSingleLine(true);
+
+            titleCol.addView(titleView);
+            titleCol.addView(urlView);
 
             final WebView webView = new WebView(activity);
 
@@ -192,7 +221,10 @@ public class CloudflareAuthPlugin extends Plugin {
             reloadBtn.setText("Ricarica");
             reloadBtn.setTextSize(12f);
             reloadBtn.setAllCaps(false);
-            reloadBtn.setOnClickListener(v -> webView.reload());
+            reloadBtn.setOnClickListener(v -> {
+                webView.clearCache(true);
+                webView.loadUrl(startUrl);
+            });
 
             Button doneBtn = new Button(activity);
             doneBtn.setText("Fatto");
@@ -204,10 +236,18 @@ public class CloudflareAuthPlugin extends Plugin {
             closeBtn.setTextSize(12f);
             closeBtn.setAllCaps(false);
 
-            toolbar.addView(titleView);
+            toolbar.addView(titleCol);
             toolbar.addView(reloadBtn);
             toolbar.addView(doneBtn);
             toolbar.addView(closeBtn);
+
+            TextView warnView = new TextView(activity);
+            warnView.setVisibility(View.GONE);
+            warnView.setBackgroundColor(Color.parseColor("#7f1d1d"));
+            warnView.setTextColor(Color.parseColor("#fecaca"));
+            warnView.setTextSize(12f);
+            int wPad = (int) (10 * activity.getResources().getDisplayMetrics().density);
+            warnView.setPadding(wPad, wPad / 2, wPad, wPad / 2);
 
             ProgressBar progressBar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
             progressBar.setMax(100);
@@ -224,6 +264,7 @@ public class CloudflareAuthPlugin extends Plugin {
             webView.setLayoutParams(webParams);
 
             root.addView(toolbar);
+            root.addView(warnView);
             root.addView(progressBar);
             root.addView(webView);
             dialog.setContentView(root);
@@ -247,9 +288,14 @@ public class CloudflareAuthPlugin extends Plugin {
             settings.setJavaScriptEnabled(true);
             settings.setDomStorageEnabled(true);
             settings.setDatabaseEnabled(true);
+            settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
             settings.setLoadWithOverviewMode(true);
             settings.setUseWideViewPort(true);
             settings.setSupportMultipleWindows(false);
+            try {
+                webView.clearCache(true);
+                webView.clearHistory();
+            } catch (Throwable ignored) {}
 
             final Runnable finishSuccess = () -> {
                 String cookieHeader = cm.getCookie(targetOrigin);
@@ -324,10 +370,30 @@ public class CloudflareAuthPlugin extends Plugin {
             });
 
             webView.setWebViewClient(new WebViewClient() {
+                private void updateUrlBanner(String url) {
+                    if (url == null || url.trim().isEmpty()) return;
+                    try {
+                        Uri u = Uri.parse(url);
+                        String h = u.getHost();
+                        String p = u.getPath() != null ? u.getPath() : "";
+                        urlView.setText((h != null ? h : url) + p);
+                        if (isPrivateLanHost(h)) {
+                            warnView.setText("Attenzione: il server ha reindirizzato all'indirizzo locale " + h + ". Verifica che il Tunnel Cloudflare punti alla porta dell'app (:3000) e non a OpenMediaVault (:80).");
+                            warnView.setVisibility(View.VISIBLE);
+                        } else {
+                            warnView.setVisibility(View.GONE);
+                        }
+                    } catch (Throwable ignored) {}
+                }
+
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                    if (request != null && request.getUrl() != null && isCloudflareChallengeUrl(request.getUrl().toString())) {
-                        sawChallengePage.set(true);
+                    if (request != null && request.getUrl() != null) {
+                        String reqUrl = request.getUrl().toString();
+                        updateUrlBanner(reqUrl);
+                        if (isCloudflareChallengeUrl(reqUrl)) {
+                            sawChallengePage.set(true);
+                        }
                     }
                     return false;
                 }
@@ -335,6 +401,7 @@ public class CloudflareAuthPlugin extends Plugin {
                 @Override
                 public void onPageFinished(WebView view, String currentUrl) {
                     super.onPageFinished(view, currentUrl);
+                    updateUrlBanner(currentUrl);
                     cm.flush();
                     if (isCloudflareChallengeUrl(currentUrl)) {
                         sawChallengePage.set(true);
@@ -344,6 +411,10 @@ public class CloudflareAuthPlugin extends Plugin {
                     try {
                         currentHost = Uri.parse(currentUrl).getHost();
                     } catch (Throwable ignored) {}
+
+                    if (isPrivateLanHost(currentHost)) {
+                        return;
+                    }
 
                     boolean backOnTargetHost = targetHost != null && targetHost.equalsIgnoreCase(currentHost);
                     if (backOnTargetHost) {

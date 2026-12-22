@@ -1820,7 +1820,7 @@ export async function getSyncPairingInfoAction() {
     try {
         const token = getOrCreateSyncSecret();
         const requestOrigin = await resolveRequestOriginForNetwork();
-        const endpoints = getServerEndpointConfig(requestOrigin);
+        const endpoints = getServerEndpointConfig(requestOrigin, { persistDetectedPort: true });
         return actionResponse({
             token,
             syncToken: token,
@@ -1845,7 +1845,7 @@ export async function getServerNetworkConfigAction() {
     'use server';
     try {
         const requestOrigin = await resolveRequestOriginForNetwork();
-        return actionResponse(getServerEndpointConfig(requestOrigin));
+        return actionResponse(getServerEndpointConfig(requestOrigin, { persistDetectedPort: true }));
     } catch (e: any) {
         return actionResponse(null, e?.message || 'Errore lettura configurazione rete server.');
     }

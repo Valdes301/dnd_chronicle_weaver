@@ -24,11 +24,14 @@ services:
       - GEMINI_API_KEY_SHOPS=
       - GEMINI_API_KEY_EXTRACTION=
       - GEMINI_API_KEY_IMPORT=
+      # Opzionali: sovrascrivono il rilevamento automatico (utile dietro reverse proxy o bridge Docker)
+      # - LAN_URL=http://192.168.1.120:3000
+      # - PUBLIC_URL=https://cronache.tuodominio.it
     volumes:
       # Persistenza del database SQLite e degli asset/upload
       - ./data:/app/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/ > /dev/null && curl -fsS http://127.0.0.1:3000/api/bootstrap > /dev/null || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:\${PORT:-3000}/ > /dev/null && curl -fsS http://127.0.0.1:\${PORT:-3000}/api/bootstrap > /dev/null || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
