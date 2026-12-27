@@ -1,5 +1,5 @@
-import { BootstrapCampaignApp } from '@/components/bootstrap-campaign-app';
+import { HomeClientEntry } from '@/components/home-client-entry';
 
 export default function HomePage() {
-  return <BootstrapCampaignApp />;
+  return <HomeClientEntry />;
 }

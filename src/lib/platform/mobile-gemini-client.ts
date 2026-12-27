@@ -1,6 +1,7 @@
 'use client';
 
 import { getUserGeminiApiKey } from './secure-key-store';
+import { fetchGeminiModelsFromRest, type RawGeminiModel } from '@/lib/ai-model-discovery';
 
 export interface MobileGeminiGenerateOptions {
   contents: any;
@@ -217,5 +218,15 @@ export async function generateWithUserGeminiKey(
   }
 
   throw new Error(mapGeminiErrorMessage(lastError, primary));
+}
+
+export async function listAvailableGeminiModelsWithUserKey(serviceName?: string): Promise<RawGeminiModel[]> {
+  const apiKey = (await getUserGeminiApiKey(serviceName))?.trim() || '';
+  if (!apiKey) {
+    throw new Error(
+      'Nessuna chiave API Gemini personale configurata sul dispositivo. Inseriscila in Sistema → IA & Chiavi API.'
+    );
+  }
+  return fetchGeminiModelsFromRest(apiKey, { isServer: false });
 }
 

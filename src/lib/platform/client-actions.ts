@@ -151,6 +151,155 @@ async function callServerRpc<T = any>(action: string, ...args: any[]): Promise<T
         case 'deleteAiModelAction': res = await mobileSql.mobileDeleteAiModel(args[0]); break;
         case 'resetAiModelsListAction': res = await mobileSql.mobileResetAiModelsList(); break;
         case 'testAiModelAction': res = await mobileAi.mobileTestAiModel(args[0]); break;
+        case 'getAiModelsDiscoveryStateAction': {
+          const { parseDismissedModelIds } = await import('@/lib/ai-model-discovery');
+          const autoRaw = await mobileSql.mobileGetAppSetting('ai_models_auto_check', '');
+          const autoCheckEnabled = autoRaw === '' ? true : autoRaw !== 'false';
+          const lastCheckedAt = (await mobileSql.mobileGetAppSetting('ai_models_last_check_at', '')) || null;
+          const dismissedIds = parseDismissedModelIds(
+            await mobileSql.mobileGetAppSetting('dismissed_discovered_ai_models', '[]')
+          );
+          const lastDetectedRaw = parseInt(
+            await mobileSql.mobileGetAppSetting('ai_models_last_detected_count', '0'),
+            10
+          );
+          res = actionResponse({
+            autoCheckEnabled,
+            lastCheckedAt,
+            dismissedCount: dismissedIds.length,
+            lastDetectedCount: Number.isFinite(lastDetectedRaw) ? Math.max(0, lastDetectedRaw) : 0,
+          });
+          break;
+        }
+        case 'setAiModelsAutoCheckAction': {
+          const enabled = Boolean(args[0]);
+          await mobileSql.mobileSetAppSetting('ai_models_auto_check', enabled ? 'true' : 'false');
+          res = actionResponse({ success: true, autoCheckEnabled: enabled });
+          break;
+        }
+        case 'checkNewAiModelsAction': {
+          const [discoveryMod, mobileGemini] = await Promise.all([
+            import('@/lib/ai-model-discovery'),
+            import('./mobile-gemini-client'),
+          ]);
+          const opts = args[0] || {};
+          const rawModels = await mobileGemini.listAvailableGeminiModelsWithUserKey();
+          const existingModels = await mobileSql.getMobileStoredModelsList();
+          const dismissedIds = discoveryMod.parseDismissedModelIds(
+            await mobileSql.mobileGetAppSetting('dismissed_discovered_ai_models', '[]')
+          );
+          const discovery = discoveryMod.buildDiscoveredModelsList(
+            rawModels,
+            existingModels.map((m: any) => m.id),
+            dismissedIds,
+            opts
+          );
+          const checkedAt = new Date().toISOString();
+          await mobileSql.mobileSetAppSetting('ai_models_last_check_at', checkedAt);
+          if (!opts?.includeDismissed) {
+            const visibleCount = discovery.newModels.filter((m) => !m.isDismissed).length;
+            await mobileSql.mobileSetAppSetting('ai_models_last_detected_count', String(visibleCount));
+          }
+          const autoRaw = await mobileSql.mobileGetAppSetting('ai_models_auto_check', '');
+          const autoCheckEnabled = autoRaw === '' ? true : autoRaw !== 'false';
+          res = actionResponse({
+            ...discovery,
+            checkedAt,
+            autoCheckEnabled,
+            source: 'device-byok',
+          });
+          break;
+        }
+        case 'integrateDiscoveredAiModelsAction': {
+          const discoveryMod = await import('@/lib/ai-model-discovery');
+          const selected = Array.isArray(args[0]) ? args[0] : [];
+          if (selected.length === 0) {
+            res = actionResponse(null, 'Seleziona almeno un modello AI da integrare.');
+            break;
+          }
+          const current = await mobileSql.getMobileStoredModelsList();
+          const existingLower = new Set(current.map((m: any) => String(m.id || '').toLowerCase()));
+          const addedItems: any[] = [];
+          for (const item of selected) {
+            const cleanId = discoveryMod.cleanGeminiModelId(item?.id);
+            if (!cleanId || discoveryMod.isDeprecatedOrExcludedGeminiId(cleanId)) continue;
+            if (existingLower.has(cleanId.toLowerCase())) continue;
+            addedItems.push(discoveryMod.normalizeIntegratedModel({ ...item, id: cleanId }));
+            existingLower.add(cleanId.toLowerCase());
+          }
+          if (addedItems.length === 0) {
+            res = actionResponse({ success: true, addedCount: 0, addedIds: [], models: current });
+            break;
+          }
+          const updatedModels = [...addedItems, ...current];
+          await mobileSql.mobileSetAppSetting('ai_models_list', JSON.stringify(updatedModels));
+          await mobileSql.mobileSetAppSetting('custom_ai_models_list', JSON.stringify(updatedModels));
+          const addedLowerSet = new Set(addedItems.map((m) => m.id.toLowerCase()));
+          const currentDismissed = discoveryMod.parseDismissedModelIds(
+            await mobileSql.mobileGetAppSetting('dismissed_discovered_ai_models', '[]')
+          );
+          const nextDismissed = currentDismissed.filter((id) => !addedLowerSet.has(id));
+          await mobileSql.mobileSetAppSetting('dismissed_discovered_ai_models', JSON.stringify(nextDismissed));
+          const prevDetected = parseInt(
+            await mobileSql.mobileGetAppSetting('ai_models_last_detected_count', '0'),
+            10
+          );
+          if (Number.isFinite(prevDetected) && prevDetected > 0) {
+            await mobileSql.mobileSetAppSetting(
+              'ai_models_last_detected_count',
+              String(Math.max(0, prevDetected - addedItems.length))
+            );
+          }
+          res = actionResponse({
+            success: true,
+            addedCount: addedItems.length,
+            addedIds: addedItems.map((m) => m.id),
+            models: updatedModels,
+            dismissedCount: nextDismissed.length,
+          });
+          break;
+        }
+        case 'dismissDiscoveredAiModelsAction': {
+          const discoveryMod = await import('@/lib/ai-model-discovery');
+          const ids = Array.isArray(args[0]) ? args[0] : [];
+          const mode = args[1] === 'restore_all' ? 'restore_all' : 'dismiss';
+          if (mode === 'restore_all') {
+            await mobileSql.mobileSetAppSetting('dismissed_discovered_ai_models', '[]');
+            res = actionResponse({ success: true, dismissedIds: [], dismissedCount: 0 });
+            break;
+          }
+          const currentDismissed = discoveryMod.parseDismissedModelIds(
+            await mobileSql.mobileGetAppSetting('dismissed_discovered_ai_models', '[]')
+          );
+          const nextSet = new Set(currentDismissed);
+          let newlyDismissed = 0;
+          for (const rawId of ids) {
+            const cleanLower = discoveryMod.cleanGeminiModelId(rawId).toLowerCase();
+            if (!cleanLower) continue;
+            if (!nextSet.has(cleanLower)) {
+              nextSet.add(cleanLower);
+              newlyDismissed++;
+            }
+          }
+          const nextList = Array.from(nextSet);
+          await mobileSql.mobileSetAppSetting('dismissed_discovered_ai_models', JSON.stringify(nextList));
+          const prevDetected = parseInt(
+            await mobileSql.mobileGetAppSetting('ai_models_last_detected_count', '0'),
+            10
+          );
+          if (Number.isFinite(prevDetected) && prevDetected > 0 && newlyDismissed > 0) {
+            await mobileSql.mobileSetAppSetting(
+              'ai_models_last_detected_count',
+              String(Math.max(0, prevDetected - newlyDismissed))
+            );
+          }
+          res = actionResponse({
+            success: true,
+            dismissedIds: nextList,
+            dismissedCount: nextList.length,
+          });
+          break;
+        }
         case 'getAllSystemPrompts': res = await mobileSql.mobileGetAllSystemPrompts(); break;
         case 'updateSystemPrompt': res = await mobileSql.mobileUpdateSystemPrompt(args[0], args[1]); break;
         case 'resetSystemPrompt': res = await mobileSql.mobileResetSystemPrompt(args[0]); break;
@@ -488,6 +637,28 @@ export const deleteAiModelAction = (modelId: string) =>
 export const resetAiModelsListAction = () => callServerRpc('resetAiModelsListAction');
 export const testAiModelAction = (modelName: string) =>
   callServerRpc('testAiModelAction', modelName);
+export const getAiModelsDiscoveryStateAction = () =>
+  callServerRpc('getAiModelsDiscoveryStateAction');
+export const setAiModelsAutoCheckAction = (enabled: boolean) =>
+  callServerRpc('setAiModelsAutoCheckAction', enabled);
+export const checkNewAiModelsAction = (options?: {
+  includePreview?: boolean;
+  includeDismissed?: boolean;
+}) => callServerRpc('checkNewAiModelsAction', options);
+export const integrateDiscoveredAiModelsAction = (
+  selectedModels: Array<{
+    id: string;
+    label?: string;
+    description?: string;
+    badge?: string;
+    badgeVariant?: 'default' | 'secondary' | 'outline' | 'destructive';
+    category?: 'recommended' | 'current' | 'pointer' | 'legacy' | 'custom' | 'text' | 'vision' | 'fast' | 'pro';
+  }>
+) => callServerRpc('integrateDiscoveredAiModelsAction', selectedModels);
+export const dismissDiscoveredAiModelsAction = (
+  modelIds: string[],
+  mode: 'dismiss' | 'restore_all' = 'dismiss'
+) => callServerRpc('dismissDiscoveredAiModelsAction', modelIds, mode);
 export const getAllSystemPrompts = () => callServerRpc('getAllSystemPrompts');
 export const updateSystemPrompt = (slug: string, content: string) =>
   callServerRpc('updateSystemPrompt', slug, content);

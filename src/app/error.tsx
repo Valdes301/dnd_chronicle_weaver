@@ -40,7 +40,8 @@ export default function Error({
       errorMessage.includes('Loading chunk') ||
       errorMessage.includes('chunk') ||
       errorMessage.includes('Loading CSS chunk') ||
-      errorMessage.includes('Unexpected token')
+      errorMessage.includes('Unexpected token') ||
+      errorMessage.includes('Invalid or unexpected token')
     ) {
       if (typeof window !== 'undefined') {
         const lastChunkReload = sessionStorage.getItem('last_chunk_reload');
@@ -61,7 +62,7 @@ export default function Error({
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
           </svg>
         </div>
-        <h2 id="error-title" className="text-xl font-bold font-cinzel mb-2">
+        <h2 id="error-title" className="text-xl font-bold font-headline mb-2">
           {isServerActionMismatch ? "Aggiornamento Applicazione" : "Qualcosa è andato storto"}
         </h2>
         <p id="error-desc" className="text-muted-foreground mb-6 text-sm">

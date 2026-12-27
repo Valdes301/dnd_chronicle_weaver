@@ -33,7 +33,8 @@ export class SectionErrorBoundary extends Component<Props, State> {
     const isChunkError = this.state.error?.name === 'ChunkLoadError' || 
                          this.state.error?.message?.includes('Loading chunk') || 
                          this.state.error?.message?.includes('ChunkLoadError') ||
-                         this.state.error?.message?.includes('Unexpected token');
+                         this.state.error?.message?.includes('Unexpected token') ||
+                         this.state.error?.message?.includes('Invalid or unexpected token');
     
     if (isChunkError && typeof window !== 'undefined') {
       window.location.reload();
@@ -51,7 +52,8 @@ export class SectionErrorBoundary extends Component<Props, State> {
       const isChunkError = this.state.error?.name === 'ChunkLoadError' || 
                            this.state.error?.message?.includes('Loading chunk') || 
                            this.state.error?.message?.includes('ChunkLoadError') ||
-                           this.state.error?.message?.includes('Unexpected token');
+                           this.state.error?.message?.includes('Unexpected token') ||
+                           this.state.error?.message?.includes('Invalid or unexpected token');
 
       return (
         <div className="flex flex-col items-center justify-center p-8 m-4 rounded-xl border border-amber-900/50 bg-stone-900/90 text-amber-100 shadow-2xl backdrop-blur-sm max-w-2xl mx-auto my-12">

@@ -10,6 +10,7 @@ interface ArcaneLoadingScreenProps {
   subtitle?: string;
   variant?: ArcaneLoadingVariant;
   className?: string;
+  children?: React.ReactNode;
 }
 
 const ARCANE_WHISPERS = [
@@ -39,6 +40,7 @@ export function ArcaneLoadingScreen({
   subtitle = 'Risvegliando gli annali del Reame...',
   variant = 'fullscreen',
   className,
+  children,
 }: ArcaneLoadingScreenProps) {
   const coreGradId = `arcane-core-${variant}`;
   const goldGradId = `arcane-gold-${variant}`;
@@ -60,9 +62,9 @@ export function ArcaneLoadingScreen({
 
   const containerClasses = cn(
     'relative flex flex-col items-center justify-center text-center select-none overflow-hidden px-6',
-    variant === 'fullscreen' && 'min-h-[100dvh] w-full bg-[#090807] text-amber-100',
+    variant === 'fullscreen' && 'min-h-[100dvh] w-full py-10 bg-[#090807] text-amber-100',
     isSection && 'flex-1 w-full min-h-[58vh] py-14 rounded-2xl text-amber-100',
-    isOverlay && 'fixed inset-0 z-[99998] bg-stone-950/88 backdrop-blur-md text-amber-100',
+    isOverlay && 'fixed inset-0 z-[99998] bg-stone-950/90 backdrop-blur-md text-amber-100',
     className
   );
 
@@ -238,7 +240,7 @@ export function ArcaneLoadingScreen({
               fill="#fef08a"
               fontSize="13"
               fontWeight="700"
-              fontFamily="var(--font-cinzel), serif"
+              fontFamily="var(--font-belleza), serif"
             >
               20
             </text>
@@ -247,10 +249,10 @@ export function ArcaneLoadingScreen({
       </div>
 
       {/* Testo & Divisore Ornamentale */}
-      <div className="relative z-10 flex flex-col items-center max-w-md space-y-2.5">
+      <div className="relative z-10 flex w-full max-w-md flex-col items-center gap-3">
         <h2
           className={cn(
-            'font-authority font-bold tracking-[0.12em] uppercase bg-gradient-to-b from-amber-100 via-amber-300 to-amber-500 bg-clip-text text-transparent text-balance drop-shadow-[0_2px_10px_rgba(245,158,11,0.22)]',
+            'font-headline font-bold tracking-[0.12em] uppercase bg-gradient-to-b from-amber-100 via-amber-300 to-amber-500 bg-clip-text text-transparent text-balance drop-shadow-[0_2px_10px_rgba(245,158,11,0.22)]',
             isSection ? 'text-base sm:text-lg' : 'text-xl sm:text-2xl'
           )}
         >
@@ -263,17 +265,23 @@ export function ArcaneLoadingScreen({
           <span className="h-px flex-1 bg-gradient-to-l from-transparent to-amber-500/60" />
         </div>
 
-        <p className="font-body italic text-xs sm:text-sm text-stone-300/90 min-h-[1.25rem] transition-opacity duration-300">
+        <p className="font-body italic text-xs sm:text-sm text-stone-300/90 leading-relaxed min-h-[1.5rem] px-2 transition-opacity duration-300">
           {displaySubtitle}
         </p>
 
         {/* Scia di mana scorrevole */}
         <div
           aria-hidden="true"
-          className="relative mt-2 h-[2px] w-44 overflow-hidden rounded-full bg-amber-950/70"
+          className="relative h-[3px] w-48 overflow-hidden rounded-full bg-amber-950/75 border border-amber-500/15"
         >
           <div className="arcane-shimmer absolute inset-y-0 left-0 w-1/2 rounded-full bg-gradient-to-r from-transparent via-amber-400 to-transparent" />
         </div>
+
+        {children && (
+          <div className="relative z-10 mt-3 pt-1 w-full flex flex-col items-center">
+            {children}
+          </div>
+        )}
       </div>
     </div>
   );

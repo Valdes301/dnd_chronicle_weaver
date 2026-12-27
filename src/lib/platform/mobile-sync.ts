@@ -7,15 +7,6 @@ import {
   normalizeServerBaseUrl,
   platformHttpJson,
 } from './http-client';
-import {
-  mobileGetAssetDataUrlByName,
-  mobileGetAssetManifest,
-  saveMobileBase64Asset,
-} from './mobile-assets';
-import {
-  mobileApplyServerSyncPayload,
-  mobileExportSyncPayload,
-} from './mobile-sqlite';
 
 export type MasterServerSyncDirection = 'bidirectional' | 'push' | 'pull';
 
@@ -617,6 +608,10 @@ export async function syncMasterWithServer(
       });
 
       serverAssetsManifest = Array.isArray(statusData.assets) ? statusData.assets : [];
+      const [
+        { mobileGetAssetManifest, mobileGetAssetDataUrlByName, saveMobileBase64Asset },
+        { mobileExportSyncPayload, mobileApplyServerSyncPayload },
+      ] = await Promise.all([import('./mobile-assets'), import('./mobile-sqlite')]);
       const localAssets = await mobileGetAssetManifest();
       const serverAssetNamesLower = new Set(serverAssetsManifest.map((a) => String(a.name).toLowerCase()));
       const localAssetNamesLower = new Set(localAssets.map((a) => String(a.name).toLowerCase()));

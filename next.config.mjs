@@ -36,10 +36,14 @@ function cleanupStrayEmptyAppDir(rootDir) {
 /** @type {import('next').NextConfig} */
 export default async function nextConfig(phase) {
   cleanupStrayEmptyAppDir(process.cwd());
-  try {
-    await generateWebAppIcons(process.cwd(), false);
-  } catch (err) {
-    console.warn('⚠️ [next.config] Generazione icone web saltata:', err?.message || err);
+  const isDevPhase = phase === PHASE_DEVELOPMENT_SERVER;
+  const hasExistingAppIcon = fs.existsSync(path.join(process.cwd(), 'public', 'app-icon.png'));
+  if (!isDevPhase || !hasExistingAppIcon) {
+    try {
+      await generateWebAppIcons(process.cwd(), false);
+    } catch (err) {
+      console.warn('⚠️ [next.config] Generazione icone web saltata:', err?.message || err);
+    }
   }
   return {
     distDir: phase === PHASE_DEVELOPMENT_SERVER ? '.next-dev' : '.next',
@@ -49,6 +53,10 @@ export default async function nextConfig(phase) {
     typescript: {
       ignoreBuildErrors: true,
     },
+    onDemandEntries: {
+      maxInactiveAge: 120 * 1000,
+      pagesBufferLength: 5,
+    },
     ...(isMobileBuild
       ? { output: 'export', trailingSlash: true }
       : isStandaloneBuild
@@ -57,9 +65,8 @@ export default async function nextConfig(phase) {
     ...(!isMobileBuild
       ? {
           experimental: {
-            cpus: 1,
-            workerThreads: false,
-            optimizePackageImports: ['lucide-react'],
+            ...(!isDevPhase ? { cpus: 1, workerThreads: false } : {}),
+            optimizePackageImports: ['lucide-react', 'framer-motion', 'date-fns'],
             serverComponentsExternalPackages: ['better-sqlite3', 'pdf-parse', 'sharp'],
             serverActions: {
               bodySizeLimit: '50mb',
@@ -68,6 +75,34 @@ export default async function nextConfig(phase) {
           },
         }
       : {}),
+    webpack: (config, { dev }) => {
+      config.parallelism = dev ? 24 : 4;
+      if (dev) {
+        config.devtool = 'eval';
+        const existingIgnored = config.watchOptions?.ignored;
+        const extraIgnored = [
+          '**/node_modules/**',
+          '**/.git/**',
+          '**/.next/**',
+          '**/.next-dev/**',
+          '**/data/**',
+          '**/android/**',
+          '**/public/assets/**',
+        ];
+        if (Array.isArray(existingIgnored)) {
+          config.watchOptions = {
+            ...config.watchOptions,
+            ignored: [...existingIgnored, ...extraIgnored],
+          };
+        } else {
+          config.watchOptions = {
+            ...config.watchOptions,
+            ignored: extraIgnored,
+          };
+        }
+      }
+      return config;
+    },
     images: {
       ...(isMobileBuild ? { unoptimized: true } : {}),
       remotePatterns: [

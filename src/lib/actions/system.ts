@@ -68,6 +68,16 @@ import {
   DEFAULT_PRESET_MODELS,
   type PresetModelItem
 } from './utils';
+import {
+  buildDiscoveredModelsList,
+  cleanGeminiModelId,
+  fetchGeminiModelsFromRest,
+  isDeprecatedOrExcludedGeminiId,
+  normalizeIntegratedModel,
+  parseDismissedModelIds,
+  type AiModelIntegrationInput,
+  type ModelDiscoveryOptions,
+} from '@/lib/ai-model-discovery';
 
 export async function getApiUsageStats(): Promise<{ success: boolean; data: ApiStats[] | null; error: string | null }> {
     try {
@@ -382,6 +392,181 @@ export async function testAiModelAction(modelName: string) {
         return actionResponse(res);
     } catch (e: any) {
         return actionResponse(null, e.message);
+    }
+}
+
+export async function getAiModelsDiscoveryStateAction() {
+    'use server';
+    try {
+        const autoRaw = getAppSetting('ai_models_auto_check');
+        const autoCheckEnabled = autoRaw === '' || autoRaw === undefined ? true : autoRaw !== 'false';
+        const lastCheckedAt = getAppSetting('ai_models_last_check_at') || null;
+        const dismissedIds = parseDismissedModelIds(getAppSetting('dismissed_discovered_ai_models'));
+        const lastDetectedRaw = parseInt(getAppSetting('ai_models_last_detected_count') || '0', 10);
+        return actionResponse({
+            autoCheckEnabled,
+            lastCheckedAt,
+            dismissedCount: dismissedIds.length,
+            lastDetectedCount: Number.isFinite(lastDetectedRaw) ? Math.max(0, lastDetectedRaw) : 0,
+        });
+    } catch (e: any) {
+        return actionResponse(null, e?.message || 'Errore lettura stato aggiornamenti AI.');
+    }
+}
+
+export async function setAiModelsAutoCheckAction(enabled: boolean) {
+    'use server';
+    try {
+        const normalized = Boolean(enabled);
+        setAppSetting('ai_models_auto_check', normalized ? 'true' : 'false');
+        return actionResponse({ success: true, autoCheckEnabled: normalized });
+    } catch (e: any) {
+        return actionResponse(null, e?.message || 'Errore salvataggio preferenza controllo automatico AI.');
+    }
+}
+
+export async function checkNewAiModelsAction(options?: ModelDiscoveryOptions) {
+    'use server';
+    try {
+        const apiKey = getActiveGeminiApiKey();
+        if (!apiKey) {
+            return actionResponse(
+                null,
+                'Nessuna chiave API Gemini configurata sul server. Inseriscine una in Sistema → IA & Chiavi API per rilevare le nuove versioni.'
+            );
+        }
+
+        const rawModels = await fetchGeminiModelsFromRest(apiKey, { isServer: true });
+        const existingModels = getStoredModelsList();
+        const dismissedIds = parseDismissedModelIds(getAppSetting('dismissed_discovered_ai_models'));
+        const discovery = buildDiscoveredModelsList(
+            rawModels,
+            existingModels.map((m) => m.id),
+            dismissedIds,
+            options
+        );
+
+        const checkedAt = new Date().toISOString();
+        setAppSetting('ai_models_last_check_at', checkedAt);
+        if (!options?.includeDismissed) {
+            const visibleCount = discovery.newModels.filter((m) => !m.isDismissed).length;
+            setAppSetting('ai_models_last_detected_count', String(visibleCount));
+        }
+
+        const autoRaw = getAppSetting('ai_models_auto_check');
+        const autoCheckEnabled = autoRaw === '' || autoRaw === undefined ? true : autoRaw !== 'false';
+
+        return actionResponse({
+            ...discovery,
+            checkedAt,
+            autoCheckEnabled,
+            source: 'server-api',
+        });
+    } catch (e: any) {
+        return actionResponse(null, e?.message || 'Errore durante la ricerca di nuovi modelli Gemini.');
+    }
+}
+
+export async function integrateDiscoveredAiModelsAction(selectedModels: AiModelIntegrationInput[]) {
+    'use server';
+    try {
+        if (!Array.isArray(selectedModels) || selectedModels.length === 0) {
+            return actionResponse(null, 'Seleziona almeno un modello AI da integrare.');
+        }
+
+        const current = getStoredModelsList();
+        const existingLower = new Set(current.map((m) => m.id.toLowerCase()));
+        const addedItems: PresetModelItem[] = [];
+
+        for (const item of selectedModels) {
+            const cleanId = cleanGeminiModelId(item?.id);
+            if (!cleanId) continue;
+            if (isDeprecatedGeminiModel(cleanId) || isDeprecatedOrExcludedGeminiId(cleanId)) continue;
+            if (existingLower.has(cleanId.toLowerCase())) continue;
+
+            const normalized = normalizeIntegratedModel({ ...item, id: cleanId }) as PresetModelItem;
+            addedItems.push(normalized);
+            existingLower.add(cleanId.toLowerCase());
+        }
+
+        if (addedItems.length === 0) {
+            return actionResponse({
+                success: true,
+                addedCount: 0,
+                addedIds: [],
+                models: current,
+            });
+        }
+
+        const updatedModels = [...addedItems, ...current];
+        setAppSetting('ai_models_list', JSON.stringify(updatedModels));
+        setAppSetting('custom_ai_models_list', JSON.stringify(updatedModels));
+
+        // Rimuovi eventuali ID integrati dall'elenco degli ignorati
+        const addedLowerSet = new Set(addedItems.map((m) => m.id.toLowerCase()));
+        const currentDismissed = parseDismissedModelIds(getAppSetting('dismissed_discovered_ai_models'));
+        const nextDismissed = currentDismissed.filter((id) => !addedLowerSet.has(id));
+        if (nextDismissed.length !== currentDismissed.length) {
+            setAppSetting('dismissed_discovered_ai_models', JSON.stringify(nextDismissed));
+        }
+
+        const prevDetected = parseInt(getAppSetting('ai_models_last_detected_count') || '0', 10);
+        if (Number.isFinite(prevDetected) && prevDetected > 0) {
+            setAppSetting('ai_models_last_detected_count', String(Math.max(0, prevDetected - addedItems.length)));
+        }
+
+        return actionResponse({
+            success: true,
+            addedCount: addedItems.length,
+            addedIds: addedItems.map((m) => m.id),
+            models: updatedModels,
+            dismissedCount: nextDismissed.length,
+        });
+    } catch (e: any) {
+        return actionResponse(null, e?.message || 'Errore integrazione nuovi modelli AI.');
+    }
+}
+
+export async function dismissDiscoveredAiModelsAction(
+    modelIds: string[],
+    mode: 'dismiss' | 'restore_all' = 'dismiss'
+) {
+    'use server';
+    try {
+        if (mode === 'restore_all') {
+            setAppSetting('dismissed_discovered_ai_models', '[]');
+            return actionResponse({ success: true, dismissedIds: [], dismissedCount: 0 });
+        }
+
+        const currentDismissed = parseDismissedModelIds(getAppSetting('dismissed_discovered_ai_models'));
+        const nextSet = new Set(currentDismissed);
+        const incoming = Array.isArray(modelIds) ? modelIds : [];
+        let newlyDismissed = 0;
+
+        for (const rawId of incoming) {
+            const cleanLower = cleanGeminiModelId(rawId).toLowerCase();
+            if (!cleanLower) continue;
+            if (!nextSet.has(cleanLower)) {
+                nextSet.add(cleanLower);
+                newlyDismissed++;
+            }
+        }
+
+        const nextList = Array.from(nextSet);
+        setAppSetting('dismissed_discovered_ai_models', JSON.stringify(nextList));
+
+        const prevDetected = parseInt(getAppSetting('ai_models_last_detected_count') || '0', 10);
+        if (Number.isFinite(prevDetected) && prevDetected > 0 && newlyDismissed > 0) {
+            setAppSetting('ai_models_last_detected_count', String(Math.max(0, prevDetected - newlyDismissed)));
+        }
+
+        return actionResponse({
+            success: true,
+            dismissedIds: nextList,
+            dismissedCount: nextList.length,
+        });
+    } catch (e: any) {
+        return actionResponse(null, e?.message || 'Errore aggiornamento modelli ignorati.');
     }
 }
 

@@ -19,6 +19,10 @@ const MasterServerSyncDialog = dynamic(
   () => retryChunkImport(() => import('@/components/master-server-sync-dialog').then((m) => m.MasterServerSyncDialog)),
   { ssr: false }
 );
+const StartupAiModelUpdateWatcher = dynamic(
+  () => retryChunkImport(() => import('@/components/ai-model-updates-dialog').then((m) => m.StartupAiModelUpdateWatcher)),
+  { ssr: false }
+);
 
 function BootstrapFallback({
   showRecovery = false,
@@ -28,25 +32,24 @@ function BootstrapFallback({
   onRetry?: () => void;
 }) {
   return (
-    <div className="relative min-h-[100dvh] w-full">
-      <ArcaneLoadingScreen
-        title="Caricamento Cronache"
-        subtitle="Risvegliando gli annali del Reame..."
-        variant="fullscreen"
-      />
+    <ArcaneLoadingScreen
+      title="Caricamento Cronache"
+      subtitle="Risvegliando gli annali del Reame..."
+      variant="fullscreen"
+    >
       {showRecovery && (
-        <div className="fixed inset-x-0 bottom-10 z-[99999] flex flex-col items-center gap-2 px-6 text-center">
-          <p className="text-xs text-stone-300/90">
+        <div className="w-full rounded-xl border border-amber-500/25 bg-stone-950/90 px-4 py-3.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)] flex flex-col items-center gap-3 text-center">
+          <p className="text-xs sm:text-sm text-stone-200/95 leading-relaxed">
             Il caricamento sta richiedendo più tempo del solito.
           </p>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-center gap-2.5 w-full">
             {onRetry && (
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
                 onClick={onRetry}
-                className="gap-1.5 border-amber-500/40 bg-stone-950/90 text-amber-200 hover:bg-amber-950/50 text-xs"
+                className="h-10 px-4 gap-2 border-amber-500/40 bg-stone-900/90 text-amber-200 hover:bg-amber-950/60 text-xs font-medium"
               >
                 <RefreshCw className="h-3.5 w-3.5" /> Riprova
               </Button>
@@ -58,14 +61,14 @@ function BootstrapFallback({
               onClick={() => {
                 if (typeof window !== 'undefined') window.location.reload();
               }}
-              className="text-xs bg-amber-600/90 hover:bg-amber-500 text-stone-950 font-semibold"
+              className="h-10 px-4 text-xs bg-amber-600/95 hover:bg-amber-500 text-stone-950 font-semibold"
             >
               Ricarica pagina
             </Button>
           </div>
         </div>
       )}
-    </div>
+    </ArcaneLoadingScreen>
   );
 }
 
@@ -226,35 +229,80 @@ function BootstrapCampaignInner() {
   }
 
   return (
-    <CampaignManager
-      campaigns={effectivePayload?.campaigns || []}
-      activeCampaign={effectivePayload?.activeCampaign || null}
-      initialView={initialView}
-      sessions={effectivePayload?.sessions || []}
-      possessedItems={effectivePayload?.possessedItems || []}
-      letterPresets={effectivePayload?.letterPresets || []}
-      shops={effectivePayload?.shops || []}
-      worldLocations={effectivePayload?.worldLocations || []}
-      npcs={effectivePayload?.npcs || []}
-      combats={effectivePayload?.combats || []}
-      customSpells={effectivePayload?.customSpells || []}
-      customSkills={effectivePayload?.customSkills || []}
-      dbSettings={effectivePayload?.dbSettings || {}}
-      dbMagicItems={effectivePayload?.dbMagicItems}
-      dbMonsters={effectivePayload?.dbMonsters}
-      dbSpells={effectivePayload?.dbSpells}
-      allArmor={effectivePayload?.allArmor}
-      allWeapons={effectivePayload?.allWeapons}
-      magicArmor={effectivePayload?.magicArmor}
-      magicWeapons={effectivePayload?.magicWeapons}
-      skills={effectivePayload?.skills}
-      allItems={effectivePayload?.allItems || effectivePayload?.dbMagicItems}
-      onReloadData={loadBootstrap}
-    />
+    <>
+      <CampaignManager
+        campaigns={effectivePayload?.campaigns || []}
+        activeCampaign={effectivePayload?.activeCampaign || null}
+        initialView={initialView}
+        sessions={effectivePayload?.sessions || []}
+        possessedItems={effectivePayload?.possessedItems || []}
+        letterPresets={effectivePayload?.letterPresets || []}
+        shops={effectivePayload?.shops || []}
+        worldLocations={effectivePayload?.worldLocations || []}
+        npcs={effectivePayload?.npcs || []}
+        combats={effectivePayload?.combats || []}
+        customSpells={effectivePayload?.customSpells || []}
+        customSkills={effectivePayload?.customSkills || []}
+        dbSettings={effectivePayload?.dbSettings || {}}
+        dbMagicItems={effectivePayload?.dbMagicItems}
+        dbMonsters={effectivePayload?.dbMonsters}
+        dbSpells={effectivePayload?.dbSpells}
+        allArmor={effectivePayload?.allArmor}
+        allWeapons={effectivePayload?.allWeapons}
+        magicArmor={effectivePayload?.magicArmor}
+        magicWeapons={effectivePayload?.magicWeapons}
+        skills={effectivePayload?.skills}
+        allItems={effectivePayload?.allItems || effectivePayload?.dbMagicItems}
+        onReloadData={loadBootstrap}
+      />
+      <StartupAiModelUpdateWatcher ready={!isLoading && Boolean(effectivePayload) && !isClientConnected} />
+    </>
   );
 }
 
 export function BootstrapCampaignApp() {
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const maybeReloadOnStaleChunk = (message: string, source?: string) => {
+      const msg = String(message || '');
+      const src = String(source || '');
+      const isChunkIssue =
+        msg.includes('ChunkLoadError') ||
+        msg.includes('Loading chunk') ||
+        msg.includes('Loading CSS chunk') ||
+        msg.includes('Failed to fetch dynamically imported module') ||
+        ((msg.includes('Invalid or unexpected token') || msg.includes('Unexpected token')) &&
+          (!src || src.includes('/_next/')));
+      if (!isChunkIssue) return;
+      try {
+        const lastReload = sessionStorage.getItem('last_chunk_reload');
+        const now = Date.now();
+        if (!lastReload || now - parseInt(lastReload, 10) > 6000) {
+          sessionStorage.setItem('last_chunk_reload', now.toString());
+          window.location.reload();
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+    };
+
+    const handleWindowError = (event: ErrorEvent) => {
+      maybeReloadOnStaleChunk(event?.message || event?.error?.message || '', event?.filename);
+    };
+    const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
+      const reason = event?.reason;
+      const msg = typeof reason === 'string' ? reason : reason?.message || '';
+      maybeReloadOnStaleChunk(msg);
+    };
+
+    window.addEventListener('error', handleWindowError);
+    window.addEventListener('unhandledrejection', handleUnhandledRejection);
+    return () => {
+      window.removeEventListener('error', handleWindowError);
+      window.removeEventListener('unhandledrejection', handleUnhandledRejection);
+    };
+  }, []);
+
   return (
     <LiveSessionProvider>
       <Suspense fallback={<BootstrapFallback />}>

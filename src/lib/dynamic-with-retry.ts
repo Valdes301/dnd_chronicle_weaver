@@ -13,7 +13,9 @@ export function isChunkLoadError(err: unknown): boolean {
     message.includes('Loading chunk') ||
     message.includes('Loading CSS chunk') ||
     message.includes('Failed to fetch dynamically imported module') ||
-    message.includes('Importing a module script failed')
+    message.includes('Importing a module script failed') ||
+    message.includes('Invalid or unexpected token') ||
+    message.includes('Unexpected token')
   );
 }
 

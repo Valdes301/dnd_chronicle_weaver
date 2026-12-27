@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { Switch } from '@/components/ui/switch';
 import { 
   Bot, 
   Sparkles, 
@@ -21,11 +22,16 @@ import {
   Plus,
   Sliders,
   GripVertical,
-  ArrowUpDown
+  ArrowUpDown,
+  Radar,
+  EyeOff,
+  Download
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import * as actions from '@/lib/platform/client-actions';
+import type { DiscoveredAiModel } from '@/lib/ai-model-discovery';
+import { AI_MODELS_UPDATED_EVENT, AiModelUpdatesDialog } from '@/components/ai-model-updates-dialog';
 
 
 interface PresetModel {
@@ -131,6 +137,24 @@ export function AiModelSelector() {
   const [isReordering, setIsReordering] = useState<boolean>(false);
   const modelsRef = useRef<PresetModel[]>(models);
 
+  // Stato rilevamento nuove versioni AI
+  const [autoCheckEnabled, setAutoCheckEnabled] = useState<boolean>(true);
+  const [isTogglingAutoCheck, setIsTogglingAutoCheck] = useState<boolean>(false);
+  const [isCheckingUpdates, setIsCheckingUpdates] = useState<boolean>(false);
+  const [isIntegratingModels, setIsIntegratingModels] = useState<boolean>(false);
+  const [isDismissingModels, setIsDismissingModels] = useState<boolean>(false);
+  const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
+  const [dismissedCount, setDismissedCount] = useState<number>(0);
+  const [hiddenPreviewCount, setHiddenPreviewCount] = useState<number>(0);
+  const [totalRemoteModels, setTotalRemoteModels] = useState<number | null>(null);
+  const [discoveredModels, setDiscoveredModels] = useState<DiscoveredAiModel[]>([]);
+  const [selectedDiscoveredIds, setSelectedDiscoveredIds] = useState<string[]>([]);
+  const [includePreview, setIncludePreview] = useState<boolean>(false);
+  const [includeDismissed, setIncludeDismissed] = useState<boolean>(false);
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+  const [isDiscoveryDialogOpen, setIsDiscoveryDialogOpen] = useState<boolean>(false);
+  const [hasCheckedThisSession, setHasCheckedThisSession] = useState<boolean>(false);
+
   useEffect(() => {
     modelsRef.current = models;
   }, [models]);
@@ -209,8 +233,295 @@ export function AiModelSelector() {
     }
   };
 
+  const formatLastCheckedIt = (iso?: string | null) => {
+    if (!iso) return 'Mai controllato';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return 'Data non disponibile';
+    return d.toLocaleString('it-IT', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  const runModelDiscovery = async (opts?: {
+    silent?: boolean;
+    openDialogOnFind?: boolean;
+    openDialogAlways?: boolean;
+    nextIncludePreview?: boolean;
+    nextIncludeDismissed?: boolean;
+  }) => {
+    const usePreview = opts?.nextIncludePreview ?? includePreview;
+    const useDismissed = opts?.nextIncludeDismissed ?? includeDismissed;
+    setIsCheckingUpdates(true);
+    setDiscoveryError(null);
+    if (opts?.openDialogAlways) {
+      setIsDiscoveryDialogOpen(true);
+    }
+
+    try {
+      const res = await actions.checkNewAiModelsAction({
+        includePreview: usePreview,
+        includeDismissed: useDismissed,
+      });
+      if (res && res.success && res.data) {
+        const list: DiscoveredAiModel[] = Array.isArray(res.data.newModels) ? res.data.newModels : [];
+        setDiscoveredModels(list);
+        setDismissedCount(Number(res.data.dismissedCount || 0));
+        setHiddenPreviewCount(Number(res.data.hiddenPreviewCount || 0));
+        setTotalRemoteModels(
+          typeof res.data.totalRemoteModels === 'number' ? res.data.totalRemoteModels : null
+        );
+        if (res.data.checkedAt) setLastCheckedAt(res.data.checkedAt);
+        setHasCheckedThisSession(true);
+
+        const defaultSelectable = list
+          .filter((m) => !m.isDismissed)
+          .map((m) => m.id);
+        setSelectedDiscoveredIds(defaultSelectable);
+
+        const freshCount = defaultSelectable.length;
+        if (freshCount > 0 && opts?.openDialogOnFind) {
+          setIsDiscoveryDialogOpen(true);
+        }
+
+        if (!opts?.silent) {
+          if (freshCount > 0) {
+            toast({
+              title: `${freshCount} ${freshCount === 1 ? 'nuovo modello AI rilevato' : 'nuovi modelli AI rilevati'}!`,
+              description: 'Scegli quali versioni integrare nella tua lista.',
+            });
+          } else {
+            toast({
+              title: 'Lista Modelli Aggiornata',
+              description: 'Nessuna nuova versione Gemini mancante rispetto alla tua lista attuale.',
+            });
+          }
+        } else if (freshCount > 0) {
+          toast({
+            title: 'Nuove versioni AI disponibili',
+            description: `Rilevati ${freshCount} nuovi modelli Gemini. Scegli quali integrare.`,
+          });
+        }
+      } else {
+        const msg = res?.error || 'Impossibile controllare le nuove versioni AI.';
+        setDiscoveryError(msg);
+        if (!opts?.silent) {
+          toast({
+            variant: 'destructive',
+            title: 'Verifica Modelli Fallita',
+            description: msg,
+          });
+        }
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Errore di rete durante il controllo modelli AI.';
+      setDiscoveryError(msg);
+      if (!opts?.silent) {
+        toast({
+          variant: 'destructive',
+          title: 'Verifica Modelli Fallita',
+          description: msg,
+        });
+      }
+    } finally {
+      setIsCheckingUpdates(false);
+    }
+  };
+
+  const handleToggleAutoCheck = async (checked: boolean) => {
+    setAutoCheckEnabled(checked);
+    setIsTogglingAutoCheck(true);
+    try {
+      const res = await actions.setAiModelsAutoCheckAction(checked);
+      if (!res?.success) {
+        setAutoCheckEnabled(!checked);
+        throw new Error(res?.error || 'Impossibile salvare la preferenza.');
+      }
+      toast({
+        title: checked ? 'Controllo Automatico Attivato' : 'Controllo Automatico Disattivato',
+        description: checked
+          ? 'All\'apertura dell\'app, dopo il caricamento, verrà verificata la presenza di nuovi modelli Gemini.'
+          : 'Potrai comunque controllare i nuovi modelli manualmente in qualsiasi momento.',
+      });
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Errore Preferenza',
+        description: err?.message || 'Impossibile aggiornare il controllo automatico.',
+      });
+    } finally {
+      setIsTogglingAutoCheck(false);
+    }
+  };
+
+  const toggleDiscoveredSelection = (modelId: string) => {
+    setSelectedDiscoveredIds((prev) =>
+      prev.includes(modelId) ? prev.filter((id) => id !== modelId) : [...prev, modelId]
+    );
+  };
+
+  const handleSelectAllDiscovered = () => {
+    setSelectedDiscoveredIds(discoveredModels.map((m) => m.id));
+  };
+
+  const handleDeselectAllDiscovered = () => {
+    setSelectedDiscoveredIds([]);
+  };
+
+  const handleIntegrateSelectedModels = async () => {
+    const toIntegrate = discoveredModels.filter((m) => selectedDiscoveredIds.includes(m.id));
+    if (toIntegrate.length === 0) {
+      toast({
+        variant: 'destructive',
+        title: 'Nessun modello selezionato',
+        description: 'Seleziona almeno una versione AI da integrare.',
+      });
+      return;
+    }
+
+    setIsIntegratingModels(true);
+    try {
+      const res = await actions.integrateDiscoveredAiModelsAction(
+        toIntegrate.map((m) => ({
+          id: m.id,
+          label: m.displayName,
+          description: m.description,
+          badge: m.badge,
+          badgeVariant: m.badgeVariant,
+          category: m.category,
+        }))
+      );
+      if (res && res.success && res.data) {
+        const addedIds: string[] = res.data.addedIds || [];
+        if (Array.isArray(res.data.models)) {
+          setModels(res.data.models);
+        }
+        if (typeof res.data.dismissedCount === 'number') {
+          setDismissedCount(res.data.dismissedCount);
+        }
+        const addedLower = new Set(addedIds.map((id) => id.toLowerCase()));
+        setDiscoveredModels((prev) => prev.filter((m) => !addedLower.has(m.id.toLowerCase())));
+        setSelectedDiscoveredIds((prev) => prev.filter((id) => !addedLower.has(id.toLowerCase())));
+        if (addedIds[0]) {
+          setSelectedModel(addedIds[0]);
+        }
+        toast({
+          title: `${addedIds.length} ${addedIds.length === 1 ? 'modello integrato' : 'modelli integrati'}!`,
+          description: `Aggiunti alla lista Modelli AI. Puoi testarli e attivarli quando vuoi.`,
+        });
+        const remaining = discoveredModels.filter((m) => !addedLower.has(m.id.toLowerCase()));
+        if (remaining.length === 0) {
+          setIsDiscoveryDialogOpen(false);
+        }
+      } else {
+        throw new Error(res?.error || 'Impossibile integrare i modelli selezionati.');
+      }
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Errore Integrazione',
+        description: err?.message || 'Impossibile integrare i modelli selezionati.',
+      });
+    } finally {
+      setIsIntegratingModels(false);
+    }
+  };
+
+  const handleDismissSelectedModels = async () => {
+    if (selectedDiscoveredIds.length === 0) return;
+    setIsDismissingModels(true);
+    try {
+      const res = await actions.dismissDiscoveredAiModelsAction(selectedDiscoveredIds, 'dismiss');
+      if (res && res.success && res.data) {
+        const dismissedSet = new Set(selectedDiscoveredIds.map((id) => id.toLowerCase()));
+        setDismissedCount(Number(res.data.dismissedCount ?? dismissedCount));
+        if (includeDismissed) {
+          setDiscoveredModels((prev) =>
+            prev.map((m) => (dismissedSet.has(m.id.toLowerCase()) ? { ...m, isDismissed: true } : m))
+          );
+        } else {
+          setDiscoveredModels((prev) => prev.filter((m) => !dismissedSet.has(m.id.toLowerCase())));
+        }
+        setSelectedDiscoveredIds([]);
+        toast({
+          title: 'Modelli ignorati',
+          description: 'Non ti verranno più segnalati nei prossimi controlli finché non li ripristini.',
+        });
+      } else {
+        throw new Error(res?.error || 'Impossibile ignorare i modelli selezionati.');
+      }
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Errore',
+        description: err?.message || 'Impossibile aggiornare la lista ignorati.',
+      });
+    } finally {
+      setIsDismissingModels(false);
+    }
+  };
+
+  const handleRestoreDismissedModels = async () => {
+    setIsDismissingModels(true);
+    try {
+      const res = await actions.dismissDiscoveredAiModelsAction([], 'restore_all');
+      if (res && res.success) {
+        setDismissedCount(0);
+        toast({
+          title: 'Ignorati ripristinati',
+          description: 'Ricontrollo dei modelli disponibili in corso...',
+        });
+        await runModelDiscovery({
+          silent: true,
+          openDialogAlways: true,
+          nextIncludeDismissed: false,
+        });
+        setIncludeDismissed(false);
+      } else {
+        throw new Error(res?.error || 'Impossibile ripristinare i modelli ignorati.');
+      }
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Errore',
+        description: err?.message || 'Impossibile ripristinare i modelli ignorati.',
+      });
+    } finally {
+      setIsDismissingModels(false);
+    }
+  };
+
   useEffect(() => {
+    let cancelled = false;
     loadConfig();
+    const syncDiscoveryState = () => {
+      actions.getAiModelsDiscoveryStateAction().then((res) => {
+        if (cancelled || !res?.success || !res.data) return;
+        setAutoCheckEnabled(res.data.autoCheckEnabled !== false);
+        setLastCheckedAt(res.data.lastCheckedAt || null);
+        setDismissedCount(Number(res.data.dismissedCount || 0));
+      }).catch(() => {});
+    };
+    syncDiscoveryState();
+
+    const handleModelsUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (Array.isArray(detail?.models)) {
+        setModels(detail.models);
+      } else {
+        void loadConfig();
+      }
+      syncDiscoveryState();
+    };
+    window.addEventListener(AI_MODELS_UPDATED_EVENT, handleModelsUpdated);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener(AI_MODELS_UPDATED_EVENT, handleModelsUpdated);
+    };
   }, []);
 
   const handleSelectPreset = (modelId: string) => {
@@ -611,6 +922,108 @@ export function AiModelSelector() {
         </CardContent>
       </Card>
 
+      {/* Rilevamento Nuove Versioni AI */}
+      <Card className="border-amber-500/30 bg-card/75 backdrop-blur-md shadow-md">
+        <CardContent className="p-4 space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="h-9 w-9 rounded-md bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0 mt-0.5">
+                <Radar className={cn("h-4 w-4 text-amber-400", isCheckingUpdates && "animate-pulse")} />
+              </div>
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-headline uppercase tracking-wider text-foreground">
+                    Rilevamento Nuove Versioni AI
+                  </h3>
+                  {discoveredModels.filter((m) => !m.isDismissed).length > 0 && (
+                    <Badge className="bg-amber-600 hover:bg-amber-600 text-white text-[10px] px-2 py-0.5 h-auto">
+                      {discoveredModels.filter((m) => !m.isDismissed).length} nuovi disponibili
+                    </Badge>
+                  )}
+                  {hasCheckedThisSession && discoveredModels.filter((m) => !m.isDismissed).length === 0 && !discoveryError && (
+                    <Badge variant="outline" className="border-emerald-500/40 text-emerald-300 bg-emerald-500/10 text-[10px] px-2 py-0.5 h-auto">
+                      Aggiornato
+                    </Badge>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground leading-snug">
+                  Interroga l&apos;API ufficiale Gemini per individuare nuovi modelli compatibili non ancora in lista e farti scegliere quali integrare.
+                </p>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground/80 pt-0.5">
+                  <span className="flex items-center gap-1">
+                    <Clock className="h-3 w-3" />
+                    Ultimo controllo: {formatLastCheckedIt(lastCheckedAt)}
+                  </span>
+                  {dismissedCount > 0 && (
+                    <span className="flex items-center gap-1 text-muted-foreground">
+                      <EyeOff className="h-3 w-3" />
+                      {dismissedCount} {dismissedCount === 1 ? 'modello ignorato' : 'modelli ignorati'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 shrink-0">
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-background/50 border border-border/60">
+                <Switch
+                  id="switch-auto-check-ai-models"
+                  checked={autoCheckEnabled}
+                  onCheckedChange={handleToggleAutoCheck}
+                  disabled={isTogglingAutoCheck}
+                />
+                <label
+                  htmlFor="switch-auto-check-ai-models"
+                  className="text-[11px] text-foreground cursor-pointer select-none whitespace-nowrap"
+                >
+                  Auto-verifica all&apos;avvio
+                </label>
+              </div>
+              <Button
+                id="btn-check-new-ai-models"
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => runModelDiscovery({ openDialogAlways: true })}
+                disabled={isCheckingUpdates}
+                className="h-9 gap-1.5 text-xs font-semibold border-amber-500/40 text-amber-200 hover:bg-amber-500/15 hover:text-amber-100"
+              >
+                {isCheckingUpdates ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Radar className="h-3.5 w-3.5" />
+                )}
+                Rileva Nuovi Modelli
+              </Button>
+            </div>
+          </div>
+
+          {discoveredModels.filter((m) => !m.isDismissed).length > 0 && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-lg border border-amber-500/40 bg-amber-500/10">
+              <div className="text-xs text-amber-100">
+                Trovati <strong>{discoveredModels.filter((m) => !m.isDismissed).length}</strong> nuovi modelli Gemini non ancora presenti nella tua lista.
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setIsDiscoveryDialogOpen(true)}
+                className="h-8 text-xs font-bold bg-amber-600 hover:bg-amber-500 text-stone-950 gap-1.5 shrink-0"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Scegli Quali Integrare
+              </Button>
+            </div>
+          )}
+
+          {discoveryError && !isDiscoveryDialogOpen && (
+            <div className="flex items-start gap-2 p-2.5 rounded-lg border border-destructive/30 bg-destructive/10 text-xs text-destructive-foreground">
+              <AlertCircle className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
+              <span>{discoveryError}</span>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {/* Selezione Modelli AI */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -971,6 +1384,46 @@ export function AiModelSelector() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Dialog Selezione Nuovi Modelli AI */}
+      <AiModelUpdatesDialog
+        open={isDiscoveryDialogOpen}
+        onOpenChange={setIsDiscoveryDialogOpen}
+        discoveredModels={discoveredModels}
+        selectedIds={selectedDiscoveredIds}
+        includePreview={includePreview}
+        includeDismissed={includeDismissed}
+        dismissedCount={dismissedCount}
+        hiddenPreviewCount={hiddenPreviewCount}
+        totalRemoteModels={totalRemoteModels}
+        isChecking={isCheckingUpdates}
+        isIntegrating={isIntegratingModels}
+        isDismissing={isDismissingModels}
+        error={discoveryError}
+        onToggleIncludePreview={(checked) => {
+          setIncludePreview(checked);
+          void runModelDiscovery({
+            silent: true,
+            openDialogAlways: true,
+            nextIncludePreview: checked,
+          });
+        }}
+        onToggleIncludeDismissed={(checked) => {
+          setIncludeDismissed(checked);
+          void runModelDiscovery({
+            silent: true,
+            openDialogAlways: true,
+            nextIncludeDismissed: checked,
+          });
+        }}
+        onRecheck={() => void runModelDiscovery({ openDialogAlways: true })}
+        onToggleSelect={toggleDiscoveredSelection}
+        onSelectAll={handleSelectAllDiscovered}
+        onDeselectAll={handleDeselectAllDiscovered}
+        onDismissSelected={() => void handleDismissSelectedModels()}
+        onRestoreDismissed={() => void handleRestoreDismissedModels()}
+        onIntegrateSelected={() => void handleIntegrateSelectedModels()}
+      />
     </div>
   );
 }

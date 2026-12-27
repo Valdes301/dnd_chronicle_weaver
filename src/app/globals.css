@@ -4,6 +4,8 @@
 
 @layer base {
   :root {
+    --font-belleza: 'Belleza', sans-serif;
+    --font-literata: 'Literata', serif;
     --background: 24 14% 7%;
     --foreground: 38 30% 92%;
     --card: 24 14% 10%;
@@ -121,13 +123,59 @@
   animation: dice-spark-fly 0.78s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes arcane-aura {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.85;
+  }
+}
+
+@keyframes arcane-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0);
+  }
+}
+
+@keyframes arcane-shimmer {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.arcane-aura {
+  animation: arcane-aura 3.6s ease-in-out infinite;
+}
+
+.arcane-float {
+  animation: arcane-float 3.2s ease-in-out infinite;
+}
+
+.arcane-shimmer {
+  animation: arcane-shimmer 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-dice-tumble,
   .animate-dice-land,
   .animate-dice-crit,
   .animate-dice-fumble,
   .animate-dice-ring,
-  .animate-dice-spark {
+  .animate-dice-spark,
+  .arcane-aura,
+  .arcane-float,
+  .arcane-shimmer,
+  .arcane-spin-slow,
+  .arcane-spin-reverse {
     animation: none !important;
   }
 }

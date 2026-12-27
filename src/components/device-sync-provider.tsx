@@ -619,6 +619,9 @@ export function DeviceSyncProvider({
     setMasterPinInput('');
     setPlayerMode(false);
     if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('dnd-role-onboarding-completed'));
+    }
+    if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('dnd-master-unlocked-from-onboarding'));
     }
     toast({ title });

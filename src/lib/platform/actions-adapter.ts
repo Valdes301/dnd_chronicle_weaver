@@ -2,7 +2,6 @@
 
 import { safeApiFetch } from './data-bridge';
 import { isStandaloneMobileRuntime } from './runtime';
-import * as clientActions from './client-actions';
 
 export const BOOTSTRAP_RELOAD_EVENT = 'dnd-bootstrap-reload';
 
@@ -12,6 +11,7 @@ export function triggerBootstrapReload(options?: { full?: boolean }) {
 }
 
 async function runMobileAction(payload: Record<string, any>) {
+  const clientActions = await import('./client-actions');
   switch (payload.action) {
     // Campaigns
     case 'createCampaign':
