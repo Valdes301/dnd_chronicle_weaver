@@ -37,8 +37,7 @@ function cleanupStrayEmptyAppDir(rootDir) {
 export default async function nextConfig(phase) {
   cleanupStrayEmptyAppDir(process.cwd());
   const isDevPhase = phase === PHASE_DEVELOPMENT_SERVER;
-  const hasExistingAppIcon = fs.existsSync(path.join(process.cwd(), 'public', 'app-icon.png'));
-  if (!isDevPhase || !hasExistingAppIcon) {
+  if (!isDevPhase) {
     try {
       await generateWebAppIcons(process.cwd(), false);
     } catch (err) {
@@ -54,8 +53,8 @@ export default async function nextConfig(phase) {
       ignoreBuildErrors: true,
     },
     onDemandEntries: {
-      maxInactiveAge: 120 * 1000,
-      pagesBufferLength: 5,
+      maxInactiveAge: 60 * 1000,
+      pagesBufferLength: 2,
     },
     ...(isMobileBuild
       ? { output: 'export', trailingSlash: true }
@@ -76,9 +75,8 @@ export default async function nextConfig(phase) {
         }
       : {}),
     webpack: (config, { dev }) => {
-      config.parallelism = dev ? 24 : 4;
+      config.parallelism = 2;
       if (dev) {
-        config.devtool = 'eval';
         const existingIgnored = config.watchOptions?.ignored;
         const extraIgnored = [
           '**/node_modules/**',

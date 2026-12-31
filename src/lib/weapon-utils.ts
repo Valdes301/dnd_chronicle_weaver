@@ -700,6 +700,7 @@ export function computeSheetTotalWeightBreakdown(
     | 'stats'
     | 'header'
     | 'attacks'
+    | 'weapons'
     | 'armorDetails'
     | 'wornEquipment'
     | 'backpack'
@@ -711,9 +712,16 @@ export function computeSheetTotalWeightBreakdown(
   catalog?: CompendiumSearchCatalog
 ): WeightBreakdownSummary {
   let weaponsKg = 0;
+  const seenAttackNames = new Set<string>();
   for (const atk of sheet.attacks || []) {
     if (!atk?.name?.trim()) continue;
+    seenAttackNames.add(normalizeCompendiumName(atk.name));
     weaponsKg += resolveItemWeightKg(atk.name, atk.weight, catalog);
+  }
+  for (const wp of sheet.weapons || []) {
+    if (!wp?.name?.trim()) continue;
+    if (seenAttackNames.has(normalizeCompendiumName(wp.name))) continue;
+    weaponsKg += resolveItemWeightKg(wp.name, wp.weight, catalog);
   }
 
   let armorKg = 0;

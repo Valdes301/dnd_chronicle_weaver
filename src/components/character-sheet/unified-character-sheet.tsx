@@ -38,6 +38,18 @@ import { useLiveSession } from '@/lib/live-sync/live-session-context';
 import { isPlayerMode } from '@/lib/pin-storage';
 import { useToast } from '@/hooks/use-toast';
 import { BackpackPickerModal } from '@/components/character-sheet/backpack-picker-modal';
+import { CompendiumAutocompleteInput } from '@/components/character-sheet/compendium-autocomplete-input';
+import {
+  computeArmorDetailsFromMatch,
+  computeWeaponEntryForSheet,
+  formatItemForConsumable,
+  formatItemForWorn,
+  formatSpellForSheetRow,
+  searchArmorSuggestions,
+  searchItemSuggestions,
+  searchSkillOrRuleSuggestions,
+  searchSpellSuggestions,
+} from '@/lib/compendium-search';
 import {
   WEAPON_MASTERY_OPTIONS,
   computeSheetTotalWeightBreakdown,
@@ -412,7 +424,7 @@ export function UnifiedCharacterSheet({
   const [isUploadingImg, setIsUploadingImg] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [pickerContext, setPickerContext] = useState<{
-    target: 'attack' | 'backpack' | 'consumable' | 'armor' | 'worn';
+    target: 'attack' | 'weapon' | 'backpack' | 'consumable' | 'armor' | 'worn';
     wornKey?: string;
     wornLabel?: string;
   } | null>(null);
@@ -439,10 +451,12 @@ export function UnifiedCharacterSheet({
   const [showFirstSaveLockDialog, setShowFirstSaveLockDialog] = useState(false);
   const [showLevelUpPopup, setShowLevelUpPopup] = useState(false);
   const lastShownPendingKeyRef = useRef<string>('');
-  const [focusedAttackIdx, setFocusedAttackIdx] = useState<number | null>(null);
+  const [showAddFeatureBar, setShowAddFeatureBar] = useState(false);
+  const [addFeatureQuery, setAddFeatureQuery] = useState('');
   const [localAddedDbItems, setLocalAddedDbItems] = useState<MagicItem[]>([]);
   const [createWeaponDialog, setCreateWeaponDialog] = useState<{
     attackIdx: number;
+    targetList?: 'attacks' | 'weapons';
     name: string;
     category: string;
     damage: string;
@@ -666,7 +680,7 @@ export function UnifiedCharacterSheet({
 
   const openPicker = useCallback(
     (ctx: {
-      target: 'attack' | 'backpack' | 'consumable' | 'armor' | 'worn';
+      target: 'attack' | 'weapon' | 'backpack' | 'consumable' | 'armor' | 'worn';
       wornKey?: string;
       wornLabel?: string;
     }) => {
@@ -809,7 +823,6 @@ export function UnifiedCharacterSheet({
         };
         return { ...prev, attacks: list };
       });
-      setFocusedAttackIdx(null);
       toast({
         title: `Arma compilata: ${profile.name}`,
         description: [
@@ -825,12 +838,103 @@ export function UnifiedCharacterSheet({
     [data.stats, data.proficiencies, pb, compendiumCatalog, toast]
   );
 
+  const applyCompendiumMatchToWeapon = useCallback(
+    (idx: number, match: CompendiumMatchResult, overwriteName = false) => {
+      const entry = computeWeaponEntryForSheet(
+        match,
+        {
+          stats: data.stats,
+          proficiencyBonus: pb,
+          proficiencies: data.proficiencies,
+        },
+        compendiumCatalog
+      );
+      setIsDirty(true);
+      setData((prev) => {
+        const list = [...(prev.weapons || [])];
+        if (!list[idx]) return prev;
+        list[idx] = {
+          ...list[idx],
+          name: overwriteName || !list[idx].name?.trim() ? entry.name : list[idx].name,
+          bonus: entry.bonus,
+          properties: entry.properties,
+          description: entry.description,
+          mastery: entry.mastery,
+          weight: entry.weight,
+        };
+        return { ...prev, weapons: list };
+      });
+      toast({
+        title: `Arma compilata: ${entry.name}`,
+        description: [
+          `Bonus ${entry.bonus}`,
+          entry.mastery ? `Padronanza ${entry.mastery}` : null,
+          entry.weight ? `Peso ${entry.weight}` : null,
+        ]
+          .filter(Boolean)
+          .join(' • '),
+      });
+    },
+    [data.stats, data.proficiencies, pb, compendiumCatalog, toast]
+  );
+
+  const sendWeaponToAttacks = useCallback(
+    (wp: {
+      id: string;
+      name: string;
+      bonus: string;
+      properties: string;
+      description: string;
+      mastery?: string;
+      weight?: string;
+    }) => {
+      const trimmedName = wp.name?.trim();
+      if (!trimmedName) {
+        toast({ title: 'Inserisci prima il nome dell’arma' });
+        return;
+      }
+      const dbMatch = findBestWeaponOrItemMatch(trimmedName, compendiumCatalog);
+      const profile = dbMatch
+        ? computeWeaponAttackProfile(
+            dbMatch,
+            {
+              stats: data.stats,
+              proficiencyBonus: pb,
+              proficiencies: data.proficiencies,
+            },
+            compendiumCatalog
+          )
+        : null;
+      const newAttack = {
+        id: String(Date.now()),
+        name: trimmedName,
+        bonus: wp.bonus?.trim() || profile?.bonus || '+',
+        damage: profile?.damage || '',
+        type: profile?.type || '',
+        notes: wp.properties?.trim() || profile?.notes || wp.description?.trim() || '',
+        mastery: normalizeWeaponMastery(wp.mastery) || profile?.mastery || '',
+        weight: wp.weight?.trim() || profile?.weight || '',
+      };
+      setIsDirty(true);
+      setData((prev) => ({
+        ...prev,
+        attacks: [...(prev.attacks || []), newAttack],
+      }));
+      toast({
+        title: `"${trimmedName}" inviata ad Attacchi`,
+        description: 'La trovi ora nella sezione Attacchi & Armi in Pagina 1.',
+      });
+    },
+    [compendiumCatalog, data.stats, data.proficiencies, pb, toast]
+  );
+
   const handleOpenCreateWeaponModal = useCallback(
     (idx: number) => {
       const atk = data.attacks[idx];
       if (!atk) return;
       setCreateWeaponDialog({
         attackIdx: idx,
+        targetList: 'attacks',
         name: atk.name.trim(),
         category: 'Arma da guerra in mischia',
         damage: [atk.damage?.trim(), atk.type?.trim()].filter(Boolean).join(' ') || '1d8 tagliente',
@@ -843,6 +947,27 @@ export function UnifiedCharacterSheet({
       });
     },
     [data.attacks]
+  );
+
+  const handleOpenCreateWeaponModalFromWeapons = useCallback(
+    (idx: number) => {
+      const wp = (data.weapons || [])[idx];
+      if (!wp) return;
+      setCreateWeaponDialog({
+        attackIdx: idx,
+        targetList: 'weapons',
+        name: wp.name.trim(),
+        category: 'Arma da guerra in mischia',
+        damage: '1d8 tagliente',
+        properties: wp.properties?.trim() || '',
+        mastery: normalizeWeaponMastery(wp.mastery) || '',
+        weight: wp.weight?.trim() || '1 kg',
+        rarity: 'Comune',
+        cost: '15 mo',
+        description: wp.description?.trim() || wp.properties?.trim() || 'Arma personalizzata aggiunta dalla scheda personaggio.',
+      });
+    },
+    [data.weapons]
   );
 
   const handleSaveNewWeaponToDb = async () => {
@@ -896,30 +1021,55 @@ export function UnifiedCharacterSheet({
           ...prev.filter((i) => i.name.toLowerCase() !== savedItem.name.toLowerCase()),
         ]);
 
-        // Compila subito la riga dell'attacco con i nuovi dati
-        const profile = computeWeaponAttackProfile(
-          { kind: 'magicWeapon', item: savedItem, matchedBy: 'exact' },
-          { stats: data.stats, proficiencyBonus: pb, proficiencies: data.proficiencies },
-          compendiumCatalog
-        );
         const targetIdx = createWeaponDialog.attackIdx;
+        const targetList = createWeaponDialog.targetList || 'attacks';
         setIsDirty(true);
-        setData((prev) => {
-          const list = [...(prev.attacks || [])];
-          if (list[targetIdx]) {
-            list[targetIdx] = {
-              ...list[targetIdx],
-              name: savedItem.name,
-              bonus: list[targetIdx].bonus && list[targetIdx].bonus !== '+' ? list[targetIdx].bonus : profile.bonus,
-              damage: profile.damage || list[targetIdx].damage,
-              type: profile.type || list[targetIdx].type,
-              notes: createWeaponDialog.properties.trim() || list[targetIdx].notes,
-              mastery: masteryClean || list[targetIdx].mastery,
-              weight: createWeaponDialog.weight.trim() || list[targetIdx].weight,
-            };
-          }
-          return { ...prev, attacks: list };
-        });
+
+        if (targetList === 'weapons') {
+          const entry = computeWeaponEntryForSheet(
+            { kind: 'magicWeapon', item: savedItem, matchedBy: 'exact' },
+            { stats: data.stats, proficiencyBonus: pb, proficiencies: data.proficiencies },
+            compendiumCatalog
+          );
+          setData((prev) => {
+            const list = [...(prev.weapons || [])];
+            if (list[targetIdx]) {
+              list[targetIdx] = {
+                ...list[targetIdx],
+                name: savedItem.name,
+                bonus: list[targetIdx].bonus && list[targetIdx].bonus !== '+' ? list[targetIdx].bonus : entry.bonus,
+                properties: createWeaponDialog.properties.trim() || entry.properties || list[targetIdx].properties,
+                description: entry.description || list[targetIdx].description,
+                mastery: masteryClean || list[targetIdx].mastery,
+                weight: createWeaponDialog.weight.trim() || list[targetIdx].weight,
+              };
+            }
+            return { ...prev, weapons: list };
+          });
+        } else {
+          // Compila subito la riga dell'attacco con i nuovi dati
+          const profile = computeWeaponAttackProfile(
+            { kind: 'magicWeapon', item: savedItem, matchedBy: 'exact' },
+            { stats: data.stats, proficiencyBonus: pb, proficiencies: data.proficiencies },
+            compendiumCatalog
+          );
+          setData((prev) => {
+            const list = [...(prev.attacks || [])];
+            if (list[targetIdx]) {
+              list[targetIdx] = {
+                ...list[targetIdx],
+                name: savedItem.name,
+                bonus: list[targetIdx].bonus && list[targetIdx].bonus !== '+' ? list[targetIdx].bonus : profile.bonus,
+                damage: profile.damage || list[targetIdx].damage,
+                type: profile.type || list[targetIdx].type,
+                notes: createWeaponDialog.properties.trim() || list[targetIdx].notes,
+                mastery: masteryClean || list[targetIdx].mastery,
+                weight: createWeaponDialog.weight.trim() || list[targetIdx].weight,
+              };
+            }
+            return { ...prev, attacks: list };
+          });
+        }
 
         window.dispatchEvent(new CustomEvent('dnd-data-updated'));
         onCompendiaUpdated?.();
@@ -2427,10 +2577,6 @@ export function UnifiedCharacterSheet({
                     (dbMatch.kind === 'item' &&
                       ((dbMatch.item as MagicItem).type || '').toLowerCase().includes('arma')));
                 const effectiveMatch = isWeaponOrGearMatch ? dbMatch : null;
-                const suggestions =
-                  focusedAttackIdx === idx
-                    ? searchWeaponSuggestions(atk.name || '', compendiumCatalog, 7)
-                    : [];
                 const resolvedDbMastery = effectiveMatch
                   ? normalizeWeaponMastery((effectiveMatch.item as any).mastery)
                   : '';
@@ -2471,58 +2617,38 @@ export function UnifiedCharacterSheet({
                               })
                             }
                           />
-                          <input
+                          <CompendiumAutocompleteInput
                             value={atk.name}
-                            onFocus={() => setFocusedAttackIdx(idx)}
-                            onBlur={() => {
-                              setTimeout(() => {
-                                setFocusedAttackIdx((curr) => (curr === idx ? null : curr));
-                              }, 180);
-                            }}
-                            onChange={(e) => {
+                            onValueChange={(val) => {
                               const list = [...data.attacks];
-                              list[idx] = { ...list[idx], name: e.target.value };
+                              list[idx] = { ...list[idx], name: val };
                               updateField('attacks', list);
-                              setFocusedAttackIdx(idx);
                             }}
+                            getSuggestions={(q) =>
+                              searchWeaponSuggestions(q, compendiumCatalog, 8).map((sug, sIdx) => {
+                                const sItem: any = sug.item;
+                                const sMastery = getWeaponMasteryInfo(sItem.mastery);
+                                return {
+                                  id: `${sug.kind}_${sItem.name}_${sIdx}`,
+                                  title: sItem.name,
+                                  subtitle: [
+                                    sItem.damage || '—',
+                                    sMastery ? `Padronanza: ${sMastery.label}` : '',
+                                    sItem.weight || '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' • '),
+                                  badge: sug.kind === 'weapon' ? 'Base' : 'Magica',
+                                  badgeVariant: sug.kind === 'weapon' ? 'emerald' : 'purple',
+                                  data: sug,
+                                };
+                              })
+                            }
+                            onSelectSuggestion={(item) => applyCompendiumMatchToAttack(idx, item.data, true)}
                             className={cn(inputClass, 'font-semibold')}
                             placeholder="Nome arma (es. Pugnale, Arco Lungo)..."
                           />
                         </div>
-
-                        {focusedAttackIdx === idx && suggestions.length > 0 && (
-                          <div className="absolute left-0 right-0 top-full mt-1 z-50 rounded-lg border border-amber-500/40 bg-stone-950/95 backdrop-blur-md shadow-2xl max-h-52 overflow-y-auto divide-y divide-border/40">
-                            {suggestions.map((sug, sIdx) => {
-                              const sItem: any = sug.item;
-                              const sMastery = getWeaponMasteryInfo(sItem.mastery);
-                              return (
-                                <button
-                                  key={`${sug.kind}_${sItem.name}_${sIdx}`}
-                                  type="button"
-                                  onMouseDown={(e) => {
-                                    e.preventDefault();
-                                    applyCompendiumMatchToAttack(idx, sug, true);
-                                  }}
-                                  className="w-full text-left px-2.5 py-1.5 hover:bg-amber-500/15 transition-colors flex items-center justify-between gap-2 text-xs cursor-pointer"
-                                >
-                                  <div className="min-w-0">
-                                    <div className="font-semibold text-stone-100 truncate">
-                                      {sItem.name}
-                                    </div>
-                                    <div className="text-[10px] text-stone-400 truncate">
-                                      {sItem.damage || '—'}
-                                      {sMastery ? ` • Padronanza: ${sMastery.label}` : ''}
-                                      {sItem.weight ? ` • ${sItem.weight}` : ''}
-                                    </div>
-                                  </div>
-                                  <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
-                                    {sug.kind === 'weapon' ? 'Base' : 'Magica'}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
                       </div>
 
                       {/* Bonus */}
@@ -2740,6 +2866,18 @@ export function UnifiedCharacterSheet({
                 <span>▲ Az. Bonus</span>
                 <span>🗲 Reazione</span>
                 <span>■ Uso Limitato</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setShowAddFeatureBar((v) => !v);
+                    setAddFeatureQuery('');
+                  }}
+                  className="h-7 px-2 text-xs gap-1 border-emerald-500/40 bg-emerald-950/30 text-emerald-200 hover:bg-emerald-900/50"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Abilità / Privilegio
+                </Button>
                 {isMasterStructureMode && (
                   <Button
                     type="button"
@@ -2776,6 +2914,117 @@ export function UnifiedCharacterSheet({
                 )}
               </div>
             </div>
+
+            {showAddFeatureBar && (
+              <div className="mb-3 rounded-lg border border-emerald-500/40 bg-emerald-950/20 p-2.5 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 text-xs">
+                <CompendiumAutocompleteInput
+                  autoFocus
+                  value={addFeatureQuery}
+                  onValueChange={setAddFeatureQuery}
+                  placeholder="Cerca abilità o privilegio (es. Ira, Attacco Furtivo, Azione Astuta, Nemico Prescelto)..."
+                  className={cn(inputClass, 'font-semibold')}
+                  getSuggestions={(q) =>
+                    searchSkillOrRuleSuggestions(q, compendia?.skills || [], manualRules, 10).map(
+                      (res, sIdx) => {
+                        if (res.kind === 'skill') {
+                          return {
+                            id: `sk_${res.item.id || res.item.name}_${sIdx}`,
+                            title: res.item.name,
+                            subtitle: res.item.ability
+                              ? `${res.item.ability} • ${(res.item.description || '').slice(0, 75)}`
+                              : (res.item.description || '').slice(0, 80),
+                            badge: 'Abilità',
+                            badgeVariant: 'emerald' as const,
+                            data: res,
+                          };
+                        }
+                        return {
+                          id: `rule_${res.item.id || res.item.title}_${sIdx}`,
+                          title: res.item.title,
+                          subtitle: (res.item.chapter || res.item.content || '').slice(0, 80),
+                          badge: 'Manuale',
+                          badgeVariant: 'sky' as const,
+                          data: res,
+                        };
+                      }
+                    )
+                  }
+                  onSelectSuggestion={(sug) => {
+                    const entry = sug.data;
+                    const newFeat: SheetFeatureItem =
+                      entry.kind === 'skill'
+                        ? {
+                            id: `custom-feat-${Date.now()}`,
+                            level: level || 1,
+                            column: 1,
+                            title: entry.item.name,
+                            badge: entry.item.ability || 'Abilità',
+                            description: entry.item.description || '',
+                            unlocked: true,
+                          }
+                        : {
+                            id: `custom-feat-${Date.now()}`,
+                            level: level || 1,
+                            column: 1,
+                            title: entry.item.title,
+                            badge: entry.item.chapter || 'Privilegio',
+                            description: entry.item.content || '',
+                            manualRuleId: entry.item.id,
+                            manualRuleTitle: entry.item.title,
+                            unlocked: true,
+                          };
+                    updateFeaturesList([...featuresList, newFeat]);
+                    setAddFeatureQuery('');
+                    setShowAddFeatureBar(false);
+                    toast({
+                      title: `Aggiunto: ${newFeat.title}`,
+                      description: 'Descrizione e dettagli compilati automaticamente dal database.',
+                    });
+                  }}
+                />
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!addFeatureQuery.trim()}
+                    onClick={() => {
+                      const title = addFeatureQuery.trim();
+                      if (!title) return;
+                      updateFeaturesList([
+                        ...featuresList,
+                        {
+                          id: `custom-feat-${Date.now()}`,
+                          level: level || 1,
+                          column: 1,
+                          title,
+                          badge: 'Personalizzato',
+                          description: '',
+                          unlocked: true,
+                        },
+                      ]);
+                      setAddFeatureQuery('');
+                      setShowAddFeatureBar(false);
+                    }}
+                    className="h-8 px-2.5 text-xs"
+                  >
+                    Aggiungi manuale
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setShowAddFeatureBar(false);
+                      setAddFeatureQuery('');
+                    }}
+                    className="h-8 px-2 text-xs"
+                  >
+                    Chiudi
+                  </Button>
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-stretch text-xs leading-relaxed">
               {[...featuresList]
@@ -2814,11 +3063,45 @@ export function UnifiedCharacterSheet({
                                 className="w-11 h-7 rounded border border-border bg-background px-1 text-center font-mono text-[11px] font-bold text-foreground"
                               />
                             </div>
-                            <input
+                            <CompendiumAutocompleteInput
                               value={feat.title}
-                              onChange={(e) => patchFeature({ title: e.target.value })}
-                              className={cn(inputClass, 'font-bold flex-1 min-w-0')}
-                              placeholder="Titolo privilegio..."
+                              onValueChange={(val) => patchFeature({ title: val })}
+                              wrapperClassName="flex-1 min-w-0"
+                              className={cn(inputClass, 'font-bold w-full')}
+                              placeholder="Titolo privilegio o abilità..."
+                              getSuggestions={(q) =>
+                                searchSkillOrRuleSuggestions(q, compendia?.skills || [], manualRules, 8).map(
+                                  (res, sIdx) => ({
+                                    id: `${res.kind}_${res.kind === 'skill' ? res.item.name : res.item.title}_${sIdx}`,
+                                    title: res.kind === 'skill' ? res.item.name : res.item.title,
+                                    subtitle:
+                                      res.kind === 'skill'
+                                        ? res.item.ability || (res.item.description || '').slice(0, 70)
+                                        : (res.item.chapter || res.item.content || '').slice(0, 70),
+                                    badge: res.kind === 'skill' ? 'Abilità' : 'Manuale',
+                                    badgeVariant: res.kind === 'skill' ? 'emerald' : 'sky',
+                                    data: res,
+                                  })
+                                )
+                              }
+                              onSelectSuggestion={(sug) => {
+                                const entry = sug.data;
+                                if (entry.kind === 'skill') {
+                                  patchFeature({
+                                    title: entry.item.name,
+                                    badge: entry.item.ability || feat.badge || 'Abilità',
+                                    description: entry.item.description || feat.description,
+                                  });
+                                } else {
+                                  patchFeature({
+                                    title: entry.item.title,
+                                    badge: entry.item.chapter || feat.badge || 'Privilegio',
+                                    description: entry.item.content || feat.description,
+                                    manualRuleId: entry.item.id,
+                                    manualRuleTitle: entry.item.title,
+                                  });
+                                }
+                              }}
                             />
                             <button
                               type="button"
@@ -3403,15 +3686,49 @@ export function UnifiedCharacterSheet({
                             })
                           }
                         />
-                        <input
+                        <CompendiumAutocompleteInput
                           value={item.name}
-                          onChange={(e) => {
+                          onValueChange={(val) => {
                             const list = [...data.backpack];
-                            list[idx] = { ...list[idx], name: e.target.value };
+                            list[idx] = { ...list[idx], name: val };
                             updateField('backpack', list);
                           }}
-                          className={cn(inputClass, 'flex-1 min-w-0 h-7')}
+                          wrapperClassName="flex-1 min-w-0"
+                          className={cn(inputClass, 'w-full h-7')}
                           placeholder="Oggetto nello zaino..."
+                          getSuggestions={(q) =>
+                            searchItemSuggestions(q, compendiumCatalog, 'all', 8).map((m, sIdx) => {
+                              const it: any = m.item;
+                              return {
+                                id: `bp_${m.kind}_${it.name}_${sIdx}`,
+                                title: it.name,
+                                subtitle: [it.type || '', it.weight || '', it.cost || ''].filter(Boolean).join(' • '),
+                                badge:
+                                  m.kind === 'weapon' || m.kind === 'magicWeapon'
+                                    ? 'Arma'
+                                    : m.kind === 'armor' || m.kind === 'magicArmor'
+                                      ? 'Armatura'
+                                      : 'Oggetto',
+                                badgeVariant:
+                                  m.kind === 'weapon' || m.kind === 'magicWeapon'
+                                    ? 'amber'
+                                    : m.kind === 'armor' || m.kind === 'magicArmor'
+                                      ? 'sky'
+                                      : 'emerald',
+                                data: m,
+                              };
+                            })
+                          }
+                          onSelectSuggestion={(sug) => {
+                            const it: any = sug.data.item;
+                            const list = [...data.backpack];
+                            list[idx] = {
+                              ...list[idx],
+                              name: String(it.name || '').trim(),
+                              weight: String(it.weight || '').trim() || list[idx].weight || '',
+                            };
+                            updateField('backpack', list);
+                          }}
                         />
                         <input
                           value={item.weight ?? ''}
@@ -3564,18 +3881,46 @@ export function UnifiedCharacterSheet({
                           </button>
                         </div>
                         <div className="grid grid-cols-12 gap-1.5">
-                          <input
+                          <CompendiumAutocompleteInput
                             value={val.name || ''}
-                            onChange={(e) =>
+                            onValueChange={(nextName) =>
                               updateField(`wornEquipment.${key}`, {
                                 ...val,
-                                name: e.target.value,
+                                name: nextName,
                                 desc: descText,
                                 description: descText,
                               })
                             }
-                            className={cn(inputClass, 'col-span-5 font-semibold')}
+                            wrapperClassName="col-span-5"
+                            className={cn(inputClass, 'w-full font-semibold')}
                             placeholder="Nome..."
+                            getSuggestions={(q) =>
+                              searchItemSuggestions(q, compendiumCatalog, 'worn', 8).map((m, sIdx) => {
+                                const it: any = m.item;
+                                return {
+                                  id: `worn_${key}_${m.kind}_${it.name}_${sIdx}`,
+                                  title: it.name,
+                                  subtitle: [it.type || '', it.weight || '', it.rarity || ''].filter(Boolean).join(' • '),
+                                  badge:
+                                    m.kind === 'armor' || m.kind === 'magicArmor'
+                                      ? 'Armatura'
+                                      : 'Oggetto',
+                                  badgeVariant:
+                                    m.kind === 'armor' || m.kind === 'magicArmor' ? 'sky' : 'purple',
+                                  data: m,
+                                };
+                              })
+                            }
+                            onSelectSuggestion={(sug) => {
+                              const formatted = formatItemForWorn(sug.data);
+                              updateField(`wornEquipment.${key}`, {
+                                ...val,
+                                name: formatted.name,
+                                desc: formatted.desc || descText,
+                                description: formatted.desc || descText,
+                                weight: formatted.weight || val.weight || '',
+                              });
+                            }}
                           />
                           <input
                             value={descText}
@@ -3616,81 +3961,416 @@ export function UnifiedCharacterSheet({
               </div>
 
               {/* ARMATURA */}
+              {(() => {
+                const armorMatches = data.armorDetails?.name?.trim()
+                  ? searchArmorSuggestions(data.armorDetails.name, compendiumCatalog, 1)
+                  : [];
+                const exactArmorMatch = armorMatches[0] || null;
+                const armorPreview = exactArmorMatch
+                  ? computeArmorDetailsFromMatch(exactArmorMatch, dexMod)
+                  : null;
+                const suggestedAc = armorPreview?.suggestedAc ?? null;
+                return (
+                  <div className={sectionCardClass}>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-1.5 mb-2.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-headline font-bold text-xs uppercase text-primary">
+                          Armatura
+                        </span>
+                        <SheetInfoTrigger
+                          size="xs"
+                          title={`Dettagli armatura: ${data.armorDetails?.name || 'Armatura'}`}
+                          onClick={() =>
+                            setHelpTarget({
+                              kind: 'item',
+                              itemName: data.armorDetails?.name || 'Armatura',
+                              preferredSection: 'equipaggiamento',
+                              fallbackNotes: [
+                                data.armorDetails?.bonus ? `Bonus CA: ${data.armorDetails.bonus}` : '',
+                                data.armorDetails?.desc || '',
+                              ]
+                                .filter(Boolean)
+                                .join('\n'),
+                            })
+                          }
+                        />
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {suggestedAc !== null && suggestedAc !== Number(data.armorClass) && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => updateField('armorClass', suggestedAc)}
+                            className="h-7 px-2 text-[11px] gap-1 border-emerald-500/45 bg-emerald-950/35 text-emerald-200 hover:bg-emerald-900/50"
+                            title="Aggiorna la Classe Armatura (CA) della scheda con questo valore"
+                          >
+                            <Shield className="h-3 w-3" /> Applica CA {suggestedAc}
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openPicker({ target: 'armor' })}
+                          className="h-7 px-2 text-xs gap-1 border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/50"
+                        >
+                          <Package className="h-3 w-3" /> Dallo Zaino
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                      <CompendiumAutocompleteInput
+                        value={data.armorDetails?.name || ''}
+                        onValueChange={(val) => updateField('armorDetails.name', val)}
+                        wrapperClassName="sm:col-span-4"
+                        className={cn(inputClass, 'w-full font-semibold')}
+                        placeholder="Nome Armatura (es. Cuoio Borchiato)..."
+                        getSuggestions={(q) =>
+                          searchArmorSuggestions(q, compendiumCatalog, 8).map((m, sIdx) => {
+                            const it: any = m.item;
+                            return {
+                              id: `arm_${m.kind}_${it.name}_${sIdx}`,
+                              title: it.name,
+                              subtitle: [it.armorClass || '', it.type || '', it.weight || ''].filter(Boolean).join(' • '),
+                              badge: m.kind === 'armor' ? 'Base' : 'Magica',
+                              badgeVariant: m.kind === 'armor' ? 'sky' : 'purple',
+                              data: m,
+                            };
+                          })
+                        }
+                        onSelectSuggestion={(sug) => {
+                          const filled = computeArmorDetailsFromMatch(sug.data, dexMod);
+                          setIsDirty(true);
+                          setData((prev) => ({
+                            ...prev,
+                            armorDetails: {
+                              ...(prev.armorDetails || { name: '', bonus: '', desc: '' }),
+                              name: filled.name,
+                              bonus: filled.bonus,
+                              desc: filled.desc,
+                              weight: filled.weight,
+                            },
+                          }));
+                          toast({
+                            title: `Armatura compilata: ${filled.name}`,
+                            description: [
+                              filled.bonus ? `CA: ${filled.bonus}` : null,
+                              filled.weight ? `Peso: ${filled.weight}` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' • '),
+                          });
+                        }}
+                      />
+                      <input
+                        value={data.armorDetails?.bonus || ''}
+                        onChange={(e) => updateField('armorDetails.bonus', e.target.value)}
+                        className={cn(inputClass, 'sm:col-span-2 text-center font-bold font-mono')}
+                        placeholder="+CA"
+                      />
+                      <input
+                        value={data.armorDetails?.desc || ''}
+                        onChange={(e) => updateField('armorDetails.desc', e.target.value)}
+                        className={cn(inputClass, 'sm:col-span-4')}
+                        placeholder="Proprietà..."
+                      />
+                      <div className="sm:col-span-2 relative">
+                        <Scale className="h-3 w-3 text-muted-foreground absolute left-1.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          value={data.armorDetails?.weight || ''}
+                          onChange={(e) => updateField('armorDetails.weight', e.target.value)}
+                          className={cn(
+                            inputClass,
+                            'pl-5 text-center font-mono',
+                            !data.armorDetails?.weight && resolveItemWeightKg(data.armorDetails?.name, data.armorDetails?.weight, compendiumCatalog) > 0 && 'placeholder:text-emerald-300/80'
+                          )}
+                          placeholder={(() => {
+                            const kg = resolveItemWeightKg(
+                              data.armorDetails?.name,
+                              data.armorDetails?.weight,
+                              compendiumCatalog
+                            );
+                            return kg > 0 ? formatWeightKg(kg) : 'Kg';
+                          })()}
+                          title="Peso armatura in Kg"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* ARMI */}
               <div className={sectionCardClass}>
-                <div className="flex items-center justify-between border-b border-border/70 pb-1.5 mb-2.5">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-headline font-bold text-xs uppercase text-primary">
-                      Armatura
+                <div className="flex flex-wrap items-center justify-between border-b border-border/70 pb-1.5 mb-2.5 gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-headline font-bold text-xs uppercase text-primary flex items-center gap-1">
+                      <Swords className="h-3.5 w-3.5" /> Armi
                     </span>
-                    <SheetInfoTrigger
-                      size="xs"
-                      title={`Dettagli armatura: ${data.armorDetails?.name || 'Armatura'}`}
-                      onClick={() =>
-                        setHelpTarget({
-                          kind: 'item',
-                          itemName: data.armorDetails?.name || 'Armatura',
-                          preferredSection: 'equipaggiamento',
-                          fallbackNotes: [
-                            data.armorDetails?.bonus ? `Bonus CA: ${data.armorDetails.bonus}` : '',
-                            data.armorDetails?.desc || '',
-                          ]
-                            .filter(Boolean)
-                            .join('\n'),
-                        })
-                      }
-                    />
+                    <span className="text-[10px] text-muted-foreground hidden sm:inline">
+                      • Compila automaticamente da Armeria
+                    </span>
                   </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => openPicker({ target: 'armor' })}
-                    className="h-7 px-2 text-xs gap-1 border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/50"
-                  >
-                    <Package className="h-3 w-3" /> Dallo Zaino
-                  </Button>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                  <input
-                    value={data.armorDetails?.name || ''}
-                    onChange={(e) => updateField('armorDetails.name', e.target.value)}
-                    className={cn(inputClass, 'sm:col-span-4 font-semibold')}
-                    placeholder="Nome Armatura..."
-                  />
-                  <input
-                    value={data.armorDetails?.bonus || ''}
-                    onChange={(e) => updateField('armorDetails.bonus', e.target.value)}
-                    className={cn(inputClass, 'sm:col-span-2 text-center font-bold font-mono')}
-                    placeholder="+CA"
-                  />
-                  <input
-                    value={data.armorDetails?.desc || ''}
-                    onChange={(e) => updateField('armorDetails.desc', e.target.value)}
-                    className={cn(inputClass, 'sm:col-span-4')}
-                    placeholder="Proprietà..."
-                  />
-                  <div className="sm:col-span-2 relative">
-                    <Scale className="h-3 w-3 text-muted-foreground absolute left-1.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      value={data.armorDetails?.weight || ''}
-                      onChange={(e) => updateField('armorDetails.weight', e.target.value)}
-                      className={cn(
-                        inputClass,
-                        'pl-5 text-center font-mono',
-                        !data.armorDetails?.weight && resolveItemWeightKg(data.armorDetails?.name, data.armorDetails?.weight, compendiumCatalog) > 0 && 'placeholder:text-emerald-300/80'
-                      )}
-                      placeholder={(() => {
-                        const kg = resolveItemWeightKg(
-                          data.armorDetails?.name,
-                          data.armorDetails?.weight,
-                          compendiumCatalog
-                        );
-                        return kg > 0 ? formatWeightKg(kg) : 'Kg';
-                      })()}
-                      title="Peso armatura in Kg"
-                    />
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openPicker({ target: 'weapon' })}
+                      className="h-7 px-2 text-xs gap-1 border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/50"
+                    >
+                      <Package className="h-3 w-3" /> Dallo Zaino
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        updateField('weapons', [
+                          ...(data.weapons || []),
+                          {
+                            id: String(Date.now()),
+                            name: '',
+                            bonus: '+',
+                            properties: '',
+                            description: '',
+                            mastery: '',
+                            weight: '',
+                          },
+                        ]);
+                      }}
+                      className="h-7 px-2 text-xs gap-1"
+                    >
+                      <Plus className="h-3 w-3" /> Arma
+                    </Button>
                   </div>
                 </div>
+
+                {(data.weapons || []).length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground italic py-2 text-center">
+                    Nessuna arma inserita. Premi &ldquo;+ Arma&rdquo; o &ldquo;Dallo Zaino&rdquo; per aggiungerne una.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {(data.weapons || []).map((wp, idx) => {
+                      const dbMatch = wp.name?.trim()
+                        ? findBestWeaponOrItemMatch(wp.name, compendiumCatalog)
+                        : null;
+                      const isWeaponMatch =
+                        dbMatch &&
+                        (dbMatch.kind === 'weapon' ||
+                          dbMatch.kind === 'magicWeapon' ||
+                          (dbMatch.kind === 'item' &&
+                            ((dbMatch.item as MagicItem).type || '').toLowerCase().includes('arma')));
+                      const effectiveMatch = isWeaponMatch ? dbMatch : null;
+                      const resolvedDbMastery = effectiveMatch
+                        ? normalizeWeaponMastery((effectiveMatch.item as any).mastery)
+                        : '';
+                      const displayMastery = normalizeWeaponMastery(wp.mastery) || resolvedDbMastery;
+                      const masteryInfo = getWeaponMasteryInfo(displayMastery);
+                      const resolvedKg = resolveItemWeightKg(wp.name, wp.weight, compendiumCatalog);
+
+                      return (
+                        <div
+                          key={wp.id || idx}
+                          className={cn(
+                            subPanelClass,
+                            'p-2 space-y-1.5 transition-colors',
+                            effectiveMatch ? 'border-emerald-500/35' : ''
+                          )}
+                        >
+                          <div className="grid grid-cols-12 gap-1.5 items-center">
+                            <div className="col-span-12 sm:col-span-5 flex items-center gap-1">
+                              <SheetInfoTrigger
+                                size="xs"
+                                title={`Dettagli arma: ${wp.name || 'Arma'}`}
+                                onClick={() =>
+                                  setHelpTarget({
+                                    kind: 'item',
+                                    itemName: wp.name || 'Arma',
+                                    preferredSection: 'equipaggiamento',
+                                    fallbackNotes: [
+                                      wp.bonus ? `Bonus: ${wp.bonus}` : '',
+                                      wp.properties ? `Proprietà: ${wp.properties}` : '',
+                                      masteryInfo ? `Padronanza 5e: ${masteryInfo.label} — ${masteryInfo.description}` : '',
+                                      wp.weight ? `Peso: ${wp.weight}` : '',
+                                      wp.description || '',
+                                    ]
+                                      .filter(Boolean)
+                                      .join('\n'),
+                                  })
+                                }
+                              />
+                              <CompendiumAutocompleteInput
+                                value={wp.name}
+                                onValueChange={(val) => {
+                                  const list = [...(data.weapons || [])];
+                                  list[idx] = { ...list[idx], name: val };
+                                  updateField('weapons', list);
+                                }}
+                                className={cn(inputClass, 'w-full font-semibold')}
+                                placeholder="Nome arma (es. Spada Lunga, Arco Lungo)..."
+                                getSuggestions={(q) =>
+                                  searchWeaponSuggestions(q, compendiumCatalog, 8).map((sug, sIdx) => {
+                                    const sItem: any = sug.item;
+                                    const sMastery = getWeaponMasteryInfo(sItem.mastery);
+                                    return {
+                                      id: `wp_${sug.kind}_${sItem.name}_${sIdx}`,
+                                      title: sItem.name,
+                                      subtitle: [
+                                        sItem.damage || '—',
+                                        sMastery ? `Padronanza: ${sMastery.label}` : '',
+                                        sItem.weight || '',
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' • '),
+                                      badge: sug.kind === 'weapon' ? 'Base' : 'Magica',
+                                      badgeVariant: sug.kind === 'weapon' ? 'emerald' : 'purple',
+                                      data: sug,
+                                    };
+                                  })
+                                }
+                                onSelectSuggestion={(sug) => applyCompendiumMatchToWeapon(idx, sug.data, true)}
+                              />
+                            </div>
+
+                            <div className="col-span-3 sm:col-span-2">
+                              <input
+                                value={wp.bonus}
+                                onChange={(e) => {
+                                  const list = [...(data.weapons || [])];
+                                  list[idx] = { ...list[idx], bonus: e.target.value };
+                                  updateField('weapons', list);
+                                }}
+                                className={cn(inputClass, 'text-center font-bold font-mono')}
+                                placeholder="Bonus"
+                                title="Bonus tiro per colpire"
+                              />
+                            </div>
+
+                            <div className="col-span-5 sm:col-span-3">
+                              <select
+                                aria-label="Padronanza arma 5e"
+                                value={displayMastery}
+                                onChange={(e) => {
+                                  const list = [...(data.weapons || [])];
+                                  list[idx] = { ...list[idx], mastery: e.target.value };
+                                  updateField('weapons', list);
+                                }}
+                                className="w-full h-7 rounded-md border border-emerald-500/35 bg-emerald-950/25 px-1.5 text-[11px] font-semibold text-emerald-200 focus:outline-none focus:border-emerald-400"
+                                title="Padronanza 5e"
+                              >
+                                <option value="">Padronanza: —</option>
+                                {WEAPON_MASTERY_OPTIONS.map((opt) => (
+                                  <option key={opt.id} value={opt.label}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div className="col-span-4 sm:col-span-2 flex items-center gap-1">
+                              <div className="relative flex-1 min-w-0">
+                                <Scale className="h-3 w-3 text-muted-foreground absolute left-1.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <input
+                                  value={wp.weight ?? ''}
+                                  onChange={(e) => {
+                                    const list = [...(data.weapons || [])];
+                                    list[idx] = { ...list[idx], weight: e.target.value };
+                                    updateField('weapons', list);
+                                  }}
+                                  className={cn(
+                                    inputClass,
+                                    'pl-5 text-center font-mono',
+                                    !wp.weight && resolvedKg > 0 && 'placeholder:text-emerald-300/80'
+                                  )}
+                                  placeholder={resolvedKg > 0 ? formatWeightKg(resolvedKg, false) : 'Kg'}
+                                  title="Peso in Kg"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateField(
+                                    'weapons',
+                                    (data.weapons || []).filter((_, i) => i !== idx)
+                                  )
+                                }
+                                className="text-rose-400 hover:text-rose-300 p-1 cursor-pointer shrink-0"
+                                title="Rimuovi arma"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                            <input
+                              value={wp.properties}
+                              onChange={(e) => {
+                                const list = [...(data.weapons || [])];
+                                list[idx] = { ...list[idx], properties: e.target.value };
+                                updateField('weapons', list);
+                              }}
+                              className={cn(inputClass, 'h-7 text-[11px]')}
+                              placeholder="Proprietà (Accurata, Versatile, Gittata...)"
+                            />
+                            <AutoResizeTextarea
+                              minRows={1}
+                              value={wp.description}
+                              onChange={(e) => {
+                                const list = [...(data.weapons || [])];
+                                list[idx] = { ...list[idx], description: e.target.value };
+                                updateField('weapons', list);
+                              }}
+                              className={cn(inputClass, 'min-h-[28px] py-1 text-[11px] leading-snug')}
+                              placeholder="Danni, costo e descrizione arma..."
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            {wp.name?.trim() && (
+                              <>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => sendWeaponToAttacks(wp)}
+                                  className="h-6 px-2 text-[10px] gap-1 border-sky-500/40 bg-sky-950/30 text-sky-200 hover:bg-sky-900/50"
+                                  title="Copia questa arma negli Attacchi & Armi di Pagina 1"
+                                >
+                                  <ArrowRight className="h-3 w-3" /> Invia ad Attacchi
+                                </Button>
+                                {effectiveMatch ? (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => applyCompendiumMatchToWeapon(idx, effectiveMatch, false)}
+                                    className="h-6 px-2 text-[10px] gap-1 border-emerald-500/45 bg-emerald-950/35 text-emerald-200 hover:bg-emerald-900/50"
+                                  >
+                                    <Wand2 className="h-3 w-3" /> Compila DB
+                                  </Button>
+                                ) : wp.name.trim().length >= 2 ? (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => handleOpenCreateWeaponModalFromWeapons(idx)}
+                                    className="h-6 px-2 text-[10px] gap-1 border-amber-500/45 bg-amber-950/35 text-amber-200 hover:bg-amber-900/50"
+                                  >
+                                    <PlusCircle className="h-3 w-3" /> Aggiungi al DB
+                                  </Button>
+                                ) : null}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* CONSUMABILI */}
@@ -3839,15 +4519,43 @@ export function UnifiedCharacterSheet({
                                 })
                               }
                             />
-                            <input
+                            <CompendiumAutocompleteInput
                               value={c.name}
-                              onChange={(e) => {
+                              onValueChange={(val) => {
                                 const list = [...data.consumables];
-                                list[idx].name = e.target.value;
+                                list[idx] = { ...list[idx], name: val };
                                 updateField('consumables', list);
                               }}
-                              className={cn(inputClass, 'font-semibold h-7')}
+                              className={cn(inputClass, 'w-full font-semibold h-7')}
                               placeholder="Pozione / Pergamena..."
+                              getSuggestions={(q) =>
+                                searchItemSuggestions(q, compendiumCatalog, 'consumable', 8).map(
+                                  (m, sIdx) => {
+                                    const it: any = m.item;
+                                    return {
+                                      id: `cons_${m.kind}_${it.name}_${sIdx}`,
+                                      title: it.name,
+                                      subtitle: [it.type || '', it.rarity || '', it.weight || ''].filter(Boolean).join(' • '),
+                                      badge: 'Oggetto',
+                                      badgeVariant: 'amber',
+                                      data: m,
+                                    };
+                                  }
+                                )
+                              }
+                              onSelectSuggestion={(sug) => {
+                                const filled = formatItemForConsumable(sug.data);
+                                const list = [...data.consumables];
+                                list[idx] = {
+                                  ...list[idx],
+                                  name: filled.name,
+                                  desc: filled.desc || list[idx].desc || '',
+                                  description: filled.desc || list[idx].description || '',
+                                  weight: filled.weight || list[idx].weight || '',
+                                  charges: filled.charges || list[idx].charges || '',
+                                };
+                                updateField('consumables', list);
+                              }}
                             />
                           </div>
                           <input
@@ -4407,15 +5115,57 @@ export function UnifiedCharacterSheet({
                               })
                             }
                           />
-                          <input
+                          <CompendiumAutocompleteInput
                             value={sp.name}
-                            onChange={(e) => {
+                            onValueChange={(val) => {
                               const list = [...data.spellList];
-                              list[idx].name = e.target.value;
+                              list[idx] = { ...list[idx], name: val };
                               updateField('spellList', list);
                             }}
-                            className={cn(inputClass, 'font-semibold font-serif')}
-                            placeholder="Marchio del Cacciatore"
+                            className={cn(inputClass, 'w-full font-semibold font-serif')}
+                            placeholder="Es. Luce splendente, Marchio del Cacciatore..."
+                            getSuggestions={(q) =>
+                              searchSpellSuggestions(q, compendia?.dbSpells || [], 10).map(
+                                (spell, sIdx) => ({
+                                  id: `sp_${spell.id || spell.name}_${sIdx}`,
+                                  title: spell.name,
+                                  subtitle: [
+                                    spell.level || '',
+                                    spell.school || '',
+                                    spell.range || '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' • '),
+                                  badge: spell.school ? spell.school.slice(0, 12) : 'Magia',
+                                  badgeVariant: 'purple',
+                                  data: spell,
+                                })
+                              )
+                            }
+                            onSelectSuggestion={(sug) => {
+                              const filled = formatSpellForSheetRow(sug.data);
+                              const list = [...data.spellList];
+                              list[idx] = {
+                                ...list[idx],
+                                name: filled.name,
+                                level: filled.level,
+                                school: filled.school,
+                                range: filled.range,
+                                componentsTime: filled.componentsTime,
+                                notes: filled.notes,
+                              };
+                              updateField('spellList', list);
+                              toast({
+                                title: `Incantesimo compilato: ${filled.name}`,
+                                description: [
+                                  `Liv. ${filled.level}`,
+                                  filled.school || null,
+                                  filled.range || null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' • '),
+                              });
+                            }}
                           />
                         </div>
                       </td>
@@ -4456,15 +5206,16 @@ export function UnifiedCharacterSheet({
                         />
                       </td>
                       <td className="py-1 px-1">
-                        <input
+                        <AutoResizeTextarea
+                          minRows={1}
                           value={sp.notes}
                           onChange={(e) => {
                             const list = [...data.spellList];
-                            list[idx].notes = e.target.value;
+                            list[idx] = { ...list[idx], notes: e.target.value };
                             updateField('spellList', list);
                           }}
-                          className={inputClass}
-                          placeholder="Note..."
+                          className={cn(inputClass, 'min-h-[28px] py-1 text-[11px] leading-snug')}
+                          placeholder="Durata, descrizione e note..."
                         />
                       </td>
                       <td className="py-1 px-1 text-center">
@@ -5184,7 +5935,7 @@ export function UnifiedCharacterSheet({
           characterId={character.id}
           characterName={data.header.characterName || character.name}
           defaultCategory={
-            pickerContext?.target === 'attack'
+            pickerContext?.target === 'attack' || pickerContext?.target === 'weapon'
               ? 'weapon'
               : pickerContext?.target === 'armor'
                 ? 'armor'
@@ -5220,6 +5971,27 @@ export function UnifiedCharacterSheet({
                   mastery: normalizeWeaponMastery(bp.mastery) || computed?.mastery || '',
                   weight: bp.weight || computed?.weight || '',
                   backpackItemId: bp.id,
+                },
+              ]);
+            } else if (pickerContext.target === 'weapon') {
+              const dbMatch = findBestWeaponOrItemMatch(bp.name, compendiumCatalog);
+              const computed = dbMatch
+                ? computeWeaponEntryForSheet(
+                    dbMatch,
+                    { stats: data.stats, proficiencyBonus: pb, proficiencies: data.proficiencies },
+                    compendiumCatalog
+                  )
+                : null;
+              updateField('weapons', [
+                ...(data.weapons || []),
+                {
+                  id: String(Date.now()),
+                  name: bp.name,
+                  bonus: computed?.bonus || '+',
+                  properties: computed?.properties || bp.properties || '',
+                  description: computed?.description || bp.description || '',
+                  mastery: normalizeWeaponMastery(bp.mastery) || computed?.mastery || '',
+                  weight: bp.weight || computed?.weight || '',
                 },
               ]);
             } else if (pickerContext.target === 'backpack') {

@@ -14,7 +14,9 @@ import {
 import { appendMobileAiLog } from './mobile-sqlite';
 import { actionResponse } from '@/lib/utils';
 import { formatNarrativeText, formatTitleOrTag, sanitizeMonsterType, cleanAiHallucinatoryLoops } from '@/lib/formatter';
+import { normalizeWeaponMastery } from '@/lib/weapon-utils';
 import type { GenerateNextSessionInput } from '@/lib/quest-types';
+import type { TechType } from '@/lib/types';
 
 async function runMobileAi(
   service: string,
@@ -1447,4 +1449,229 @@ export async function mobileGenerateBastionContent(input: {
   }
 }
 
+const VALID_EQUIPMENT_TECH_TYPES = new Set<TechType>([
+  'damage',
+  'defense',
+  'cure',
+  'alchemy',
+  'charges',
+  'reward',
+  'none',
+]);
 
+function isMissingEquipmentField(val: unknown): boolean {
+  if (val === null || val === undefined) return true;
+  const s = String(val).trim();
+  return !s || s === '—' || s === '-' || s.toLowerCase() === 'n/d';
+}
+
+function normalizeEquipmentTechType(raw: unknown, typeHint?: string): TechType {
+  const s = String(raw || '').trim().toLowerCase() as TechType;
+  if (VALID_EQUIPMENT_TECH_TYPES.has(s)) return s;
+  const t = String(typeHint || '').toLowerCase();
+  if (t.includes('armatura') || t.includes('scudo')) return 'defense';
+  if (t.includes('pozion') || t.includes('alchim') || t.includes('velen')) return 'alchemy';
+  if (t.includes('arma') || t.includes('spada') || t.includes('arco')) return 'damage';
+  return 'charges';
+}
+
+function normalizeEquipmentWeight(raw: unknown): string {
+  const s = String(raw ?? '').trim();
+  if (!s || s === '—' || s === '-' || s.toLowerCase() === 'n/d') return '';
+  if (s.toLowerCase().includes('kg')) return s;
+  if (/^\d+(?:[.,]\d+)?$/.test(s)) return `${s.replace('.', ',')} kg`;
+  return s;
+}
+
+const EQUIPMENT_AI_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    name: { type: 'STRING' },
+    type: { type: 'STRING' },
+    rarity: { type: 'STRING' },
+    attunement: { type: 'STRING' },
+    cost: { type: 'STRING' },
+    damage: { type: 'STRING' },
+    weight: { type: 'STRING' },
+    mastery: { type: 'STRING' },
+    techType: { type: 'STRING' },
+    description: { type: 'STRING' },
+  },
+  required: ['name', 'type', 'rarity', 'attunement', 'cost', 'damage', 'weight', 'mastery', 'techType', 'description'],
+};
+
+function parseEquipmentObject(raw: unknown): Record<string, any> {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return raw as Record<string, any>;
+  }
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1));
+    }
+    throw new Error('La risposta IA non contiene un oggetto JSON valido.');
+  }
+}
+
+export type MobileGenerateEquipmentAiPayload =
+  | { mode: 'complete'; item: Record<string, any> }
+  | { mode: 'generate'; prompt?: string; categoryHint?: string; sectionMode?: string };
+
+export async function mobileGenerateEquipmentAi(payload: MobileGenerateEquipmentAiPayload): Promise<{
+  success: boolean;
+  data?: Record<string, any>;
+  error?: string;
+}> {
+  try {
+    const systemInstruction =
+      'Sei un esperto game designer e Dungeon Master di D&D 5e (edizione italiana 2024). Rispondi esclusivamente con un oggetto JSON valido in italiano.';
+
+    if (payload.mode === 'complete') {
+      const item = payload.item || {};
+      const name = String(item?.name || '').trim();
+      if (!name) {
+        return {
+          success: false,
+          error: 'Inserisci almeno il nome prima di completare i dati con l’IA.',
+        };
+      }
+
+      const completionPrompt = `Devi completare i campi mancanti o vuoti per il seguente equipaggiamento di D&D 5e, mantenendo coerenti i campi già presenti.
+
+Dati attuali forniti dall'utente:
+${JSON.stringify({
+  name: item.name || '',
+  type: item.type || '',
+  rarity: item.rarity || '',
+  attunement: item.attunement || '',
+  cost: item.cost || '',
+  damage: item.damage || '',
+  weight: item.weight || '',
+  mastery: item.mastery || '',
+  techType: item.techType || '',
+  description: item.description || '',
+}, null, 2)}
+
+Regole OBBLIGATORIE per il risultato JSON (tutto in ITALIANO):
+1. Restituisci ESCLUSIVAMENTE un oggetto JSON valido con queste chiavi:
+   "name", "type", "rarity", "attunement", "cost", "damage", "weight", "mastery", "techType", "description".
+2. "weight": peso realistico in chilogrammi secondo il sistema metrico D&D 5e italiano (es. "1,5 kg", "0,5 kg", "9 kg", "0,25 kg"). Usa sempre l'unità "kg" e la virgola per i decimali. Se un oggetto è privo di peso significativo usa comunque una stima realistica (es. "0,1 kg" per anelli/pergamene, "0,5 kg" per pozioni).
+3. "cost": prezzo in monete italiane D&D 5e (es. "50 mo", "15 ma", "500 mo").
+4. "rarity": una tra "Comune", "Non comune", "Rara", "Molto rara", "Leggendaria".
+5. "damage": per armi indica dado e tipo danno (es. "1d8 tagliente"); per armature/scudi indica la CA (es. "CA 16" o "CA +2"); per oggetti a cariche o curativi indica effetto sintetico (es. "2d4+2 PF" o "3 cariche"); altrimenti "".
+6. "mastery": SOLO se è un'arma, scegli la Padronanza D&D 5e (2024) italiana più adatta tra:
+   "Drenare", "Graffio", "Incalzare", "Lentezza", "Sbilanciare", "Scalfire", "Spinta", "Vessazione".
+   Se NON è un'arma lascia "".
+7. "attunement": "No", "Sì" o "Sì (requisito)".
+8. "techType": uno tra "damage", "defense", "cure", "alchemy", "charges", "reward", "none".
+9. "description": descrizione completa in italiano con meccaniche, tiri salvezza/CD, proprietà e lore breve (non svuotare o accorciare la descrizione se è già ricca).`;
+
+      const raw = await runMobileAi('SHOPS', completionPrompt, systemInstruction, EQUIPMENT_AI_RESPONSE_SCHEMA, 'SHOPS');
+      const generated = parseEquipmentObject(raw);
+
+      const merged = {
+        name,
+        type: !isMissingEquipmentField(item.type) ? String(item.type).trim() : String(generated.type || 'Equipaggiamento').trim(),
+        rarity: !isMissingEquipmentField(item.rarity) ? String(item.rarity).trim() : String(generated.rarity || 'Comune').trim(),
+        attunement: !isMissingEquipmentField(item.attunement)
+          ? String(item.attunement).trim()
+          : String(generated.attunement || 'No').trim(),
+        cost: !isMissingEquipmentField(item.cost) ? String(item.cost).trim() : String(generated.cost || '10 mo').trim(),
+        damage: !isMissingEquipmentField(item.damage) ? String(item.damage).trim() : String(generated.damage || '').trim(),
+        weight: !isMissingEquipmentField(item.weight)
+          ? normalizeEquipmentWeight(item.weight)
+          : normalizeEquipmentWeight(generated.weight || '0,5 kg'),
+        mastery: !isMissingEquipmentField(item.mastery)
+          ? normalizeWeaponMastery(item.mastery)
+          : normalizeWeaponMastery(generated.mastery),
+        techType:
+          item.techType && VALID_EQUIPMENT_TECH_TYPES.has(item.techType) && item.techType !== 'none'
+            ? (item.techType as TechType)
+            : normalizeEquipmentTechType(generated.techType, generated.type || item.type),
+        description: !isMissingEquipmentField(item.description)
+          ? String(item.description).trim()
+          : String(generated.description || `${name}: oggetto personalizzato di D&D 5e.`).trim(),
+      };
+
+      return { success: true, data: merged };
+    }
+
+    const userPrompt = String(payload.prompt || '').trim();
+    const categoryHint = String(payload.categoryHint || 'random').trim().toLowerCase();
+    const sectionMode = String(payload.sectionMode || 'all').trim().toLowerCase();
+
+    const categoryInstruction =
+      categoryHint === 'weapon'
+        ? 'Genera una NUOVA ARMA (semplice, da guerra o magica).'
+        : categoryHint === 'armor'
+          ? 'Genera una NUOVA ARMATURA o SCUDO (comune o magica).'
+          : categoryHint === 'item'
+            ? 'Genera un NUOVO OGGETTO MERAVIGLIOSO, POZIONE, ANELLO, BACCHETTA o ATTREZZATURA.'
+            : sectionMode === 'armory'
+              ? 'Genera casualmente una NUOVA ARMA o ARMATURA/SCUDO interessante per l’Armeria.'
+              : sectionMode === 'magic'
+                ? 'Genera casualmente un NUOVO OGGETTO MAGICO, POZIONE o RELIQUIA interessante.'
+                : 'Genera casualmente un nuovo pezzo di equipaggiamento (arma, armatura o oggetto magico/comune).';
+
+    const randomThemes = [
+      'forgiato nelle profondità naniche',
+      'intriso di magia silvana elfica',
+      'reliquia di un antico ordine cavalleresco',
+      'manufatto alchemico o d’artificiere',
+      'bottino esotico di un’isola dimenticata',
+      'equipaggiamento tattico da esploratore',
+    ];
+    const pickedTheme = randomThemes[Math.floor(Math.random() * randomThemes.length)];
+
+    const genPrompt = `${categoryInstruction}
+${userPrompt ? `Richiesta specifica dell'utente: "${userPrompt}"` : `Nessun prompt specifico: crea un elemento originale ispirato al tema "${pickedTheme}".`}
+
+Regole OBBLIGATORIE per il risultato JSON (tutto in ITALIANO):
+1. Restituisci ESCLUSIVAMENTE un oggetto JSON valido con queste chiavi:
+   "name", "type", "rarity", "attunement", "cost", "damage", "weight", "mastery", "techType", "description".
+2. "name": nome evocativo in italiano.
+3. "type": es. "Arma (spada lunga)", "Armatura (cuoio borchiato)", "Pozione", "Oggetto meraviglioso", "Anello", "Equipaggiamento".
+4. "rarity": una tra "Comune", "Non comune", "Rara", "Molto rara", "Leggendaria".
+5. "attunement": "No", "Sì" o "Sì (requisito)".
+6. "cost": prezzo bilanciato in monete D&D 5e italiane (es. "250 mo", "50 mo").
+7. "damage": per armi dado e tipo (es. "1d8 tagliente"), per armature/scudi CA (es. "CA 14 + DES (max 2)" o "CA +2"), per oggetti curativi/a cariche indica il valore sintetico (es. "2d4+2 PF" o "3 cariche"), altrimenti "".
+8. "weight": peso realistico in chilogrammi in italiano con la virgola (es. "1,5 kg", "0,5 kg", "6 kg").
+9. "mastery": SOLO se è un'arma, scegli la Padronanza 5e (2024) italiana tra:
+   "Drenare", "Graffio", "Incalzare", "Lentezza", "Sbilanciare", "Scalfire", "Spinta", "Vessazione".
+   Altrimenti "".
+10. "techType": uno tra "damage", "defense", "cure", "alchemy", "charges", "reward", "none".
+11. "description": descrizione completa in italiano con meccaniche chiare di gioco (azioni, bonus, CD, cariche) e breve spunto narrativo.`;
+
+    const raw = await runMobileAi('SHOPS', genPrompt, systemInstruction, EQUIPMENT_AI_RESPONSE_SCHEMA, 'SHOPS');
+    const parsed = parseEquipmentObject(raw);
+    const itemType = String(parsed.type || 'Equipaggiamento').trim();
+
+    const normalized = {
+      name: String(parsed.name || 'Oggetto Misterioso').trim(),
+      type: itemType,
+      rarity: String(parsed.rarity || 'Comune').trim(),
+      attunement: String(parsed.attunement || 'No').trim(),
+      cost: String(parsed.cost || '25 mo').trim(),
+      damage: String(parsed.damage || '').trim(),
+      weight: normalizeEquipmentWeight(parsed.weight || '0,5 kg'),
+      mastery: normalizeWeaponMastery(parsed.mastery),
+      techType: normalizeEquipmentTechType(parsed.techType, itemType),
+      description: String(parsed.description || 'Equipaggiamento creato con l’aiuto dell’IA.').trim(),
+    };
+
+    return { success: true, data: normalized };
+  } catch (e: any) {
+    return {
+      success: false,
+      error: e?.message || 'Errore durante la generazione IA dell’equipaggiamento.',
+    };
+  }
+}

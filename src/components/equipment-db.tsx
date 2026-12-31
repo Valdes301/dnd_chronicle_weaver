@@ -29,6 +29,42 @@ import * as actions from '@/lib/platform/client-actions';
 import { isPlayerMode } from '@/lib/pin-storage';
 import { useLiveSession } from '@/lib/live-sync/live-session-context';
 import { SendToBackpackDialog } from './send-to-backpack-dialog';
+import { isStandaloneMobileRuntime } from '@/lib/platform/runtime';
+
+type GenerateEquipmentAiPayload =
+  | { mode: 'complete'; item: Record<string, any> }
+  | { mode: 'generate'; prompt?: string; categoryHint?: string; sectionMode?: string };
+
+async function callGenerateEquipmentAi(
+  payload: GenerateEquipmentAiPayload
+): Promise<{ success: boolean; data?: any; error?: string }> {
+  if (isStandaloneMobileRuntime()) {
+    const { mobileGenerateEquipmentAi } = await import('@/lib/platform/mobile-ai-flows');
+    return mobileGenerateEquipmentAi(payload);
+  }
+
+  const res = await fetch('/api/ai/generate-equipment', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  const rawText = await res.text();
+  let json: any = null;
+  try {
+    json = rawText ? JSON.parse(rawText) : null;
+  } catch {
+    throw new Error(
+      `Risposta non valida dal server (HTTP ${res.status}). Verifica la connessione o la configurazione dell’app.`
+    );
+  }
+
+  if (!res.ok || !json?.success || !json?.data) {
+    throw new Error(json?.error || `Errore dal server (HTTP ${res.status}).`);
+  }
+
+  return json;
+}
 
 const DetailItem = ({ label, value }: { label: string, value?: React.ReactNode }) => {
     if (!value || value === '—' || value === '') return null;
@@ -160,16 +196,11 @@ export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { ite
         }
         setIsCompletingAi(true);
         try {
-            const res = await fetch('/api/ai/generate-equipment', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    mode: 'complete',
-                    item: currentValues,
-                }),
+            const json = await callGenerateEquipmentAi({
+                mode: 'complete',
+                item: currentValues,
             });
-            const json = await res.json();
-            if (!res.ok || !json?.success || !json?.data) {
+            if (!json?.success || !json?.data) {
                 throw new Error(json?.error || 'Impossibile completare i dati con l’IA.');
             }
             const filled = json.data;
@@ -386,18 +417,13 @@ function AiEquipmentGeneratorDialog({
     const runGenerate = async (forceRandom = false) => {
         setIsGenerating(true);
         try {
-            const res = await fetch('/api/ai/generate-equipment', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    mode: 'generate',
-                    prompt: forceRandom ? '' : prompt.trim(),
-                    categoryHint: forceRandom ? 'random' : categoryHint,
-                    sectionMode,
-                }),
+            const json = await callGenerateEquipmentAi({
+                mode: 'generate',
+                prompt: forceRandom ? '' : prompt.trim(),
+                categoryHint: forceRandom ? 'random' : categoryHint,
+                sectionMode,
             });
-            const json = await res.json();
-            if (!res.ok || !json?.success || !json?.data) {
+            if (!json?.success || !json?.data) {
                 throw new Error(json?.error || 'Impossibile generare l’equipaggiamento con l’IA.');
             }
             setGeneratedPreview(json.data);
