@@ -561,6 +561,8 @@ export async function syncMasterWithServer(
     let assetsDownloaded = 0;
     let recordsInserted = 0;
     let recordsUpdated = 0;
+    let localRecordsInserted = 0;
+    let localRecordsUpdated = 0;
     let relinkedCount = 0;
     let convergedTables: Record<string, any[]> | null = null;
     let serverAssetsManifest: Array<{ name: string; size: number }> = [];
@@ -795,6 +797,8 @@ export async function syncMasterWithServer(
           });
           const mergeMode = direction === 'pull' ? 'pull_overwrite' : 'merge';
           const applyRes = await mobileApplyServerSyncPayload(convergedTables, mergeMode);
+          localRecordsInserted += applyRes.inserted;
+          localRecordsUpdated += applyRes.updated;
           recordsInserted += applyRes.inserted;
           recordsUpdated += applyRes.updated;
           relinkedCount += applyRes.relinkedCount;
@@ -829,12 +833,17 @@ export async function syncMasterWithServer(
         detail: summary,
       });
 
-      const hasChanges = recordsInserted > 0 || recordsUpdated > 0 || assetsDownloaded > 0 || relinkedCount > 0;
-      if (!overrideConfig?.silent || hasChanges) {
-        if (typeof window !== 'undefined') {
+      const hasAssetChanges = assetsDownloaded > 0 || relinkedCount > 0;
+      const hasLocalChanges = localRecordsInserted > 0 || localRecordsUpdated > 0 || hasAssetChanges;
+      if (typeof window !== 'undefined') {
+        if (hasAssetChanges) {
           window.dispatchEvent(new CustomEvent('dnd-assets-updated'));
+        }
+        if (hasLocalChanges) {
           window.dispatchEvent(new CustomEvent('dnd-data-updated', { detail: { fromServerSync: true } }));
         }
+      }
+      if (hasLocalChanges && direction === 'pull') {
         triggerBootstrapReload();
       }
 

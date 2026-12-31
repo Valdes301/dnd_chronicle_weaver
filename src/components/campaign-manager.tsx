@@ -1105,7 +1105,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
                     {activeCampaign && (
                       <>
                         <div
-                          key={`bacheca-${assetsEpoch}`}
+                          key="bacheca"
                           className={overlayView ? 'hidden' : 'block'}
                           style={!overlayView ? { marginTop: -topBarHeight } : undefined}
                         >
@@ -1123,7 +1123,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
                         </div>
                         {viewStack.map((viewId) => {
                           const isActiveLayer = overlayView === viewId;
-                          const layerKey = viewId === 'sistema' ? 'sistema' : `${viewId}-${assetsEpoch}`;
+                          const layerKey = viewId;
                           return (
                             <div key={layerKey} className={isActiveLayer ? 'block' : 'hidden'}>
                               {viewId === 'storia' ? (

@@ -500,7 +500,13 @@ export function SessionTimeline({
 
   // Sync the ordered IDs when the sessions prop changes
   useEffect(() => {
-    setOrderedSessionIds(sessions.map(s => s.id).reverse());
+    const nextIds = sessions.map((s) => s.id).reverse();
+    setOrderedSessionIds((prev) => {
+      if (prev.length === nextIds.length && prev.every((id, i) => id === nextIds[i])) {
+        return prev;
+      }
+      return nextIds;
+    });
   }, [sessions]);
 
   // Create a map for quick lookups. This improves performance.

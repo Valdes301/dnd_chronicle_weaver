@@ -676,6 +676,31 @@ function parseSyncTimestamp(row: any): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+function syncValuesEqual(a: any, b: any): boolean {
+  if (a === b) return true;
+  if ((a === null || a === undefined || a === '') && (b === null || b === undefined || b === '')) return true;
+  if ((a === 0 || a === false) && (b === 0 || b === false)) return true;
+  if ((a === 1 || a === true) && (b === 1 || b === true)) return true;
+  if (typeof a === 'object' && typeof b === 'object') {
+    try {
+      return JSON.stringify(a) === JSON.stringify(b);
+    } catch {
+      return false;
+    }
+  }
+  return String(a) === String(b);
+}
+
+function syncRowsDiffer(localRow: Record<string, any>, incomingRow: Record<string, any>): boolean {
+  if (!localRow || !incomingRow) return true;
+  for (const key of Object.keys(incomingRow)) {
+    if (!syncValuesEqual(localRow[key], incomingRow[key])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export interface ServerSyncMergeStats {
   mode: 'push_overwrite' | 'merge';
   inserted: number;
@@ -751,11 +776,17 @@ export function applyClientSyncToServer(
             if (!existing) {
               upsertStmt.run(key, String(row.value ?? ''), row.updatedAt || new Date().toISOString());
               stats.inserted++;
-            } else if (mode === 'push_overwrite' || parseSyncTimestamp(row) >= parseSyncTimestamp(existing)) {
-              upsertStmt.run(key, String(row.value ?? ''), row.updatedAt || new Date().toISOString());
-              stats.updated++;
             } else {
-              stats.keptServer++;
+              const incomingTs = parseSyncTimestamp(row);
+              const existingTs = parseSyncTimestamp(existing);
+              const incomingVal = String(row.value ?? '');
+              const existingVal = String(existing.value ?? '');
+              if (mode === 'push_overwrite' || incomingTs > existingTs || (incomingTs === existingTs && incomingVal !== existingVal)) {
+                upsertStmt.run(key, incomingVal, row.updatedAt || new Date().toISOString());
+                stats.updated++;
+              } else if (incomingTs < existingTs) {
+                stats.keptServer++;
+              }
             }
           }
           continue;
@@ -837,6 +868,7 @@ export function applyClientSyncToServer(
             if (existing) matchedByComposite = true;
           }
 
+          const effectiveRow = matchedByComposite && existing ? { ...row, id: existing.id } : row;
           if (existing && mode === 'merge') {
             const incomingTs = parseSyncTimestamp(row);
             const serverTs = parseSyncTimestamp(existing);
@@ -844,9 +876,11 @@ export function applyClientSyncToServer(
               stats.keptServer++;
               continue;
             }
+            if (incomingTs === serverTs && !syncRowsDiffer(existing, effectiveRow)) {
+              continue;
+            }
           }
 
-          const effectiveRow = matchedByComposite && existing ? { ...row, id: existing.id } : row;
           const colsToWrite = validCols.filter((c) => effectiveRow[c] !== undefined);
           if (colsToWrite.length === 0) continue;
 
