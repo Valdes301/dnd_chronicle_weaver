@@ -115,7 +115,8 @@ import {
     X,
     Zap,
     Castle,
-    Dices
+    Dices,
+    Gem
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -421,6 +422,12 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
   const [assetsEpoch, setAssetsEpoch] = useState<number>(0);
   const [isTopBarScrolled, setIsTopBarScrolled] = useState<boolean>(false);
   const [topBarHeight, setTopBarHeight] = useState<number>(52);
+  const [storyFocusState, setStoryFocusState] = useState<{
+    active: boolean;
+    open: boolean;
+    tab: 'mappe' | 'oggetti' | 'png';
+    mapCount: number;
+  }>({ active: false, open: false, tab: 'mappe', mapCount: 0 });
   const mainRef = useRef<HTMLElement | null>(null);
   const topBarRef = useRef<HTMLDivElement | null>(null);
   const scrollPositionsRef = useRef<Record<string, number>>({});
@@ -517,12 +524,24 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
       handleViewChangeRef.current(!target || target === 'bacheca' ? null : target);
     };
 
+    const handleStoryFocusState = (e: Event) => {
+      const d = (e as CustomEvent)?.detail;
+      if (!d) return;
+      setStoryFocusState({
+        active: Boolean(d.active),
+        open: Boolean(d.open),
+        tab: d.tab === 'oggetti' || d.tab === 'png' ? d.tab : 'mappe',
+        mapCount: Number(d.mapCount) || 0,
+      });
+    };
+
     window.addEventListener('dnd-player-mode-changed', handlePlayerModeChange);
     window.addEventListener('dnd-blocked-views-changed', handleBlockedViewsChange);
     window.addEventListener('dnd-backgrounds-changed', handleBgChange);
     window.addEventListener('dnd-assets-updated', handleAssetsUpdated);
     window.addEventListener('dnd-data-updated', handleDataUpdated);
     window.addEventListener('dnd-navigate-view', handleNavigateView);
+    window.addEventListener('dnd-story-focus-state', handleStoryFocusState);
 
     return () => {
       window.removeEventListener('dnd-player-mode-changed', handlePlayerModeChange);
@@ -531,6 +550,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
       window.removeEventListener('dnd-assets-updated', handleAssetsUpdated);
       window.removeEventListener('dnd-data-updated', handleDataUpdated);
       window.removeEventListener('dnd-navigate-view', handleNavigateView);
+      window.removeEventListener('dnd-story-focus-state', handleStoryFocusState);
     };
   }, [activeCampaign, onReloadData, router]);
 
@@ -920,13 +940,13 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
                   ref={topBarRef}
                   className={cn(
                     "sticky top-0 z-30 w-full transition-colors duration-200",
-                    isTopBarScrolled
-                      ? "bg-background/80 backdrop-blur-md border-b border-border/40"
+                    (isTopBarScrolled || (storyFocusState.active && overlayView === 'storia'))
+                      ? "bg-background/85 backdrop-blur-md border-b border-border/50"
                       : "bg-transparent border-b border-transparent"
                   )}
                 >
-                    <div className="flex items-center justify-between px-3 sm:px-6 py-1.5 gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex items-center justify-between px-2 sm:px-6 py-1 gap-1.5 min-w-0">
+                        <div className="flex items-center gap-1 min-w-0 shrink-0">
                             <Button 
                                 type="button"
                                 variant="ghost" 
@@ -942,13 +962,28 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
                                   e.preventDefault();
                                   toggleSidebar();
                                 }}
-                                className="h-10 w-10 text-primary hover:bg-amber-500/15 touch-manipulation cursor-pointer active:scale-95 transition-transform flex items-center justify-center shrink-0"
+                                className="h-9 w-9 sm:h-10 sm:w-10 text-primary hover:bg-amber-500/15 touch-manipulation cursor-pointer active:scale-95 transition-transform flex items-center justify-center shrink-0"
                                 aria-label="Apri/Chiudi Menu di Navigazione"
                                 title="Apri/Chiudi Menu di Navigazione"
                             >
-                                <SidebarTriggerIcon className="h-6 w-6 pointer-events-none" />
+                                <SidebarTriggerIcon className="h-5 w-5 sm:h-6 sm:w-6 pointer-events-none" />
                             </Button>
-                            {overlayView && (
+                            {storyFocusState.active && overlayView === 'storia' ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                  window.dispatchEvent(new CustomEvent('dnd-story-focus-exit'));
+                                }}
+                                className="h-8 px-1.5 sm:px-2.5 gap-1 text-xs font-medium text-muted-foreground hover:text-primary shrink-0 touch-manipulation"
+                                title="Torna alla Cronologia"
+                                aria-label="Torna alla Cronologia"
+                              >
+                                <ArrowLeft className="h-4 w-4 shrink-0" />
+                                <span className="hidden sm:inline">Cronologia</span>
+                              </Button>
+                            ) : overlayView ? (
                               <Button
                                 type="button"
                                 variant="outline"
@@ -960,18 +995,71 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
                                 <ArrowLeft className="h-3.5 w-3.5" />
                                 <span>Indietro</span>
                               </Button>
-                            )}
+                            ) : null}
                         </div>
-                        <div className="flex items-center gap-1.5 sm:gap-2 ml-auto shrink-0">
-                            <MasterCommsHeaderButton />
-                            <WhisperInboxButton />
-                            <LiveStatusBadge onHostClick={() => handleViewChange('sistema')} />
-                            <PlayerModeToggle variant="ghost" />
-                            <QuickLockButton variant="ghost" onOpenConfig={onOpenPinConfig} />
-                        </div>
+
+                        {storyFocusState.active && overlayView === 'storia' ? (
+                          <div className="flex items-center gap-1 sm:gap-1.5 ml-auto shrink-0">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={storyFocusState.open && storyFocusState.tab === 'mappe' ? 'default' : 'outline'}
+                              onClick={() =>
+                                window.dispatchEvent(
+                                  new CustomEvent('dnd-story-focus-toggle-tab', { detail: { tab: 'mappe' } })
+                                )
+                              }
+                              className="h-8 px-2 sm:px-2.5 text-[11px] sm:text-xs gap-1 border-primary/35 whitespace-nowrap shrink-0 touch-manipulation"
+                            >
+                              <Map className="h-3.5 w-3.5 shrink-0" />
+                              <span>Mappe</span>
+                              {storyFocusState.mapCount > 0 && (
+                                <span className="hidden sm:inline text-[10px] opacity-80 tabular-nums">
+                                  ({storyFocusState.mapCount})
+                                </span>
+                              )}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={storyFocusState.open && storyFocusState.tab === 'oggetti' ? 'default' : 'outline'}
+                              onClick={() =>
+                                window.dispatchEvent(
+                                  new CustomEvent('dnd-story-focus-toggle-tab', { detail: { tab: 'oggetti' } })
+                                )
+                              }
+                              className="h-8 px-2 sm:px-2.5 text-[11px] sm:text-xs gap-1 border-primary/35 whitespace-nowrap shrink-0 touch-manipulation"
+                            >
+                              <Gem className="h-3.5 w-3.5 shrink-0" />
+                              <span>Oggetti</span>
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={storyFocusState.open && storyFocusState.tab === 'png' ? 'default' : 'outline'}
+                              onClick={() =>
+                                window.dispatchEvent(
+                                  new CustomEvent('dnd-story-focus-toggle-tab', { detail: { tab: 'png' } })
+                                )
+                              }
+                              className="h-8 px-2 sm:px-2.5 text-[11px] sm:text-xs gap-1 border-primary/35 whitespace-nowrap shrink-0 touch-manipulation"
+                            >
+                              <Users className="h-3.5 w-3.5 shrink-0" />
+                              <span>PNG</span>
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5 sm:gap-2 ml-auto shrink-0">
+                              <MasterCommsHeaderButton />
+                              <WhisperInboxButton />
+                              <LiveStatusBadge onHostClick={() => handleViewChange('sistema')} />
+                              <PlayerModeToggle variant="ghost" />
+                              <QuickLockButton variant="ghost" onOpenConfig={onOpenPinConfig} />
+                          </div>
+                        )}
                     </div>
 
-                    {viewStack.length > 0 && (
+                    {viewStack.length > 0 && !(storyFocusState.active && overlayView === 'storia') && (
                       <div
                         className={cn(
                           "flex items-center gap-1.5 px-3 sm:px-6 py-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden transition-colors duration-200",
@@ -1035,7 +1123,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
                     )}
                 </div>
 
-                {(overlayView && overlayView !== 'bacheca') && (
+                {(overlayView && overlayView !== 'bacheca' && !(storyFocusState.active && overlayView === 'storia')) && (
                     <header className="flex flex-col border-b pb-1.5 mb-1.5 sm:pb-2 sm:mb-2.5 relative group w-full px-4 sm:px-6 pt-2 sm:pt-3">
                         <div className="flex flex-col items-center justify-center text-center gap-0.5 w-full max-w-4xl mx-auto px-4 md:px-10">
                             <div className="relative flex items-center justify-center w-full">
@@ -1134,12 +1222,14 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
                                         isNotConfigured={!isPinConfigured()}
                                     />
                                 ) : (
-                                    <div className="space-y-6 px-3 sm:px-6 py-4">
-                                        <div className="flex items-center justify-between border-b border-border/60 pb-3">
-                                            <div className="text-xs text-muted-foreground font-medium uppercase tracking-wider text-center sm:text-left">
-                                                Cronache & Trama del DM
+                                    <div className={cn("px-2.5 sm:px-6", storyFocusState.active ? "py-2" : "space-y-6 py-4")}>
+                                        {!storyFocusState.active && (
+                                            <div className="flex items-center justify-between border-b border-border/60 pb-3">
+                                                <div className="text-xs text-muted-foreground font-medium uppercase tracking-wider text-center sm:text-left">
+                                                    Cronache & Trama del DM
+                                                </div>
                                             </div>
-                                        </div>
+                                        )}
                                         <CampaignDashboard 
                                             campaign={activeCampaign} 
                                             sessions={sessions} 

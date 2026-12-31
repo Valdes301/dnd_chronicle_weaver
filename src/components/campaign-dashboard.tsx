@@ -1,11 +1,11 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import type { CampaignWithRelations, Session } from '@/lib/types';
+import { useState, useEffect, useMemo } from 'react';
+import type { Armor, CampaignMap, CampaignWithRelations, MagicItem, Npc, Session, Weapon } from '@/lib/types';
 import { SessionTimeline } from './session-timeline';
 import { WorldDb } from './world-db';
 import { Button } from './ui/button';
-import { BookMarked, Loader2, Sparkles, Pencil, Check, Archive, ChevronLeft, Compass, Type } from 'lucide-react';
+import { BookMarked, Loader2, Sparkles, Pencil, Check, Archive, Compass } from 'lucide-react';
 import { 
     AlertDialog, 
     AlertDialogAction, 
@@ -22,13 +22,18 @@ import { Label } from './ui/label';
 import { Input } from './ui/input';
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from './ui/card';
 import * as actions from '@/lib/platform/client-actions';
+import { fetchBootstrapData } from '@/lib/platform/actions-adapter';
 import { useToast } from '@/hooks/use-toast';
 import { useRouter } from 'next/navigation';
 import { Badge } from './ui/badge';
 import { cn } from '@/lib/utils';
-import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { MarkdownRenderer } from './ui/markdown-renderer';
 import { EntityOverlay } from './entity-overlay';
+import {
+  ReadOnlyMapViewerModal,
+  StoryNarrationSidebarContent,
+  type NarrationSidebarTab,
+} from './story-narration-companion';
 
 type CampaignDashboardProps = {
   campaign: CampaignWithRelations;
@@ -71,8 +76,22 @@ export function CampaignDashboard({
   const [isSavingHeader, setIsSavingHeader] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [focusedSessionId, setFocusedSessionId] = useState<string | null>(null);
-  const [focusFontSize, setFocusFontSize] = useState<'normal' | 'large' | 'extra'>('normal');
   const [selectedEntity, setSelectedEntity] = useState<any>(null);
+
+  // Narration companion state (only active inside focusedSession view)
+  const [companionOpen, setCompanionOpen] = useState(false);
+  const [companionTab, setCompanionTab] = useState<NarrationSidebarTab>('mappe');
+  const [campaignMaps, setCampaignMaps] = useState<CampaignMap[]>([]);
+  const [isLoadingMaps, setIsLoadingMaps] = useState(false);
+  const [viewerMap, setViewerMap] = useState<CampaignMap | null>(null);
+
+  const [fetchedNpcs, setFetchedNpcs] = useState<Npc[] | null>(null);
+  const [fetchedItems, setFetchedItems] = useState<MagicItem[] | null>(null);
+  const [fetchedWeapons, setFetchedWeapons] = useState<Weapon[]>([]);
+  const [fetchedArmor, setFetchedArmor] = useState<Armor[]>([]);
+  const [fetchedMagicWeapons, setFetchedMagicWeapons] = useState<MagicItem[]>([]);
+  const [fetchedMagicArmor, setFetchedMagicArmor] = useState<MagicItem[]>([]);
+  const [isLoadingEntities, setIsLoadingEntities] = useState(false);
 
   const { toast } = useToast();
   const router = useRouter();
@@ -80,6 +99,83 @@ export function CampaignDashboard({
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  // Load maps and full compendium lazily when entering fullscreen story mode
+  useEffect(() => {
+    if (!focusedSessionId) return;
+    let active = true;
+
+    setIsLoadingMaps(true);
+    void actions
+      .getCampaignMapsAction(campaign.id)
+      .then((res) => {
+        if (!active) return;
+        if (res?.success && Array.isArray(res.data)) {
+          setCampaignMaps(res.data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsLoadingMaps(false);
+      });
+
+    setIsLoadingEntities(true);
+    void fetchBootstrapData(campaign.id)
+      .then((res) => {
+        if (!active || !res?.success || !res?.data) return;
+        if (Array.isArray(res.data.npcs)) setFetchedNpcs(res.data.npcs);
+        if (Array.isArray(res.data.allItems)) setFetchedItems(res.data.allItems);
+        if (Array.isArray(res.data.allWeapons)) setFetchedWeapons(res.data.allWeapons);
+        if (Array.isArray(res.data.allArmor)) setFetchedArmor(res.data.allArmor);
+        if (Array.isArray(res.data.magicWeapons)) setFetchedMagicWeapons(res.data.magicWeapons);
+        if (Array.isArray(res.data.magicArmor)) setFetchedMagicArmor(res.data.magicArmor);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsLoadingEntities(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [focusedSessionId, campaign.id]);
+
+  // Close mobile narration drawer on Escape when neither map viewer nor entity overlay is open
+  useEffect(() => {
+    if (!companionOpen || viewerMap || selectedEntity) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && window.innerWidth < 1024) {
+        setCompanionOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [companionOpen, viewerMap, selectedEntity]);
+
+  // Listen for single-row top bar narration controls (Mappe / Oggetti / PNG / Back)
+  useEffect(() => {
+    const handleToggleTab = (e: Event) => {
+      const tab = (e as CustomEvent)?.detail?.tab as NarrationSidebarTab | undefined;
+      if (!tab) return;
+      if (companionOpen && companionTab === tab) {
+        setCompanionOpen(false);
+      } else {
+        setCompanionTab(tab);
+        setCompanionOpen(true);
+      }
+    };
+    const handleExit = () => {
+      setFocusedSessionId(null);
+      setCompanionOpen(false);
+      setViewerMap(null);
+    };
+    window.addEventListener('dnd-story-focus-toggle-tab', handleToggleTab);
+    window.addEventListener('dnd-story-focus-exit', handleExit);
+    return () => {
+      window.removeEventListener('dnd-story-focus-toggle-tab', handleToggleTab);
+      window.removeEventListener('dnd-story-focus-exit', handleExit);
+    };
+  }, [companionOpen, companionTab]);
 
   const handleSaveEntity = async (entity: any) => {
       try {
@@ -212,13 +308,47 @@ export function CampaignDashboard({
     return ents;
   }, [campaign.npcs, campaign.magicItems, campaign.monsters]);
 
+  const focusedSession = sessions.find(s => s.id === focusedSessionId);
+  const effectiveNpcs = fetchedNpcs ?? campaign.npcs ?? [];
+  const effectiveItems = fetchedItems ?? campaign.magicItems ?? [];
+  const linkedMapCount = useMemo(
+    () =>
+      focusedSession
+        ? campaignMaps.filter((m) => m.sessionId === focusedSession.id).length
+        : 0,
+    [campaignMaps, focusedSession]
+  );
+
+  // Sync fullscreen narration toolbar state to the app's single sticky top bar
+  useEffect(() => {
+    const active = Boolean(focusedSession);
+    const mapCount = linkedMapCount > 0 ? linkedMapCount : campaignMaps.length;
+    window.dispatchEvent(
+      new CustomEvent('dnd-story-focus-state', {
+        detail: {
+          active,
+          open: companionOpen,
+          tab: companionTab,
+          mapCount,
+        },
+      })
+    );
+  }, [focusedSession, companionOpen, companionTab, linkedMapCount, campaignMaps.length]);
+
+  useEffect(() => {
+    return () => {
+      window.dispatchEvent(
+        new CustomEvent('dnd-story-focus-state', {
+          detail: { active: false, open: false, tab: 'mappe', mapCount: 0 },
+        })
+      );
+    };
+  }, []);
+
   if (!mounted) return null;
 
-  const focusedSession = sessions.find(s => s.id === focusedSessionId);
-
-
   return (
-    <div className="space-y-8 animate-in fade-in duration-500 max-w-full overflow-x-hidden">
+    <div className="space-y-8 animate-in fade-in duration-500 max-w-full overflow-x-clip">
         <EntityOverlay 
             entity={selectedEntity} 
             open={!!selectedEntity} 
@@ -227,60 +357,104 @@ export function CampaignDashboard({
             campaignId={campaign.id}
             playerCharacters={campaign.playerCharacters}
         />
+        <ReadOnlyMapViewerModal
+            map={viewerMap}
+            open={!!viewerMap}
+            onClose={() => setViewerMap(null)}
+            onOpenEntity={setSelectedEntity}
+            suppressEscape={!!selectedEntity}
+            npcs={effectiveNpcs}
+            items={effectiveItems}
+            weapons={fetchedWeapons}
+            armor={fetchedArmor}
+            magicWeapons={fetchedMagicWeapons}
+            magicArmor={fetchedMagicArmor}
+        />
       {focusedSession ? (
-        <div className="space-y-6 animate-in fade-in slide-in-from-left-4 duration-500 max-w-full overflow-x-hidden">
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-                <Button 
-                    variant="ghost" 
-                    size="sm" 
-                    onClick={() => setFocusedSessionId(null)}
-                    className="gap-2 text-muted-foreground hover:text-primary transition-colors"
-                >
-                    <ChevronLeft className="h-4 w-4" /> Torna alla Cronologia
-                </Button>
+        <div className="animate-in fade-in slide-in-from-left-4 duration-300 max-w-full">
+            {/* Area lettura + Sidebar destra ancorata su desktop */}
+            <div className="flex flex-col lg:flex-row items-start gap-4 max-w-full">
+                <Card className="flex-1 min-w-0 w-full border-primary/20 bg-card/40 shadow-2xl overflow-hidden">
+                    <CardHeader className="border-b border-border/50 pb-5 pt-6">
+                        <div className="flex flex-col items-center text-center space-y-2">
+                            <Badge variant="outline" className="uppercase tracking-[0.2em] text-[9px] py-0.5 px-3 border-primary/20 text-primary/60">
+                                Sessione {focusedSession.session_number}
+                            </Badge>
+                            <CardTitle className="font-headline text-2xl sm:text-3xl md:text-5xl text-foreground leading-tight tracking-tight max-w-5xl px-2">
+                                {focusedSession.title}
+                            </CardTitle>
+                        </div>
+                    </CardHeader>
+                    <CardContent className="p-4 sm:p-6 md:p-8 lg:p-12 bg-muted/5">
+                        <div className="max-w-5xl mx-auto py-1">
+                            <MarkdownRenderer 
+                                content={focusedSession.notes} 
+                                entities={allCampaignEntities}
+                                onEntityClick={setSelectedEntity}
+                                className="leading-relaxed text-foreground/90 font-serif text-sm md:text-base"
+                            />
+                        </div>
+                    </CardContent>
+                    <CardFooter className="justify-center border-t border-border/50 py-5 bg-background/20">
+                         <p className="text-[10px] uppercase font-bold text-muted-foreground tracking-widest opacity-30">Fine della Cronaca selezionata</p>
+                    </CardFooter>
+                </Card>
 
-                <div className="flex items-center gap-2 bg-muted/20 p-1 rounded-lg border">
-                    <span className="text-[9px] uppercase font-bold px-2 opacity-50"><Type className="h-3 w-3" /></span>
-                    <Tabs value={focusFontSize} onValueChange={(v: any) => setFocusFontSize(v)}>
-                        <TabsList className="h-7 p-0 bg-transparent">
-                            <TabsTrigger value="normal" className="h-6 text-[10px] uppercase font-bold">Piccolo</TabsTrigger>
-                            <TabsTrigger value="large" className="h-6 text-[10px] uppercase font-bold">Medio</TabsTrigger>
-                            <TabsTrigger value="extra" className="h-6 text-[10px] uppercase font-bold">Grande</TabsTrigger>
-                        </TabsList>
-                    </Tabs>
-                </div>
-            </div>
-            
-            <Card className="border-primary/20 bg-card/40 shadow-2xl overflow-hidden">
-                <CardHeader className="border-b border-border/50 pb-6 pt-8">
-                    <div className="flex flex-col items-center text-center space-y-3">
-                        <Badge variant="outline" className="uppercase tracking-[0.2em] text-[9px] py-0.5 px-3 border-primary/20 text-primary/60">
-                            Sessione {focusedSession.session_number}
-                        </Badge>
-                        <CardTitle className="font-headline text-3xl md:text-5xl text-foreground leading-tight tracking-tight max-w-5xl px-4">
-                            {focusedSession.title}
-                        </CardTitle>
-                    </div>
-                </CardHeader>
-                <CardContent className="p-6 md:p-8 lg:p-12 bg-muted/5">
-                    <div className="max-w-5xl mx-auto py-2">
-                        <MarkdownRenderer 
-                            content={focusedSession.notes} 
-                            entities={allCampaignEntities}
-                            onEntityClick={setSelectedEntity}
-                            className={cn(
-                                "leading-relaxed text-foreground/90 font-serif",
-                                focusFontSize === 'normal' && "text-sm md:text-base",
-                                focusFontSize === 'large' && "text-base md:text-lg",
-                                focusFontSize === 'extra' && "text-lg md:text-xl"
-                            )}
+                {/* Sidebar laterale destra ancorata (desktop) */}
+                {companionOpen && (
+                    <aside className="hidden lg:flex flex-col w-[340px] xl:w-[380px] shrink-0 sticky top-[56px] h-[calc(100dvh-76px)] rounded-xl border border-primary/25 shadow-2xl overflow-hidden">
+                        <StoryNarrationSidebarContent
+                            activeTab={companionTab}
+                            onTabChange={setCompanionTab}
+                            sessionId={focusedSession.id}
+                            maps={campaignMaps}
+                            isLoadingMaps={isLoadingMaps}
+                            onOpenMapReadOnly={(m) => setViewerMap(m)}
+                            npcs={effectiveNpcs}
+                            items={effectiveItems}
+                            weapons={fetchedWeapons}
+                            armor={fetchedArmor}
+                            magicWeapons={fetchedMagicWeapons}
+                            magicArmor={fetchedMagicArmor}
+                            isLoadingEntities={isLoadingEntities}
+                            onOpenEntity={setSelectedEntity}
+                            onClose={() => setCompanionOpen(false)}
                         />
-                    </div>
-                </CardContent>
-                <CardFooter className="justify-center border-t border-border/50 py-6 bg-background/20">
-                     <p className="text-[10px] uppercase font-bold text-muted-foreground tracking-widest opacity-30">Fine della Cronaca selezionata</p>
-                </CardFooter>
-            </Card>
+                    </aside>
+                )}
+            </div>
+
+            {/* Drawer laterale destro slide-over (mobile / tablet) */}
+            {companionOpen && (
+                <div className="lg:hidden fixed inset-0 z-[1100] flex justify-end animate-in fade-in duration-150">
+                    <div
+                        className="fixed inset-0 bg-black/65 backdrop-blur-[2px]"
+                        onClick={() => setCompanionOpen(false)}
+                    />
+                    <aside className="relative z-10 w-[90vw] max-w-[380px] h-full border-l border-primary/30 shadow-2xl flex flex-col animate-in slide-in-from-right duration-200">
+                        <StoryNarrationSidebarContent
+                            activeTab={companionTab}
+                            onTabChange={setCompanionTab}
+                            sessionId={focusedSession.id}
+                            maps={campaignMaps}
+                            isLoadingMaps={isLoadingMaps}
+                            onOpenMapReadOnly={(m) => {
+                                setCompanionOpen(false);
+                                setViewerMap(m);
+                            }}
+                            npcs={effectiveNpcs}
+                            items={effectiveItems}
+                            weapons={fetchedWeapons}
+                            armor={fetchedArmor}
+                            magicWeapons={fetchedMagicWeapons}
+                            magicArmor={fetchedMagicArmor}
+                            isLoadingEntities={isLoadingEntities}
+                            onOpenEntity={setSelectedEntity}
+                            onClose={() => setCompanionOpen(false)}
+                        />
+                    </aside>
+                </div>
+            )}
         </div>
       ) : (
         <>
