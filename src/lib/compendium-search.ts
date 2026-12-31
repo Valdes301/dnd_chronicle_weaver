@@ -1,11 +1,14 @@
 import type { SystemRule } from '@/components/manuale-db';
 import type { RangerSheetData } from '@/lib/character-sheet-types';
 import type { Armor, MagicItem, Skill, Spell, Weapon } from '@/lib/types';
+import baseEquipment from '@/lib/dnd-data/equipment.json';
 import { normalizeCompendiumName } from '@/lib/utils';
 import {
   computeWeaponAttackProfile,
+  formatWeightKg,
   getWeaponMasteryInfo,
   normalizeWeaponMastery,
+  parseWeightKg,
   type CompendiumMatchResult,
   type CompendiumSearchCatalog,
 } from '@/lib/weapon-utils';
@@ -437,3 +440,201 @@ export function computeWeaponEntryForSheet(
     weight: profile.weight,
   };
 }
+
+export function isQuiverItem(item: any): boolean {
+  if (!item) return false;
+  const name = String(item.name || '').toLowerCase();
+  const type = String(item.type || '').toLowerCase();
+  return (
+    name.includes('faretr') ||
+    name.includes('quiver') ||
+    name.includes('custodia per quadrell') ||
+    name.includes('bolt case') ||
+    type.includes('faretr') ||
+    type.includes('quiver')
+  );
+}
+
+export function isAmmoItem(item: any): boolean {
+  if (!item || isQuiverItem(item)) return false;
+  const name = String(item.name || '').toLowerCase();
+  const type = String(item.type || '').toLowerCase();
+  return (
+    type.includes('munizion') ||
+    type.includes('ammunition') ||
+    name.includes('frecci') ||
+    name.includes('quadrell') ||
+    name.includes('proiettil') ||
+    name.includes('aghi da cerbottana') ||
+    name.includes('ago da cerbottana') ||
+    name.includes('dardo') ||
+    name.includes('dardi') ||
+    name.includes('arrow') ||
+    name.includes('bolt') ||
+    name.includes('bullet') ||
+    name.includes('needle')
+  );
+}
+
+function getArmoryCandidates(catalog?: CompendiumSearchCatalog): any[] {
+  const merged = [
+    ...(catalog?.magicWeapons || []),
+    ...(catalog?.allWeapons || []),
+    ...(catalog?.allItems || []).filter((it) => isAmmoItem(it) || isQuiverItem(it)),
+    ...(((baseEquipment as any)?.weapons || []) as any[]),
+  ];
+  const seen = new Set<string>();
+  const unique: any[] = [];
+  for (const item of merged) {
+    if (!item?.name) continue;
+    const key = normalizeCompendiumName(item.name);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    unique.push(item);
+  }
+  return unique;
+}
+
+export function searchArmoryAmmoSuggestions(
+  query: string,
+  catalog?: CompendiumSearchCatalog,
+  limit = 12
+): any[] {
+  const normQuery = normalizeCompendiumName(query);
+  const candidates = getArmoryCandidates(catalog).filter((item) => isAmmoItem(item));
+  const scored: Array<{ item: any; score: number }> = [];
+  for (const item of candidates) {
+    const tierBonus = item.source === 'created' ? 40 : 15;
+    const sc = scoreTextMatch(item.name, normQuery, tierBonus);
+    if (sc >= 0) {
+      scored.push({ item, score: sc });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score || String(a.item.name).localeCompare(String(b.item.name)));
+  return scored.slice(0, limit).map((x) => x.item);
+}
+
+export function searchQuiverSuggestions(
+  query: string,
+  catalog?: CompendiumSearchCatalog,
+  limit = 10
+): any[] {
+  const normQuery = normalizeCompendiumName(query);
+  const candidates = getArmoryCandidates(catalog).filter((item) => isQuiverItem(item));
+  const scored: Array<{ item: any; score: number }> = [];
+  for (const item of candidates) {
+    const tierBonus = item.source === 'created' ? 40 : 15;
+    const sc = scoreTextMatch(item.name, normQuery, tierBonus);
+    if (sc >= 0) {
+      scored.push({ item, score: sc });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score || String(a.item.name).localeCompare(String(b.item.name)));
+  return scored.slice(0, limit).map((x) => x.item);
+}
+
+function formatUnitKgPrecise(kg: number): string {
+  if (!Number.isFinite(kg) || kg <= 0) return '0,025 kg';
+  const rounded = Math.round(kg * 10000) / 10000;
+  return `${String(rounded).replace('.', ',')} kg`;
+}
+
+export function computeAmmoEntryFromArmory(item: any): {
+  name: string;
+  defaultQty: number;
+  unitWeight: string;
+  damage: string;
+  properties: string;
+  description: string;
+  rarity: string;
+} {
+  const rawName = String(item?.name || '').trim();
+  const packMatch = rawName.match(/\((\d+)\)\s*$/);
+  const packSize = packMatch ? Math.max(1, parseInt(packMatch[1], 10)) : 1;
+  const cleanName = rawName.replace(/\s*\(\d+\)\s*$/, '').trim() || rawName;
+
+  const props = String(item?.properties || '').trim();
+  const desc = String(item?.description || '').trim();
+  const explicitUnitMatch = `${props} ${desc}`.match(/(\d+(?:[.,]\d+)?)\s*kg\s*(?:cad|l'uno|ciascun|unit)/i);
+
+  let unitWeight = '0,025 kg';
+  if (explicitUnitMatch) {
+    unitWeight = formatUnitKgPrecise(parseFloat(explicitUnitMatch[1].replace(',', '.')));
+  } else {
+    const totalWeightKg = parseWeightKg(item?.weight);
+    if (totalWeightKg > 0) {
+      unitWeight = formatUnitKgPrecise(totalWeightKg / packSize);
+    } else if (cleanName.toLowerCase().includes('quadrell') || cleanName.toLowerCase().includes('fionda')) {
+      unitWeight = '0,0375 kg';
+    } else if (cleanName.toLowerCase().includes('ago') || cleanName.toLowerCase().includes('aghi')) {
+      unitWeight = '0,01 kg';
+    } else if (cleanName.toLowerCase().includes('dardo')) {
+      unitWeight = '0,125 kg';
+    }
+  }
+
+  return {
+    name: cleanName,
+    defaultQty: packSize > 1 ? Math.min(packSize, 20) : 1,
+    unitWeight,
+    damage: String(item?.damage || '').trim() === '—' ? '' : String(item?.damage || '').trim(),
+    properties: props,
+    description: desc,
+    rarity: String(item?.rarity || 'Comune').trim(),
+  };
+}
+
+export function computeQuiverDefaultsFromArmory(item: any): {
+  name: string;
+  position: 'back' | 'leg';
+  capacity: number;
+  emptyWeight: string;
+  isMagicWeightless: boolean;
+  notes: string;
+} {
+  const name = String(item?.name || 'Faretra').trim();
+  const props = String(item?.properties || '').trim();
+  const desc = String(item?.description || '').trim();
+  const combined = `${name} ${props} ${desc}`.toLowerCase();
+
+  const position: 'back' | 'leg' =
+    combined.includes('gamba') || combined.includes('coscia') || combined.includes('leg')
+      ? 'leg'
+      : 'back';
+
+  const capMatch = combined.match(/capienz\w*\s*(?:di\s*)?(\d+)|fino a\s*(\d+)/i);
+  let capacity = position === 'leg' ? 10 : 20;
+  if (capMatch) {
+    const parsed = parseInt(capMatch[1] || capMatch[2], 10);
+    if (Number.isFinite(parsed) && parsed > 0) capacity = parsed;
+  } else if (combined.includes('ehlonna') || combined.includes('efficient quiver')) {
+    capacity = 60;
+  }
+
+  const isMagicWeightless =
+    combined.includes('peso fisso') ||
+    combined.includes('ehlonna') ||
+    combined.includes('extradimension') ||
+    combined.includes('indipendentemente dal contenuto') ||
+    combined.includes('efficient quiver');
+
+  const rawWeightKg = parseWeightKg(item?.weight);
+  const emptyWeight =
+    rawWeightKg > 0
+      ? formatWeightKg(rawWeightKg)
+      : isMagicWeightless
+        ? '1 kg'
+        : position === 'leg'
+          ? '0,35 kg'
+          : '0,5 kg';
+
+  return {
+    name,
+    position,
+    capacity,
+    emptyWeight,
+    isMagicWeightless,
+    notes: desc || props,
+  };
+}
+

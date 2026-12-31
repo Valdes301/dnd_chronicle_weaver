@@ -23,6 +23,7 @@ interface CompendiumAutocompleteInputProps<T> {
   wrapperClassName?: string;
   inputTitle?: string;
   autoFocus?: boolean;
+  inline?: boolean;
   onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
 }
 
@@ -36,6 +37,7 @@ export function CompendiumAutocompleteInput<T>({
   wrapperClassName,
   inputTitle,
   autoFocus,
+  inline = false,
   onKeyDown,
 }: CompendiumAutocompleteInputProps<T>) {
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -52,6 +54,7 @@ export function CompendiumAutocompleteInput<T>({
   const suggestions = isOpen ? getSuggestions(value) : [];
 
   const updatePosition = useCallback(() => {
+    if (inline) return;
     const el = inputRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
@@ -67,10 +70,10 @@ export function CompendiumAutocompleteInput<T>({
       width,
       openAbove,
     });
-  }, []);
+  }, [inline]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || inline) return;
     updatePosition();
     const handleReflow = () => updatePosition();
     window.addEventListener('scroll', handleReflow, true);
@@ -79,7 +82,7 @@ export function CompendiumAutocompleteInput<T>({
       window.removeEventListener('scroll', handleReflow, true);
       window.removeEventListener('resize', handleReflow);
     };
-  }, [isOpen, updatePosition, value]);
+  }, [isOpen, inline, updatePosition, value]);
 
   useEffect(() => {
     return () => {
@@ -96,6 +99,74 @@ export function CompendiumAutocompleteInput<T>({
     setIsOpen(false);
     setActiveIndex(0);
   };
+
+  const dropdownList = (
+    <div
+      style={
+        inline
+          ? { pointerEvents: 'auto' }
+          : coords
+            ? {
+                position: 'fixed',
+                left: coords.left,
+                width: coords.width,
+                top: coords.openAbove ? undefined : coords.top,
+                bottom: coords.openAbove ? window.innerHeight - coords.top : undefined,
+                zIndex: 1000050,
+                pointerEvents: 'auto',
+              }
+            : undefined
+      }
+      className={cn(
+        'rounded-lg border border-amber-500/45 bg-stone-950/95 backdrop-blur-md shadow-2xl max-h-56 overflow-y-auto divide-y divide-stone-800/70',
+        inline && 'mt-1.5 w-full relative z-20'
+      )}
+    >
+      {suggestions.map((sug, idx) => {
+        const badgeClass = BADGE_CLASSES[sug.badgeVariant || 'emerald'];
+        return (
+          <button
+            key={sug.id}
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+            }}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              handleSelect(sug);
+            }}
+            onMouseEnter={() => setActiveIndex(idx)}
+            className={cn(
+              'w-full text-left px-2.5 py-2 transition-colors flex items-center justify-between gap-2 text-xs cursor-pointer',
+              idx === activeIndex ? 'bg-amber-500/20' : 'hover:bg-amber-500/15'
+            )}
+          >
+            <div className="min-w-0">
+              <div className="font-semibold text-stone-100 truncate">
+                {sug.title}
+              </div>
+              {sug.subtitle && (
+                <div className="text-[10px] text-stone-400 truncate">
+                  {sug.subtitle}
+                </div>
+              )}
+            </div>
+            {sug.badge && (
+              <span
+                className={cn(
+                  'text-[9px] uppercase px-1.5 py-0.5 rounded border shrink-0 font-medium',
+                  badgeClass
+                )}
+              >
+                {sug.badge}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
 
   return (
     <div className={cn('relative flex-1 min-w-0', wrapperClassName)}>
@@ -118,7 +189,7 @@ export function CompendiumAutocompleteInput<T>({
         onBlur={() => {
           blurTimerRef.current = setTimeout(() => {
             setIsOpen(false);
-          }, 220);
+          }, 280);
         }}
         onChange={(e) => {
           onValueChange(e.target.value);
@@ -156,64 +227,13 @@ export function CompendiumAutocompleteInput<T>({
         }}
       />
 
-      {typeof document !== 'undefined' &&
-        isOpen &&
+      {isOpen &&
         suggestions.length > 0 &&
-        coords !== null &&
-        createPortal(
-          <div
-            style={{
-              position: 'fixed',
-              left: coords.left,
-              width: coords.width,
-              top: coords.openAbove ? undefined : coords.top,
-              bottom: coords.openAbove ? window.innerHeight - coords.top : undefined,
-              zIndex: 1000050,
-            }}
-            className="rounded-lg border border-amber-500/45 bg-stone-950/95 backdrop-blur-md shadow-2xl max-h-56 overflow-y-auto divide-y divide-stone-800/70"
-          >
-            {suggestions.map((sug, idx) => {
-              const badgeClass = BADGE_CLASSES[sug.badgeVariant || 'emerald'];
-              return (
-                <button
-                  key={sug.id}
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    handleSelect(sug);
-                  }}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  className={cn(
-                    'w-full text-left px-2.5 py-1.5 transition-colors flex items-center justify-between gap-2 text-xs cursor-pointer',
-                    idx === activeIndex ? 'bg-amber-500/20' : 'hover:bg-amber-500/15'
-                  )}
-                >
-                  <div className="min-w-0">
-                    <div className="font-semibold text-stone-100 truncate">
-                      {sug.title}
-                    </div>
-                    {sug.subtitle && (
-                      <div className="text-[10px] text-stone-400 truncate">
-                        {sug.subtitle}
-                      </div>
-                    )}
-                  </div>
-                  {sug.badge && (
-                    <span
-                      className={cn(
-                        'text-[9px] uppercase px-1.5 py-0.5 rounded border shrink-0 font-medium',
-                        badgeClass
-                      )}
-                    >
-                      {sug.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>,
-          document.body
-        )}
+        (inline
+          ? dropdownList
+          : typeof document !== 'undefined' && coords !== null
+            ? createPortal(dropdownList, document.body)
+            : null)}
     </div>
   );
 }

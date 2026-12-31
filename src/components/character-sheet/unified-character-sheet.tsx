@@ -40,13 +40,21 @@ import { useToast } from '@/hooks/use-toast';
 import { BackpackPickerModal } from '@/components/character-sheet/backpack-picker-modal';
 import { CompendiumAutocompleteInput } from '@/components/character-sheet/compendium-autocomplete-input';
 import {
+  QuiverModal,
+  getQuiverStats,
+  type SheetQuiver,
+} from '@/components/character-sheet/quiver-modal';
+import {
   computeArmorDetailsFromMatch,
+  computeQuiverDefaultsFromArmory,
   computeWeaponEntryForSheet,
   formatItemForConsumable,
   formatItemForWorn,
   formatSpellForSheetRow,
+  isQuiverItem,
   searchArmorSuggestions,
   searchItemSuggestions,
+  searchQuiverSuggestions,
   searchSkillOrRuleSuggestions,
   searchSpellSuggestions,
 } from '@/lib/compendium-search';
@@ -97,6 +105,7 @@ import {
   Wand2,
   PlusCircle,
   AlertTriangle,
+  Crosshair,
 } from 'lucide-react';
 import {
   AlertDialog,
@@ -226,6 +235,7 @@ function SheetNumberInput({
 
   return (
     <input
+      size={1}
       {...props}
       type="text"
       inputMode="numeric"
@@ -468,6 +478,142 @@ export function UnifiedCharacterSheet({
     description: string;
   } | null>(null);
   const [isSavingNewWeapon, setIsSavingNewWeapon] = useState(false);
+  const [activeQuiverId, setActiveQuiverId] = useState<string | null>(null);
+  const [zainoItems, setZainoItems] = useState<CharacterBackpackItem[]>([]);
+  const backpackQuiversRef = useRef<SheetQuiver[]>([]);
+
+  const handleUpdateQuiver = useCallback((updated: SheetQuiver) => {
+    setIsDirty(true);
+    setData((prev) => {
+      const existing = prev.quivers || [];
+      const matchIdx = existing.findIndex(
+        (q) =>
+          q.id === updated.id ||
+          (updated.backpackSourceKey && q.backpackSourceKey === updated.backpackSourceKey)
+      );
+      if (matchIdx >= 0) {
+        return {
+          ...prev,
+          quivers: existing.map((q, idx) => (idx === matchIdx ? updated : q)),
+        };
+      }
+      return {
+        ...prev,
+        quivers: [...existing, updated],
+      };
+    });
+  }, []);
+
+  const handleAdjustQuiverAmmo = useCallback(
+    (quiverId: string, ammoId: string, delta: number) => {
+      setIsDirty(true);
+      setData((prev) => {
+        const existing = prev.quivers || [];
+        const baseList = existing.some((q) => q.id === quiverId)
+          ? existing
+          : [
+              ...existing,
+              ...backpackQuiversRef.current.filter(
+                (bq) => bq.id === quiverId && !existing.some((e) => e.id === bq.id)
+              ),
+            ];
+        return {
+          ...prev,
+          quivers: baseList.map((q) => {
+            if (q.id !== quiverId) return q;
+            return {
+              ...q,
+              ammo: (q.ammo || []).map((a) =>
+                a.id === ammoId
+                  ? { ...a, quantity: Math.max(0, (Number(a.quantity) || 0) + delta) }
+                  : a
+              ),
+            };
+          }),
+        };
+      });
+    },
+    []
+  );
+
+  const handleDeleteQuiver = useCallback((quiverId: string) => {
+    setIsDirty(true);
+    setData((prev) => ({
+      ...prev,
+      quivers: (prev.quivers || []).filter((q) => q.id !== quiverId),
+    }));
+    setActiveQuiverId((prevId) => (prevId === quiverId ? null : prevId));
+  }, []);
+
+  const handleTransferQuiverAmmo = useCallback(
+    (fromQuiverId: string, toQuiverId: string, ammoId: string, qty: number) => {
+      if (fromQuiverId === toQuiverId || qty <= 0) return;
+      setIsDirty(true);
+      setData((prev) => {
+        const existing = [...(prev.quivers || [])];
+        for (const bq of backpackQuiversRef.current) {
+          if (
+            (bq.id === fromQuiverId || bq.id === toQuiverId) &&
+            !existing.some((q) => q.id === bq.id)
+          ) {
+            existing.push(bq);
+          }
+        }
+        const fromQ = existing.find((q) => q.id === fromQuiverId);
+        const toQ = existing.find((q) => q.id === toQuiverId);
+        if (!fromQ || !toQ) return prev;
+        const srcAmmo = (fromQ.ammo || []).find((a) => a.id === ammoId);
+        if (!srcAmmo) return prev;
+        const moveQty = Math.min(Math.max(0, qty), Math.max(0, Number(srcAmmo.quantity) || 0));
+        if (moveQty <= 0) return prev;
+
+        const normSrcName = srcAmmo.name.trim().toLowerCase();
+        return {
+          ...prev,
+          quivers: existing.map((q) => {
+            if (q.id === fromQuiverId) {
+              return {
+                ...q,
+                ammo: (q.ammo || [])
+                  .map((a) =>
+                    a.id === ammoId
+                      ? { ...a, quantity: Math.max(0, (Number(a.quantity) || 0) - moveQty) }
+                      : a
+                  )
+                  .filter((a) => a.quantity > 0),
+              };
+            }
+            if (q.id === toQuiverId) {
+              const existingIdx = (q.ammo || []).findIndex(
+                (a) => a.name.trim().toLowerCase() === normSrcName
+              );
+              if (existingIdx >= 0) {
+                const updatedAmmo = [...(q.ammo || [])];
+                updatedAmmo[existingIdx] = {
+                  ...updatedAmmo[existingIdx],
+                  quantity: (Number(updatedAmmo[existingIdx].quantity) || 0) + moveQty,
+                };
+                return { ...q, ammo: updatedAmmo };
+              }
+              return {
+                ...q,
+                ammo: [
+                  ...(q.ammo || []),
+                  {
+                    ...srcAmmo,
+                    id: `ammo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                    quantity: moveQty,
+                  },
+                ],
+              };
+            }
+            return q;
+          }),
+        };
+      });
+    },
+    []
+  );
 
   const isClassLocked = Boolean(character?.id || data.classLocked);
 
@@ -568,6 +714,7 @@ export function UnifiedCharacterSheet({
 
   const reconcileSheetWithZaino = useCallback((bpList: CharacterBackpackItem[]) => {
     zainoItemsRef.current = bpList;
+    setZainoItems(bpList);
     if (Date.now() < ignoreExternalZainoUntilRef.current || bpList.length === 0) return;
 
     const byId = new Map<string, CharacterBackpackItem>();
@@ -791,9 +938,194 @@ export function UnifiedCharacterSheet({
     };
   }, [compendia, localAddedDbItems]);
 
+  const backpackQuivers = React.useMemo<SheetQuiver[]>(() => {
+    type RawSource = {
+      baseKey: string;
+      name: string;
+      quantity: number;
+      weight?: string;
+      description?: string;
+      properties?: string;
+      backpackItemId?: string;
+      countedInBackpack: boolean;
+    };
+
+    const bySourceId = new Map<string, RawSource>();
+    const unlinkedSheetByName = new Map<string, RawSource>();
+    const unlinkedDbByName = new Map<string, RawSource>();
+
+    const parseQty = (v: any) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 1;
+    };
+
+    // 1. Voci dallo Zaino della scheda (data.backpack)
+    for (const row of data.backpack || []) {
+      if (!row?.name?.trim()) continue;
+      if (!isQuiverItem({ name: row.name, type: '' })) continue;
+      const qty = parseQty(row.quantity ?? row.qty ?? 1);
+      if (qty <= 0) continue;
+      const normName = row.name.trim().toLowerCase();
+      if (row.backpackItemId) {
+        const prev = bySourceId.get(row.backpackItemId);
+        bySourceId.set(row.backpackItemId, {
+          baseKey: `bp:${row.backpackItemId}`,
+          name: row.name.trim(),
+          quantity: (prev?.quantity || 0) + qty,
+          weight: row.weight || prev?.weight,
+          backpackItemId: row.backpackItemId,
+          countedInBackpack: true,
+        });
+      } else {
+        const prev = unlinkedSheetByName.get(normName);
+        unlinkedSheetByName.set(normName, {
+          baseKey: `sheet:${normName}`,
+          name: row.name.trim(),
+          quantity: (prev?.quantity || 0) + qty,
+          weight: row.weight || prev?.weight,
+          countedInBackpack: true,
+        });
+      }
+    }
+
+    // 2. Voci dallo Zaino del database / live session (zainoItems)
+    for (const dbItem of zainoItems || []) {
+      if (!dbItem?.name?.trim()) continue;
+      if (!isQuiverItem(dbItem)) continue;
+      const qty = parseQty(dbItem.quantity ?? 1);
+      if (qty <= 0) continue;
+      const normName = dbItem.name.trim().toLowerCase();
+
+      if (dbItem.id && bySourceId.has(dbItem.id)) {
+        const existing = bySourceId.get(dbItem.id)!;
+        bySourceId.set(dbItem.id, {
+          ...existing,
+          name: dbItem.name.trim() || existing.name,
+          quantity: Math.max(existing.quantity, qty),
+          weight: existing.weight || (dbItem as any).weight,
+          description: dbItem.notes || (dbItem as any).description || existing.description,
+          properties: (dbItem as any).properties || existing.properties,
+        });
+        continue;
+      }
+
+      if (unlinkedSheetByName.has(normName)) {
+        const existing = unlinkedSheetByName.get(normName)!;
+        unlinkedSheetByName.set(normName, {
+          ...existing,
+          backpackItemId: dbItem.id || existing.backpackItemId,
+          quantity: Math.max(existing.quantity, qty),
+          weight: existing.weight || (dbItem as any).weight,
+          description: dbItem.notes || (dbItem as any).description || existing.description,
+          properties: (dbItem as any).properties || existing.properties,
+        });
+        continue;
+      }
+
+      const prevDb = unlinkedDbByName.get(normName);
+      unlinkedDbByName.set(normName, {
+        baseKey: `db:${dbItem.id || normName}`,
+        name: dbItem.name.trim(),
+        quantity: Math.max(prevDb?.quantity || 0, qty),
+        weight: (dbItem as any).weight || prevDb?.weight,
+        description: dbItem.notes || (dbItem as any).description || prevDb?.description,
+        properties: (dbItem as any).properties || prevDb?.properties,
+        backpackItemId: dbItem.id,
+        countedInBackpack: false,
+      });
+    }
+
+    const sources: RawSource[] = [
+      ...Array.from(bySourceId.values()),
+      ...Array.from(unlinkedSheetByName.values()),
+      ...Array.from(unlinkedDbByName.values()),
+    ];
+
+    if (sources.length === 0) return [];
+
+    const savedList = data.quivers || [];
+    const claimedIds = new Set<string>();
+
+    const result: SheetQuiver[] = [];
+    for (const src of sources) {
+      const armoryMatch = searchQuiverSuggestions(src.name, compendiumCatalog, 3).find(
+        (cand) =>
+          String(cand.name || '').trim().toLowerCase() === src.name.trim().toLowerCase()
+      ) || searchQuiverSuggestions(src.name, compendiumCatalog, 1)[0];
+
+      const defaults = computeQuiverDefaultsFromArmory({
+        ...(armoryMatch || {}),
+        name: src.name,
+        weight: src.weight || (armoryMatch as any)?.weight,
+        properties: src.properties || (armoryMatch as any)?.properties,
+        description: src.description || (armoryMatch as any)?.description,
+      });
+
+      const count = Math.min(src.quantity, 10);
+      for (let i = 0; i < count; i++) {
+        const sourceKey = `${src.baseKey}#${i}`;
+        let matched = savedList.find(
+          (q) => !claimedIds.has(q.id) && q.backpackSourceKey === sourceKey
+        );
+        if (!matched && src.backpackItemId && i === 0) {
+          matched = savedList.find(
+            (q) => !claimedIds.has(q.id) && q.backpackItemId === src.backpackItemId
+          );
+        }
+        if (!matched) {
+          matched = savedList.find(
+            (q) =>
+              !claimedIds.has(q.id) &&
+              q.name.trim().toLowerCase() === src.name.trim().toLowerCase()
+          );
+        }
+        if (!matched) {
+          matched = savedList.find(
+            (q) => !claimedIds.has(q.id) && q.position === defaults.position
+          );
+        }
+
+        if (matched) {
+          claimedIds.add(matched.id);
+          result.push({
+            ...matched,
+            name: matched.name?.trim() || defaults.name,
+            backpackItemId: src.backpackItemId || matched.backpackItemId,
+            backpackSourceKey: sourceKey,
+            countedInBackpack: src.countedInBackpack,
+          });
+        } else {
+          result.push({
+            id: `qv-bp-${sourceKey.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+            name: defaults.name,
+            position: defaults.position,
+            capacity: defaults.capacity,
+            emptyWeight: defaults.emptyWeight,
+            isMagicWeightless: defaults.isMagicWeightless,
+            notes: defaults.notes || '',
+            backpackItemId: src.backpackItemId,
+            backpackSourceKey: sourceKey,
+            countedInBackpack: src.countedInBackpack,
+            ammo: [],
+          });
+        }
+      }
+    }
+
+    return result;
+  }, [data.backpack, data.quivers, zainoItems, compendiumCatalog]);
+
+  useEffect(() => {
+    backpackQuiversRef.current = backpackQuivers;
+  }, [backpackQuivers]);
+
   const weightBreakdown = React.useMemo(
-    () => computeSheetTotalWeightBreakdown(data, compendiumCatalog),
-    [data, compendiumCatalog]
+    () =>
+      computeSheetTotalWeightBreakdown(
+        { ...data, quivers: backpackQuivers },
+        compendiumCatalog
+      ),
+    [data, backpackQuivers, compendiumCatalog]
   );
 
   const applyCompendiumMatchToAttack = useCallback(
@@ -1709,7 +2041,7 @@ export function UnifiedCharacterSheet({
         {/* 4 Tabs dirette e sempre visibili su Smartphone e Desktop */}
         <div className="grid grid-cols-4 gap-1.5 w-full">
           {[
-            { id: 'page1', num: '1', short: 'Core', label: '1. Core & Privilegi' },
+            { id: 'page1', num: '1', short: 'PG & Comb.', label: '1. Combattimento & Privilegi' },
             { id: 'page2', num: '2', short: 'Equip', label: '2. Equipaggiamento' },
             { id: 'page3', num: '3', short: 'Magie', label: '3. Incantesimi' },
             { id: 'page4', num: '4', short: 'Bestia & BG', label: '4. Compagno & BG' },
@@ -1735,7 +2067,7 @@ export function UnifiedCharacterSheet({
       </div>
 
       {/* ========================================================================= */}
-      {/* PAGINA 1: CORE & PRIVILEGI RANGER */}
+      {/* PAGINA 1: COMBATTIMENTO & PRIVILEGI */}
       {/* ========================================================================= */}
       {activeTab === 'page1' && (
         <div className="space-y-3 sm:space-y-4">
@@ -1752,137 +2084,140 @@ export function UnifiedCharacterSheet({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
-              {/* Anagrafica */}
-              <div className="lg:col-span-5 grid grid-cols-2 sm:grid-cols-3 gap-2">
-                <div>
+            <div className="space-y-3">
+              {/* Riga superiore: Nome del Personaggio + Classe / Specializzazione / Livello */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-stretch">
+                {/* Nome Personaggio */}
+                <div className="md:col-span-5 rounded-xl border border-primary/30 bg-background/60 p-3 text-center flex flex-col justify-center min-w-0">
+                  <span className="block text-[10px] font-bold uppercase text-primary/80 tracking-widest mb-1">
+                    Nome del Personaggio
+                  </span>
+                  <input
+                    value={data.header.characterName}
+                    onChange={(e) => updateField('header.characterName', e.target.value)}
+                    className="w-full min-w-0 bg-transparent text-center font-headline font-bold text-lg sm:text-xl border-b border-border/80 focus:border-primary focus:outline-none text-foreground pb-1"
+                    placeholder="Nome del Personaggio..."
+                  />
+                </div>
+
+                {/* Classe & Livello */}
+                <div className="md:col-span-7 flex items-center gap-3 rounded-xl border border-border/60 bg-background/40 p-3 min-w-0">
+                  <div className="text-left flex-1 min-w-0 space-y-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <ClassTemplateIcon iconName={activeTemplate.iconName} className="h-4 w-4 shrink-0" />
+                      {isMasterStructureMode && !isClassLocked ? (
+                        <input
+                          value={data.header.className || activeTemplate.className}
+                          onChange={(e) => updateField('header.className', e.target.value)}
+                          className={cn(inputClass, 'font-bold uppercase tracking-wider text-sm w-full min-w-0')}
+                          placeholder="Classe..."
+                        />
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-base sm:text-lg font-bold tracking-wider font-headline text-foreground leading-tight uppercase min-w-0 break-words">
+                          {isClassLocked && (
+                            <span title="Classe bloccata dopo il primo salvataggio" className="inline-flex shrink-0">
+                              <Lock className="h-3.5 w-3.5 text-amber-400/80 shrink-0" />
+                            </span>
+                          )}
+                          <span className="truncate">{data.header.className || activeTemplate.className}</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5 leading-tight">
+                        {activeTemplate.subclassLabel || 'Specializzazione'}
+                      </span>
+                      <input
+                        value={data.header.specialization}
+                        onChange={(e) => updateField('header.specialization', e.target.value)}
+                        className={cn(inputClass, 'w-full min-w-0')}
+                        placeholder="Sottoclasse..."
+                      />
+                    </div>
+                  </div>
+
+                  <div className="border border-primary/40 bg-primary/10 rounded-xl p-2 text-center w-[74px] shrink-0 overflow-hidden">
+                    <span className="block text-[9px] font-bold uppercase tracking-wider text-primary leading-tight">
+                      Livello
+                    </span>
+                    <SheetNumberInput
+                      min={1}
+                      max={20}
+                      fallbackValue={1}
+                      value={data.header.level}
+                      onCommit={(val) => updateField('header.level', val)}
+                      className="w-full min-w-0 text-center text-xl font-black font-mono tabular-nums bg-transparent border-0 focus:outline-none p-0 text-foreground mt-0.5"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Riga inferiore: Anagrafica */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+                <div className="min-w-0">
                   <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
                     Giocatore
                   </span>
                   <input
                     value={data.header.playerName}
                     onChange={(e) => updateField('header.playerName', e.target.value)}
-                    className={inputClass}
+                    className={cn(inputClass, 'w-full min-w-0')}
                     placeholder="Nome"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
                     Allineamento
                   </span>
                   <input
                     value={data.header.alignment}
                     onChange={(e) => updateField('header.alignment', e.target.value)}
-                    className={inputClass}
+                    className={cn(inputClass, 'w-full min-w-0')}
                     placeholder="NB"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
                     Background
                   </span>
                   <input
                     value={data.header.background}
                     onChange={(e) => updateField('header.background', e.target.value)}
-                    className={inputClass}
+                    className={cn(inputClass, 'w-full min-w-0')}
                     placeholder="Guida"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
                     Specie
                   </span>
                   <input
                     value={data.header.species}
                     onChange={(e) => updateField('header.species', e.target.value)}
-                    className={inputClass}
+                    className={cn(inputClass, 'w-full min-w-0')}
                     placeholder="Elfo"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
                     Taglia
                   </span>
                   <input
                     value={data.header.size}
                     onChange={(e) => updateField('header.size', e.target.value)}
-                    className={inputClass}
+                    className={cn(inputClass, 'w-full min-w-0')}
                     placeholder="Media"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
                     PX
                   </span>
                   <input
                     value={data.header.xp}
                     onChange={(e) => updateField('header.xp', e.target.value)}
-                    className={cn(inputClass, 'font-mono tabular-nums')}
+                    className={cn(inputClass, 'w-full min-w-0 font-mono tabular-nums')}
                     placeholder="0"
-                  />
-                </div>
-              </div>
-
-              {/* Nome Personaggio */}
-              <div className="lg:col-span-4 rounded-xl border border-primary/30 bg-background/60 p-3 text-center">
-                <span className="block text-[10px] font-bold uppercase text-primary/80 tracking-widest mb-1">
-                  Nome del Personaggio
-                </span>
-                <input
-                  value={data.header.characterName}
-                  onChange={(e) => updateField('header.characterName', e.target.value)}
-                  className="w-full bg-transparent text-center font-headline font-bold text-lg sm:text-xl border-b border-border/80 focus:border-primary focus:outline-none text-foreground pb-1"
-                  placeholder="Nome del Personaggio..."
-                />
-              </div>
-
-              {/* Classe & Livello */}
-              <div className="lg:col-span-3 flex items-center justify-between lg:justify-end gap-3 border-t lg:border-t-0 lg:border-l border-border/60 pt-2.5 lg:pt-0 lg:pl-3">
-                <div className="text-left lg:text-right flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5 justify-start lg:justify-end">
-                    <ClassTemplateIcon iconName={activeTemplate.iconName} className="h-4 w-4 shrink-0" />
-                    {isMasterStructureMode && !isClassLocked ? (
-                      <input
-                        value={data.header.className || activeTemplate.className}
-                        onChange={(e) => updateField('header.className', e.target.value)}
-                        className={cn(inputClass, 'font-bold uppercase tracking-wider text-sm max-w-[140px] lg:text-right')}
-                        placeholder="Classe..."
-                      />
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-base sm:text-lg font-bold tracking-widest font-headline text-foreground leading-none uppercase truncate">
-                        {isClassLocked && (
-                          <span title="Classe bloccata dopo il primo salvataggio" className="inline-flex">
-                            <Lock className="h-3 w-3 text-amber-400/80 shrink-0" />
-                          </span>
-                        )}
-                        {data.header.className || activeTemplate.className}
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-1.5">
-                    <span className="block text-[10px] font-semibold uppercase text-muted-foreground mb-0.5">
-                      {activeTemplate.subclassLabel || 'Specializzazione'}
-                    </span>
-                    <input
-                      value={data.header.specialization}
-                      onChange={(e) => updateField('header.specialization', e.target.value)}
-                      className={cn(inputClass, 'lg:text-right')}
-                      placeholder="Sottoclasse..."
-                    />
-                  </div>
-                </div>
-
-                <div className="border border-primary/40 bg-primary/10 rounded-xl p-2 text-center min-w-[64px] shrink-0">
-                  <span className="block text-[9px] font-bold uppercase tracking-wider text-primary">
-                    Livello
-                  </span>
-                  <SheetNumberInput
-                    min={1}
-                    max={20}
-                    fallbackValue={1}
-                    value={data.header.level}
-                    onCommit={(val) => updateField('header.level', val)}
-                    className="w-full text-center text-xl font-black font-mono tabular-nums bg-transparent border-0 focus:outline-none p-0 text-foreground"
                   />
                 </div>
               </div>
@@ -2819,6 +3154,172 @@ export function UnifiedCharacterSheet({
             </div>
           </div>
 
+          {/* RIGA 4B: FARETRE & MUNIZIONI (ABILITATE SOLO SE PRESENTI NELLO ZAINO) */}
+          <div className={sectionCardClass}>
+            <div className="flex flex-wrap items-center justify-between border-b border-border/70 pb-1.5 mb-2.5 gap-2">
+              <div className="flex items-center gap-1.5">
+                <Crosshair className="h-3.5 w-3.5 text-primary" />
+                <span className="font-headline font-bold text-xs uppercase tracking-wider text-primary">
+                  Faretre &amp; Munizioni
+                </span>
+                <span className="text-[10px] font-mono text-muted-foreground">
+                  ({formatWeightKg(weightBreakdown.categories.quiversKg)})
+                </span>
+              </div>
+              {backpackQuivers.length === 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setActiveTab('page2')}
+                  className="h-7 px-2 text-[11px] gap-1"
+                >
+                  <Package className="h-3 w-3" /> Vai allo Zaino
+                </Button>
+              )}
+            </div>
+
+            {backpackQuivers.length === 0 ? (
+              <p className="text-[11px] text-muted-foreground italic py-1">
+                Nessuna faretra nello Zaino. Aggiungi una faretra (es. Faretra, Faretra da Gamba, Custodia per Quadrelli o Faretra di Ehlonna) allo Zaino per abilitare la gestione munizioni.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {backpackQuivers.map((qv) => {
+                  const stats = getQuiverStats(qv);
+                  const ammoList = qv.ammo || [];
+                  return (
+                    <div
+                      key={qv.id}
+                      className={cn(
+                        subPanelClass,
+                        'rounded-lg border p-2.5 space-y-2',
+                        stats.isOverCapacity
+                          ? 'border-rose-500/60 bg-rose-950/20'
+                          : qv.isMagicWeightless
+                            ? 'border-amber-500/40'
+                            : 'border-border/70'
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setActiveQuiverId(qv.id)}
+                          className="min-w-0 flex-1 text-left cursor-pointer group"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-bold text-foreground group-hover:text-primary transition-colors truncate">
+                              {qv.name || 'Faretra'}
+                            </span>
+                            <span className="text-[9px] uppercase font-semibold px-1.5 py-0.5 rounded border border-border/70 bg-background/60 text-muted-foreground">
+                              {qv.position === 'leg' ? 'Gamba' : 'Schiena'}
+                            </span>
+                            {qv.isMagicWeightless && (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-[9px] uppercase font-semibold px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-950/35 text-amber-200"
+                                title="Peso fisso magico"
+                              >
+                                <Sparkles className="h-2.5 w-2.5" /> Peso fisso
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={cn(
+                              'text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border inline-flex items-center gap-1',
+                              stats.isOverCapacity
+                                ? 'border-rose-500/60 bg-rose-950/50 text-rose-200'
+                                : stats.isNearFull
+                                  ? 'border-amber-500/50 bg-amber-950/40 text-amber-200'
+                                  : 'border-emerald-500/40 bg-emerald-950/35 text-emerald-200'
+                            )}
+                          >
+                            {stats.isOverCapacity && <AlertTriangle className="h-2.5 w-2.5" />}
+                            {stats.totalCount}/{stats.capacity}
+                          </span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setActiveQuiverId(qv.id)}
+                            className="h-6 px-2 text-[10px] gap-1"
+                            title="Apri gestione munizioni e impostazioni"
+                          >
+                            <Pencil className="h-2.5 w-2.5" /> Gestisci
+                          </Button>
+                        </div>
+                      </div>
+
+                      {ammoList.length === 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => setActiveQuiverId(qv.id)}
+                          className="w-full text-left text-[11px] text-amber-200/90 hover:text-amber-100 rounded border border-dashed border-amber-500/35 bg-amber-950/15 px-2 py-1.5 cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <Plus className="h-3 w-3 shrink-0" />
+                          <span>Vuota — tocca per inserire munizioni</span>
+                        </button>
+                      ) : (
+                        <div className="space-y-1">
+                          {ammoList.map((ammo) => (
+                            <div
+                              key={ammo.id}
+                              className="flex items-center justify-between gap-2 rounded border border-border/50 bg-background/50 px-2 py-1"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setActiveQuiverId(qv.id)}
+                                className="min-w-0 flex-1 text-left truncate text-[11px] font-medium text-foreground hover:text-primary cursor-pointer"
+                              >
+                                {ammo.name}
+                              </button>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustQuiverAmmo(qv.id, ammo.id, -1)}
+                                  className="h-6 w-6 rounded border border-border/70 bg-background hover:bg-muted inline-flex items-center justify-center cursor-pointer"
+                                  title="Spara / -1"
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                                <span className="w-7 text-center font-mono text-[11px] font-bold text-foreground">
+                                  {ammo.quantity}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustQuiverAmmo(qv.id, ammo.id, 1)}
+                                  className="h-6 w-6 rounded border border-border/70 bg-background hover:bg-muted inline-flex items-center justify-center cursor-pointer"
+                                  title="Recupera / +1"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between text-[10px] text-muted-foreground pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setActiveQuiverId(qv.id)}
+                          className="hover:text-primary cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <Plus className="h-2.5 w-2.5" /> Aggiungi frecce / munizioni
+                        </button>
+                        <span className="font-mono text-foreground font-semibold inline-flex items-center gap-1">
+                          <Scale className="h-2.5 w-2.5 text-muted-foreground" />
+                          {formatWeightKg(stats.totalKg)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           {/* RIGA 5: PRIVILEGI DI CLASSE (DINAMICO + EDITOR MASTER) */}
           <div className={sectionCardClass}>
             <div className="flex flex-wrap items-center justify-between border-b border-border/70 pb-2 mb-3 gap-2">
@@ -3526,10 +4027,14 @@ export function UnifiedCharacterSheet({
                   </div>
                 )}
 
-                <div className="grid grid-cols-3 gap-1.5 text-[10px] mb-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] mb-2">
                   <div className={cn(subPanelClass, 'p-1.5 text-center')}>
                     <span className="text-muted-foreground block">Armi</span>
                     <span className="font-mono font-bold text-foreground">{formatWeightKg(weightBreakdown.categories.weaponsKg)}</span>
+                  </div>
+                  <div className={cn(subPanelClass, 'p-1.5 text-center')}>
+                    <span className="text-muted-foreground block">Faretre</span>
+                    <span className="font-mono font-bold text-foreground">{formatWeightKg(weightBreakdown.categories.quiversKg)}</span>
                   </div>
                   <div className={cn(subPanelClass, 'p-1.5 text-center')}>
                     <span className="text-muted-foreground block">Armatura</span>
@@ -3547,7 +4052,7 @@ export function UnifiedCharacterSheet({
                     <span className="text-muted-foreground block">Consumabili</span>
                     <span className="font-mono font-bold text-foreground">{formatWeightKg(weightBreakdown.categories.consumablesKg)}</span>
                   </div>
-                  <div className={cn(subPanelClass, 'p-1.5 text-center')}>
+                  <div className={cn(subPanelClass, 'p-1.5 text-center col-span-2 sm:col-span-2')}>
                     <span className="text-muted-foreground block">Monete ({weightBreakdown.totalCoinsCount})</span>
                     <span className="font-mono font-bold text-foreground">{formatWeightKg(weightBreakdown.categories.coinsKg)}</span>
                   </div>
@@ -4365,6 +4870,171 @@ export function UnifiedCharacterSheet({
                                 ) : null}
                               </>
                             )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* FARETRE & MUNIZIONI */}
+              <div className={sectionCardClass}>
+                <div className="flex flex-wrap items-center justify-between border-b border-border/70 pb-1.5 mb-2.5 gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Crosshair className="h-3.5 w-3.5 text-primary" />
+                    <span className="font-headline font-bold text-xs uppercase text-primary">
+                      Faretre &amp; Munizioni
+                    </span>
+                    <span className="text-[10px] font-mono text-muted-foreground">
+                      ({formatWeightKg(weightBreakdown.categories.quiversKg)})
+                    </span>
+                  </div>
+                  {backpackQuivers.length === 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openPicker({ target: 'backpack' })}
+                      className="h-7 px-2 text-[11px] gap-1 border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/50"
+                    >
+                      <Package className="h-3 w-3" /> Aggiungi da Zaino DB
+                    </Button>
+                  )}
+                </div>
+
+                {backpackQuivers.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground italic py-1">
+                    Nessuna faretra nello Zaino. Aggiungi una faretra (es. Faretra, Faretra da Gamba, Custodia per Quadrelli o Faretra di Ehlonna) allo Zaino per abilitare la gestione munizioni.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {backpackQuivers.map((qv) => {
+                      const stats = getQuiverStats(qv);
+                      const ammoList = qv.ammo || [];
+                      return (
+                        <div
+                          key={qv.id}
+                          className={cn(
+                            subPanelClass,
+                            'rounded-lg border p-2.5 space-y-2',
+                            stats.isOverCapacity
+                              ? 'border-rose-500/60 bg-rose-950/20'
+                              : qv.isMagicWeightless
+                                ? 'border-amber-500/40'
+                                : 'border-border/70'
+                          )}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setActiveQuiverId(qv.id)}
+                              className="min-w-0 flex-1 text-left cursor-pointer group"
+                            >
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-bold text-foreground group-hover:text-primary transition-colors truncate">
+                                  {qv.name || 'Faretra'}
+                                </span>
+                                <span className="text-[9px] uppercase font-semibold px-1.5 py-0.5 rounded border border-border/70 bg-background/60 text-muted-foreground">
+                                  {qv.position === 'leg' ? 'Gamba' : 'Schiena'}
+                                </span>
+                                {qv.isMagicWeightless && (
+                                  <span
+                                    className="inline-flex items-center gap-0.5 text-[9px] uppercase font-semibold px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-950/35 text-amber-200"
+                                    title="Peso fisso magico: il peso delle munizioni non si somma"
+                                  >
+                                    <Sparkles className="h-2.5 w-2.5" /> Peso fisso
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span
+                                className={cn(
+                                  'text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border inline-flex items-center gap-1',
+                                  stats.isOverCapacity
+                                    ? 'border-rose-500/60 bg-rose-950/50 text-rose-200'
+                                    : stats.isNearFull
+                                      ? 'border-amber-500/50 bg-amber-950/40 text-amber-200'
+                                      : 'border-emerald-500/40 bg-emerald-950/35 text-emerald-200'
+                                )}
+                              >
+                                {stats.isOverCapacity && <AlertTriangle className="h-2.5 w-2.5" />}
+                                {stats.totalCount}/{stats.capacity}
+                              </span>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setActiveQuiverId(qv.id)}
+                                className="h-6 px-2 text-[10px] gap-1"
+                              >
+                                <Pencil className="h-2.5 w-2.5" /> Gestisci
+                              </Button>
+                            </div>
+                          </div>
+
+                          {ammoList.length === 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => setActiveQuiverId(qv.id)}
+                              className="w-full text-left text-[11px] text-amber-200/90 hover:text-amber-100 rounded border border-dashed border-amber-500/35 bg-amber-950/15 px-2 py-1.5 cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <Plus className="h-3 w-3 shrink-0" />
+                              <span>Vuota — tocca per inserire munizioni</span>
+                            </button>
+                          ) : (
+                            <div className="space-y-1">
+                              {ammoList.map((ammo) => (
+                                <div
+                                  key={ammo.id}
+                                  className="flex items-center justify-between gap-2 rounded border border-border/50 bg-background/50 px-2 py-1"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveQuiverId(qv.id)}
+                                    className="min-w-0 flex-1 text-left truncate text-[11px] font-medium text-foreground hover:text-primary cursor-pointer"
+                                  >
+                                    {ammo.name}
+                                  </button>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAdjustQuiverAmmo(qv.id, ammo.id, -1)}
+                                      className="h-6 w-6 rounded border border-border/70 bg-background hover:bg-muted inline-flex items-center justify-center cursor-pointer"
+                                      title="Spara / -1"
+                                    >
+                                      <Minus className="h-3 w-3" />
+                                    </button>
+                                    <span className="w-7 text-center font-mono text-[11px] font-bold text-foreground">
+                                      {ammo.quantity}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAdjustQuiverAmmo(qv.id, ammo.id, 1)}
+                                      className="h-6 w-6 rounded border border-border/70 bg-background hover:bg-muted inline-flex items-center justify-center cursor-pointer"
+                                      title="Recupera / +1"
+                                    >
+                                      <Plus className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="flex items-center justify-between text-[10px] text-muted-foreground pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setActiveQuiverId(qv.id)}
+                              className="hover:text-primary cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <Plus className="h-2.5 w-2.5" /> Aggiungi frecce / munizioni
+                            </button>
+                            <span className="font-mono text-foreground font-semibold inline-flex items-center gap-1">
+                              <Scale className="h-2.5 w-2.5 text-muted-foreground" />
+                              {formatWeightKg(stats.totalKg)}
+                            </span>
                           </div>
                         </div>
                       );
@@ -6477,6 +7147,17 @@ export function UnifiedCharacterSheet({
           )}
         </DialogContent>
       </Dialog>
+
+      <QuiverModal
+        quiver={backpackQuivers.find((q) => q.id === activeQuiverId) || null}
+        allQuivers={backpackQuivers}
+        catalog={compendiumCatalog}
+        inputClass={inputClass}
+        onClose={() => setActiveQuiverId(null)}
+        onUpdate={handleUpdateQuiver}
+        onDelete={handleDeleteQuiver}
+        onTransferAmmo={handleTransferQuiverAmmo}
+      />
     </div>
   );
 }

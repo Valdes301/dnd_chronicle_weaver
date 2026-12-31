@@ -241,6 +241,29 @@ export interface RangerSheetData {
     weight?: string;
   }>;
 
+  quivers?: Array<{
+    id: string;
+    name: string;
+    position: 'back' | 'leg';
+    capacity: number;
+    emptyWeight?: string;
+    isMagicWeightless?: boolean;
+    notes?: string;
+    backpackItemId?: string;
+    backpackSourceKey?: string;
+    countedInBackpack?: boolean;
+    ammo: Array<{
+      id: string;
+      name: string;
+      quantity: number;
+      unitWeight?: string;
+      damage?: string;
+      properties?: string;
+      description?: string;
+      rarity?: string;
+    }>;
+  }>;
+
   consumables: Array<{
     id: string;
     quantity?: number;

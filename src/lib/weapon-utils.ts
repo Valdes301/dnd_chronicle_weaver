@@ -686,6 +686,7 @@ export interface WeightBreakdownSummary {
   totalCoinsCount: number;
   categories: {
     weaponsKg: number;
+    quiversKg: number;
     armorKg: number;
     wornKg: number;
     backpackKg: number;
@@ -701,6 +702,7 @@ export function computeSheetTotalWeightBreakdown(
     | 'header'
     | 'attacks'
     | 'weapons'
+    | 'quivers'
     | 'armorDetails'
     | 'wornEquipment'
     | 'backpack'
@@ -759,6 +761,31 @@ export function computeSheetTotalWeightBreakdown(
     consumablesKg += unitKg * qty;
   }
 
+  let quiversKg = 0;
+  for (const qv of sheet.quivers || []) {
+    if (!qv) continue;
+    const baseKg = qv.countedInBackpack
+      ? 0
+      : resolveItemWeightKg(qv.name, qv.emptyWeight, catalog);
+    let ammoKg = 0;
+    if (!qv.isMagicWeightless) {
+      for (const a of qv.ammo || []) {
+        const qty = Math.max(0, Number(a.quantity) || 0);
+        if (qty <= 0) continue;
+        const explicitUnit = parseWeightKg(a.unitWeight);
+        if (explicitUnit > 0) {
+          ammoKg += explicitUnit * qty;
+        } else if (a.name?.trim()) {
+          const fallbackKg = resolveItemWeightKg(a.name, undefined, catalog);
+          const packMatch = a.name.match(/\((\d+)\)/);
+          const packSize = packMatch ? Math.max(1, parseInt(packMatch[1], 10)) : 1;
+          ammoKg += (fallbackKg / packSize) * qty;
+        }
+      }
+    }
+    quiversKg += baseKg + ammoKg;
+  }
+
   const tr = sheet.treasure || { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 };
   const totalCoinsCount =
     Math.max(0, Number(tr.cp) || 0) +
@@ -772,13 +799,14 @@ export function computeSheetTotalWeightBreakdown(
 
   const round2 = (n: number) => Math.round(n * 100) / 100;
   const wR = round2(weaponsKg);
+  const qR = round2(quiversKg);
   const aR = round2(armorKg);
   const wrR = round2(wornKg);
   const bR = round2(backpackKg);
   const cR = round2(consumablesKg);
   const mR = round2(coinsKg);
 
-  const totalKg = round2(wR + aR + wrR + bR + cR + mR);
+  const totalKg = round2(wR + qR + aR + wrR + bR + cR + mR);
   const capacityKg = computeCarryingCapacityKg(
     sheet.stats?.strength ?? 10,
     sheet.header?.size,
@@ -795,6 +823,7 @@ export function computeSheetTotalWeightBreakdown(
     totalCoinsCount,
     categories: {
       weaponsKg: wR,
+      quiversKg: qR,
       armorKg: aR,
       wornKg: wrR,
       backpackKg: bR,

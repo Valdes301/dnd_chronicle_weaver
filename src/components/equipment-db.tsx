@@ -737,7 +737,22 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
              nameLow.includes('cuoio') ||
              nameLow.includes('stocco') ||
              nameLow.includes('scimitarra') ||
-             nameLow.includes('maglia');
+             nameLow.includes('maglia') ||
+             typeLow.includes('munizion') ||
+             typeLow.includes('faretr') ||
+             typeLow.includes('ammunition') ||
+             typeLow.includes('quiver') ||
+             nameLow.includes('frecci') ||
+             nameLow.includes('quadrell') ||
+             nameLow.includes('proiettil') ||
+             nameLow.includes('cerbottana') ||
+             nameLow.includes('dardo') ||
+             nameLow.includes('dardi') ||
+             nameLow.includes('faretr') ||
+             nameLow.includes('custodia per quadrell') ||
+             nameLow.includes('arrow') ||
+             nameLow.includes('bolt') ||
+             nameLow.includes('quiver');
     };
 
     const allCandidates = [
