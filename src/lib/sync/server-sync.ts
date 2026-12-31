@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import db, { dbPath, ensureSystemCampaignRow, getAppSetting, setAppSetting, setAppSettingStrict } from '@/lib/db';
 import { getAssetDir } from '@/lib/actions/utils';
+import { AI_SERVICE_DEFINITIONS, type ApiKeySlotId } from '@/lib/ai-services';
+import { isValidGeminiKeyString, resolveServerSlotKey } from '@/ai/genai-client';
 
 export const SYNC_SECRET_SETTING_KEY = 'sync_master_secret';
 export const SERVER_LOCAL_URL_KEY = 'server_local_url';
@@ -637,6 +639,7 @@ export function getServerSyncStatus(requestOrigin?: string) {
 
   const assets = listServerAssets();
   const network = getServerEndpointConfig(requestOrigin, { persistDetectedPort: true });
+  const configuredApiKeySlots = getConfiguredServerApiKeySlots();
   return {
     serverTime: new Date().toISOString(),
     campaigns,
@@ -644,7 +647,35 @@ export function getServerSyncStatus(requestOrigin?: string) {
     assetsCount: assets.length,
     assets,
     network,
+    apiKeysCount: configuredApiKeySlots.length,
+    configuredApiKeySlots,
   };
+}
+
+const SYNC_API_KEY_SLOTS: ApiKeySlotId[] = [
+  'GLOBAL',
+  ...AI_SERVICE_DEFINITIONS.map((def) => def.id),
+];
+
+export function exportServerGeminiApiKeys(): Partial<Record<ApiKeySlotId, string>> {
+  const exported: Partial<Record<ApiKeySlotId, string>> = {};
+  for (const slot of SYNC_API_KEY_SLOTS) {
+    const resolved = resolveServerSlotKey(slot);
+    if (
+      resolved.ownConfigured &&
+      resolved.source !== 'global_fallback' &&
+      resolved.source !== 'disabled' &&
+      resolved.key &&
+      isValidGeminiKeyString(resolved.key)
+    ) {
+      exported[slot] = resolved.key.trim();
+    }
+  }
+  return exported;
+}
+
+export function getConfiguredServerApiKeySlots(): ApiKeySlotId[] {
+  return Object.keys(exportServerGeminiApiKeys()) as ApiKeySlotId[];
 }
 
 export function exportServerSyncPayload(): Record<string, any[]> {

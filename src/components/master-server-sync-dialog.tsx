@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
+import { Switch } from '@/components/ui/switch';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -73,6 +74,7 @@ export function MasterServerSyncDialog() {
   const [localUrlInput, setLocalUrlInput] = useState('');
   const [externalUrlInput, setExternalUrlInput] = useState('');
   const [tokenInput, setTokenInput] = useState('');
+  const [syncApiKeys, setSyncApiKeys] = useState(false);
   const [detectedLanUrls, setDetectedLanUrls] = useState<string[]>([]);
   const [detectedServerPort, setDetectedServerPort] = useState<string>('');
 
@@ -138,6 +140,7 @@ export function MasterServerSyncDialog() {
       setLocalUrlInput(nextLocal);
       setExternalUrlInput(nextExternal);
       setTokenInput(cfg.syncToken || '');
+      setSyncApiKeys(Boolean(cfg.syncApiKeys));
       const st = getCloudflareServiceToken();
       setCfServiceId(st.clientId);
       setCfServiceSecret(st.clientSecret);
@@ -562,6 +565,7 @@ export function MasterServerSyncDialog() {
       localUrl: localUrlInput.trim(),
       externalUrl: externalUrlInput.trim(),
       syncToken: tokenInput.trim(),
+      syncApiKeys,
     });
     setSyncCfg(nextConfig);
     setLocalUrlInput(nextConfig.localUrl || '');
@@ -583,6 +587,7 @@ export function MasterServerSyncDialog() {
         localUrl: nextConfig.localUrl,
         externalUrl: nextConfig.externalUrl,
         syncToken: nextConfig.syncToken,
+        includeApiKeys: syncApiKeys,
         onProgress: (p) => {
           setSyncProgress(p);
           setSyncStepText(p.detail ? `${p.label} — ${p.detail}` : p.label);
@@ -706,6 +711,17 @@ export function MasterServerSyncDialog() {
                     <strong className="text-amber-300">↓ {syncResult.assetsDownloaded} scaricate</strong>
                   </div>
                 </div>
+                {typeof syncResult.apiKeysSynced === 'number' && syncResult.apiKeysSynced > 0 && (
+                  <div className="p-2 rounded bg-stone-900/60 border border-violet-500/30 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-stone-300 flex items-center gap-1.5">
+                      <KeyRound className="h-3.5 w-3.5 text-violet-400 shrink-0" />
+                      Chiavi API Gemini sincronizzate
+                    </span>
+                    <strong className="text-violet-300">
+                      {syncResult.apiKeysSynced} slot
+                    </strong>
+                  </div>
+                )}
                 {syncResult.direction === 'pull' && (
                   <div className="p-2 rounded bg-emerald-950/30 border border-emerald-500/30 text-[11px] text-emerald-200">
                     <strong>Sync Perenne Bidirezionale attiva:</strong> d&apos;ora in poi le modifiche tra Android e Server si sincronizzeranno automaticamente.
@@ -956,6 +972,32 @@ export function MasterServerSyncDialog() {
 
             {/* Sicurezza remota: Cloudflare Access (OTP + Service Token) & Certificato mTLS (.p12) */}
             {renderRemoteSecurityControls()}
+
+            {/* Opzione opt-in: sincronizzazione chiavi API Gemini dal server al dispositivo */}
+            <div className="p-3 rounded-xl border border-violet-500/30 bg-stone-900/70 flex items-start justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <Label
+                  htmlFor="sync-gemini-api-keys"
+                  className="text-xs font-semibold text-stone-100 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-violet-400 shrink-0" />
+                  <span>Includi chiavi API Google Gemini (Server → Android)</span>
+                </Label>
+                <p className="text-[11px] text-stone-400 leading-snug">
+                  Trasferisce le chiavi configurate sul server nell&apos;archivio locale di questo dispositivo solo con <strong>Pull</strong> o <strong>Bidirezionale</strong>, protetto dal Token di Sincronizzazione. Consigliato su LAN fidata o Proxy HTTPS.
+                </p>
+              </div>
+              <Switch
+                id="sync-gemini-api-keys"
+                checked={syncApiKeys}
+                onCheckedChange={(checked) => {
+                  setSyncApiKeys(checked);
+                  const updated = saveMasterServerSyncConfig({ syncApiKeys: checked });
+                  setSyncCfg(updated);
+                }}
+                className="shrink-0 mt-0.5"
+              />
+            </div>
 
             {/* Pulsanti di Sincronizzazione in fondo */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-stone-800">

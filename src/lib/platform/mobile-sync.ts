@@ -17,6 +17,7 @@ export interface MasterServerSyncConfig {
   activeEndpoint?: 'local' | 'external';
   syncToken: string;
   autoSync: boolean;
+  syncApiKeys?: boolean;
   lastSyncAt?: string;
   lastDirection?: MasterServerSyncDirection;
   lastSummary?: string;
@@ -49,11 +50,22 @@ export interface MasterServerSyncResult {
   assetsDownloaded: number;
   recordsInserted: number;
   recordsUpdated: number;
+  apiKeysSynced?: number;
   summary: string;
   error?: string;
   cloudflareAuthRequired?: boolean;
   cloudflareAuthUrl?: string;
 }
+
+const ALLOWED_SYNC_API_KEY_SLOTS = new Set([
+  'GLOBAL',
+  'STORY',
+  'SUMMARY',
+  'WORLD',
+  'SHOPS',
+  'EXTRACTION',
+  'IMPORT',
+]);
 
 function buildSyncAuthHeaders(syncToken: string): Record<string, string> {
   return {
@@ -131,6 +143,7 @@ export function getMasterServerSyncConfig(): MasterServerSyncConfig {
     externalUrl: '',
     syncToken: '',
     autoSync: false,
+    syncApiKeys: false,
   };
   if (typeof window === 'undefined' || typeof localStorage === 'undefined') return empty;
   try {
@@ -152,6 +165,7 @@ export function getMasterServerSyncConfig(): MasterServerSyncConfig {
       activeEndpoint: parsed.activeEndpoint === 'local' || parsed.activeEndpoint === 'external' ? parsed.activeEndpoint : undefined,
       syncToken: String(parsed.syncToken || ''),
       autoSync: Boolean(parsed.autoSync),
+      syncApiKeys: Boolean(parsed.syncApiKeys),
       lastSyncAt: parsed.lastSyncAt ? String(parsed.lastSyncAt) : undefined,
       lastDirection: parsed.lastDirection || undefined,
       lastSummary: parsed.lastSummary ? String(parsed.lastSummary) : undefined,
@@ -391,6 +405,8 @@ export async function testMasterServerSyncConnection(
   serverTime?: string;
   campaigns?: Array<{ id: string; name: string; setting: string; updatedAt: string }>;
   assetsCount?: number;
+  apiKeysCount?: number;
+  configuredApiKeySlots?: string[];
   cloudflareAuthRequired?: boolean;
   cloudflareAuthUrl?: string;
 }> {
@@ -437,6 +453,10 @@ export async function testMasterServerSyncConnection(
       serverTime: resolved.probeStatus.serverTime,
       campaigns: resolved.probeStatus.campaigns || [],
       assetsCount: resolved.probeStatus.assetsCount || 0,
+      apiKeysCount: typeof resolved.probeStatus.apiKeysCount === 'number' ? resolved.probeStatus.apiKeysCount : undefined,
+      configuredApiKeySlots: Array.isArray(resolved.probeStatus.configuredApiKeySlots)
+        ? resolved.probeStatus.configuredApiKeySlots
+        : undefined,
     };
   }
 
@@ -472,6 +492,10 @@ export async function testMasterServerSyncConnection(
     serverTime: res.data.serverTime,
     campaigns: res.data.campaigns || [],
     assetsCount: res.data.assetsCount || 0,
+    apiKeysCount: typeof res.data.apiKeysCount === 'number' ? res.data.apiKeysCount : undefined,
+    configuredApiKeySlots: Array.isArray(res.data.configuredApiKeySlots)
+      ? res.data.configuredApiKeySlots
+      : undefined,
   };
 }
 
@@ -484,6 +508,7 @@ export async function syncMasterWithServer(
     localUrl?: string;
     externalUrl?: string;
     syncToken?: string;
+    includeApiKeys?: boolean;
     silent?: boolean;
     onProgress?: (progress: MasterServerSyncProgress) => void;
   }
@@ -507,6 +532,7 @@ export async function syncMasterWithServer(
     const externalUrl = normalizeServerBaseUrl(overrideConfig?.externalUrl ?? saved.externalUrl);
     const fallbackUrl = normalizeServerBaseUrl(overrideConfig?.serverUrl ?? saved.serverUrl);
     const syncToken = (overrideConfig?.syncToken || saved.syncToken || '').trim();
+    const shouldSyncApiKeys = Boolean(overrideConfig?.includeApiKeys ?? saved.syncApiKeys);
 
     if ((!localUrl && !externalUrl && !fallbackUrl) || !syncToken) {
       return {
@@ -564,6 +590,8 @@ export async function syncMasterWithServer(
     let localRecordsInserted = 0;
     let localRecordsUpdated = 0;
     let relinkedCount = 0;
+    let apiKeysSynced = 0;
+    let receivedApiKeys: Record<string, unknown> | null = null;
     let convergedTables: Record<string, any[]> | null = null;
     let serverAssetsManifest: Array<{ name: string; size: number }> = [];
     let serverTime = new Date().toISOString();
@@ -667,6 +695,7 @@ export async function syncMasterWithServer(
           body: {
             mode: direction === 'push' ? 'push_overwrite' : 'merge',
             tables: mobileTables,
+            ...(shouldSyncApiKeys && direction === 'bidirectional' ? { includeApiKeys: true } : {}),
           },
           timeoutMs: 45000,
         });
@@ -694,6 +723,9 @@ export async function syncMasterWithServer(
         }
 
         convergedTables = pushRes.data.tables || null;
+        if (pushRes.data.apiKeys && typeof pushRes.data.apiKeys === 'object' && !Array.isArray(pushRes.data.apiKeys)) {
+          receivedApiKeys = pushRes.data.apiKeys as Record<string, unknown>;
+        }
         if (Array.isArray(pushRes.data.assets)) {
           serverAssetsManifest = pushRes.data.assets;
         }
@@ -710,7 +742,8 @@ export async function syncMasterWithServer(
             label: 'Scaricamento campagne e dati dal server...',
             detail: 'Download tabelle SQLite in corso',
           });
-          const pullRes = await platformHttpJson<any>(`${baseUrl}/api/sync?action=pull`, {
+          const pullUrl = `${baseUrl}/api/sync?action=pull${shouldSyncApiKeys ? '&includeApiKeys=1' : ''}`;
+          const pullRes = await platformHttpJson<any>(pullUrl, {
             method: 'GET',
             headers: authHeaders,
             timeoutMs: 45000,
@@ -737,6 +770,9 @@ export async function syncMasterWithServer(
             };
           }
           convergedTables = pullRes.data.tables || null;
+          if (pullRes.data.apiKeys && typeof pullRes.data.apiKeys === 'object' && !Array.isArray(pullRes.data.apiKeys)) {
+            receivedApiKeys = pullRes.data.apiKeys as Record<string, unknown>;
+          }
           if (Array.isArray(pullRes.data.assets)) {
             serverAssetsManifest = pullRes.data.assets;
           }
@@ -803,6 +839,27 @@ export async function syncMasterWithServer(
           recordsUpdated += applyRes.updated;
           relinkedCount += applyRes.relinkedCount;
         }
+
+        if (shouldSyncApiKeys && receivedApiKeys) {
+          const {
+            getExactSlotGeminiApiKey,
+            setUserGeminiApiKey,
+            validateGeminiApiKeyFormat,
+          } = await import('./secure-key-store');
+          for (const [rawSlot, rawKey] of Object.entries(receivedApiKeys)) {
+            const slotKey = String(rawSlot || '').trim().toUpperCase();
+            if (!ALLOWED_SYNC_API_KEY_SLOTS.has(slotKey)) continue;
+            if (typeof rawKey !== 'string') continue;
+            const validation = validateGeminiApiKeyFormat(rawKey);
+            if (!validation.valid) continue;
+            const existing = await getExactSlotGeminiApiKey(slotKey);
+            if (existing === validation.cleanKey) continue;
+            const saveRes = await setUserGeminiApiKey(validation.cleanKey, slotKey);
+            if (saveRes.success) {
+              apiKeysSynced++;
+            }
+          }
+        }
       }
 
       const dirLabel =
@@ -812,7 +869,11 @@ export async function syncMasterWithServer(
             ? 'Server → Master'
             : 'Bidirezionale';
       const netTag = endpoint.activeEndpoint === 'local' ? 'LAN Locale' : 'Proxy (HTTPS)';
-      const summary = `${dirLabel} (${netTag}): +${recordsInserted} inseriti, ${recordsUpdated} aggiornati, ${assetsUploaded} img inviate, ${assetsDownloaded} img scaricate.`;
+      const apiKeysTag =
+        apiKeysSynced > 0
+          ? `, ${apiKeysSynced} chiav${apiKeysSynced === 1 ? 'e' : 'i'} Gemini`
+          : '';
+      const summary = `${dirLabel} (${netTag}): +${recordsInserted} inseriti, ${recordsUpdated} aggiornati, ${assetsUploaded} img inviate, ${assetsDownloaded} img scaricate${apiKeysTag}.`;
 
       saveMasterServerSyncConfig({
         serverUrl: baseUrl,
@@ -820,6 +881,7 @@ export async function syncMasterWithServer(
         externalUrl: hintedNet.externalUrl,
         activeEndpoint: endpoint.activeEndpoint,
         syncToken,
+        syncApiKeys: shouldSyncApiKeys,
         ...(direction === 'pull' ? { autoSync: true } : {}),
         lastSyncAt: new Date().toISOString(),
         lastDirection: direction,
@@ -857,6 +919,7 @@ export async function syncMasterWithServer(
         assetsDownloaded,
         recordsInserted,
         recordsUpdated,
+        apiKeysSynced,
         summary,
       };
     } catch (err: any) {

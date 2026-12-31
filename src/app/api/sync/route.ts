@@ -3,6 +3,7 @@ import { buildCorsHeaders, handleCorsOptions } from '@/lib/sync/server-cors';
 import {
   applyClientSyncToServer,
   diagnoseSyncTokenFailure,
+  exportServerGeminiApiKeys,
   exportServerSyncPayload,
   extractSyncTokenFromHeaders,
   getServerSyncStatus,
@@ -34,12 +35,15 @@ export async function GET(req: NextRequest) {
     if (action === 'pull') {
       const tables = exportServerSyncPayload();
       const assets = listServerAssets();
+      const includeApiKeysParam = (req.nextUrl.searchParams.get('includeApiKeys') || '').trim().toLowerCase();
+      const includeApiKeys = includeApiKeysParam === '1' || includeApiKeysParam === 'true';
       return NextResponse.json(
         {
           success: true,
           serverTime: new Date().toISOString(),
           tables,
           assets,
+          ...(includeApiKeys ? { apiKeys: exportServerGeminiApiKeys() } : {}),
         },
         { status: 200, headers }
       );
@@ -87,8 +91,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const includeApiKeys = Boolean(body?.includeApiKeys);
     const result = applyClientSyncToServer(tables, mode);
-    return NextResponse.json({ success: true, ...result }, { status: 200, headers });
+    return NextResponse.json(
+      {
+        success: true,
+        ...result,
+        ...(mode !== 'push_overwrite' && includeApiKeys ? { apiKeys: exportServerGeminiApiKeys() } : {}),
+      },
+      { status: 200, headers }
+    );
   } catch (err: any) {
     return NextResponse.json(
       { success: false, error: err?.message || 'Errore sincronizzazione verso il server.' },
