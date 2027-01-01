@@ -597,6 +597,26 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
       }
   }, [reloadCampaignData, toast]);
 
+  const wrapReloadFull = useCallback((action: (...args: any[]) => Promise<any>) => async (...args: any[]) => {
+      try {
+          const res = await action(...args);
+          if (res?.success) {
+              if (onReloadData) {
+                  void onReloadData({ forceFull: true });
+              } else {
+                  triggerBootstrapReload({ full: true });
+                  router.refresh();
+              }
+          } else {
+              toast({ variant: 'destructive', title: 'Errore', description: res?.error || 'Operazione non riuscita.' });
+          }
+          return res;
+      } catch (e: any) {
+          toast({ variant: 'destructive', title: 'Errore connessione server', description: e?.message || 'Ricarica la pagina e riprova.' });
+          return { success: false, error: e?.message || 'Errore connessione server' };
+      }
+  }, [onReloadData, router, toast]);
+
   const handleViewChange = useCallback((v: string | null) => {
     const normalized = !v || v === 'bacheca' ? null : v;
     const currentKey = overlayView || 'bacheca';
@@ -785,8 +805,8 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
               allItems={compendia.allItems}
             />
           );
-        case 'oggetti': return <EquipmentDb key="oggetti" mode="magic" campaignId={activeCampaign.id} armor={compendia.allArmor} weapons={compendia.allWeapons} magicArmor={compendia.magicArmor} magicWeapons={compendia.magicWeapons} allItems={compendia.allItems} onSaveItem={wrapReload(saveMagicItem)} onDeleteItem={wrapReload(deleteMagicItem)} possessedItems={possessedItems} onTogglePossession={(itemName: string) => wrapReload(toggleItemPossession)(activeCampaign.id, itemName)} />;
-        case 'equipaggiamento': return <EquipmentDb key="equipaggiamento" mode="armory" campaignId={activeCampaign.id} armor={compendia.allArmor} weapons={compendia.allWeapons} magicArmor={compendia.magicArmor} magicWeapons={compendia.magicWeapons} allItems={compendia.allItems} onSaveItem={wrapReload(saveMagicItem)} onDeleteItem={wrapReload(deleteMagicItem)} possessedItems={possessedItems} onTogglePossession={(itemName: string) => wrapReload(toggleItemPossession)(activeCampaign.id, itemName)} />;
+        case 'oggetti': return <EquipmentDb key="oggetti" mode="magic" campaignId={activeCampaign.id} armor={compendia.allArmor} weapons={compendia.allWeapons} magicArmor={compendia.magicArmor} magicWeapons={compendia.magicWeapons} allItems={compendia.allItems} onSaveItem={wrapReloadFull(saveMagicItem)} onDeleteItem={wrapReloadFull(deleteMagicItem)} possessedItems={possessedItems} onTogglePossession={(itemName: string) => wrapReload(toggleItemPossession)(activeCampaign.id, itemName)} />;
+        case 'equipaggiamento': return <EquipmentDb key="equipaggiamento" mode="armory" campaignId={activeCampaign.id} armor={compendia.allArmor} weapons={compendia.allWeapons} magicArmor={compendia.magicArmor} magicWeapons={compendia.magicWeapons} allItems={compendia.allItems} onSaveItem={wrapReloadFull(saveMagicItem)} onDeleteItem={wrapReloadFull(deleteMagicItem)} possessedItems={possessedItems} onTogglePossession={(itemName: string) => wrapReload(toggleItemPossession)(activeCampaign.id, itemName)} />;
         case 'bestiario': return <MonstersDb monsters={compendia.dbMonsters} campaignId={activeCampaign.id} onSave={wrapReload(saveMonster)} onDelete={(idOrName: string, name?: string) => wrapReload(deleteMonster)(idOrName, name, activeCampaign.id)} possessedItems={possessedItems} onTogglePossession={(itemName: string) => wrapReload(toggleItemPossession)(activeCampaign.id, itemName)} />;
         case 'magie': return <SpellsDb spells={compendia.dbSpells} campaignId={activeCampaign.id} onSave={wrapReload(saveSpell)} onDelete={wrapReload(deleteSpell)} possessedItems={possessedItems} onTogglePossession={(itemName: string) => wrapReload(toggleItemPossession)(activeCampaign.id, itemName)} />;
         case 'mappe':

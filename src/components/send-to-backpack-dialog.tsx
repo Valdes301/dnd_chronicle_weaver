@@ -20,6 +20,12 @@ import { fetchBootstrapData } from '@/lib/platform/actions-adapter';
 import { isPlayerMode } from '@/lib/pin-storage';
 import { useLiveSession } from '@/lib/live-sync/live-session-context';
 import { cn } from '@/lib/utils';
+import {
+  DEFAULT_STORAGE_LOCATION,
+  STORAGE_LOCATION_PRESETS,
+  getStorageLocationLabel,
+  normalizeStorageLocation,
+} from '@/lib/inventory-storage';
 
 export type SendableBackpackItem = {
   name: string;
@@ -108,6 +114,8 @@ export function SendToBackpackDialog({
   const [selectedPcId, setSelectedPcId] = useState('');
   const [qty, setQty] = useState(1);
   const [charges, setCharges] = useState('');
+  const [storageLocation, setStorageLocation] = useState(DEFAULT_STORAGE_LOCATION);
+  const [customLocation, setCustomLocation] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [playerMode, setPlayerModeState] = useState(false);
   const { isClientConnected } = useLiveSession();
@@ -167,6 +175,10 @@ export function SendToBackpackDialog({
     setIsSending(true);
     try {
       const category = inferBackpackCategory(item);
+      const resolvedLocation =
+        storageLocation === '__custom__'
+          ? normalizeStorageLocation(customLocation.trim() || DEFAULT_STORAGE_LOCATION)
+          : normalizeStorageLocation(storageLocation);
       const itemData = {
         name: item.name,
         category,
@@ -180,6 +192,7 @@ export function SendToBackpackDialog({
         properties: item.properties || item.attunement || null,
         description: item.description || '',
         imageUrl: item.imageUrl || null,
+        storageLocation: resolvedLocation,
       };
 
       const targetIds =
@@ -200,16 +213,19 @@ export function SendToBackpackDialog({
       }
 
       if (successCount > 0) {
+        const destLabel = getStorageLocationLabel(resolvedLocation, true);
         toast({
           title:
             targetIds.length > 1
-              ? `Oggetto inviato allo Zaino di ${successCount} Eroi!`
-              : 'Oggetto inviato allo Zaino del PG!',
+              ? `Oggetto inviato (${destLabel}) a ${successCount} Eroi!`
+              : `Oggetto inviato in "${destLabel}"!`,
         });
         window.dispatchEvent(new CustomEvent('dnd-data-updated'));
         setIsOpen(false);
         setQty(1);
         setCharges('');
+        setStorageLocation(DEFAULT_STORAGE_LOCATION);
+        setCustomLocation('');
       } else {
         toast({
           variant: 'destructive',
@@ -300,6 +316,34 @@ export function SendToBackpackDialog({
               <p className="text-[10px] text-muted-foreground italic">
                 Nessun eroe registrato nella campagna.
               </p>
+            )}
+          </div>
+          <div className="space-y-1.5 min-w-0">
+            <label className="text-xs font-bold uppercase">
+              Destinazione (Zaino o Contenitore)
+            </label>
+            <select
+              value={storageLocation}
+              onChange={(e) => {
+                setStorageLocation(e.target.value);
+                if (e.target.value !== '__custom__') setCustomLocation('');
+              }}
+              className="w-full border rounded-md p-2 text-xs bg-background min-w-0"
+            >
+              {STORAGE_LOCATION_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.label}
+                </option>
+              ))}
+              <option value="__custom__">+ Altro contenitore personalizzato...</option>
+            </select>
+            {storageLocation === '__custom__' && (
+              <Input
+                value={customLocation}
+                onChange={(e) => setCustomLocation(e.target.value)}
+                placeholder="es. Cassa in taverna, Baule del carro..."
+                className="text-xs"
+              />
             )}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">

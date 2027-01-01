@@ -19,7 +19,7 @@ import { Textarea } from './ui/textarea';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { cn } from '@/lib/utils';
+import { cn, normalizeCompendiumName } from '@/lib/utils';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { Label } from './ui/label';
 import { Switch } from './ui/switch';
@@ -71,6 +71,61 @@ const DetailItem = ({ label, value }: { label: string, value?: React.ReactNode }
     return <p><strong>{label}:</strong> {String(value)}</p>;
 }
 
+const isSiegeEquipmentItem = (item: any) => {
+    const typeLow = (item?.type || '').toLowerCase();
+    const nameLow = (item?.name || '').toLowerCase();
+    return typeLow.includes('assedio') ||
+           nameLow.includes('lanciabarili') ||
+           nameLow.includes('manganella') ||
+           nameLow.includes('trabucco') ||
+           nameLow.includes('torre d\'assedio');
+};
+
+const isWeaponOrArmorItem = (item: any) => {
+    const typeLow = (item?.type || '').toLowerCase();
+    const nameLow = (item?.name || '').toLowerCase();
+    return typeLow.includes('arma') ||
+           typeLow.includes('armatura') ||
+           typeLow.includes('scudo') ||
+           typeLow.includes('sword') ||
+           typeLow.includes('armor') ||
+           typeLow.includes('shield') ||
+           typeLow.includes('weapon') ||
+           nameLow.includes('spada') ||
+           nameLow.includes('ascia') ||
+           nameLow.includes('arco') ||
+           nameLow.includes('balestra') ||
+           nameLow.includes('martello') ||
+           nameLow.includes('pugnale') ||
+           nameLow.includes('lancia') ||
+           nameLow.includes('giaco') ||
+           nameLow.includes('usbergo') ||
+           nameLow.includes('piastre') ||
+           nameLow.includes('cuoio') ||
+           nameLow.includes('stocco') ||
+           nameLow.includes('scimitarra') ||
+           nameLow.includes('maglia') ||
+           typeLow.includes('munizion') ||
+           typeLow.includes('faretr') ||
+           typeLow.includes('ammunition') ||
+           typeLow.includes('quiver') ||
+           nameLow.includes('frecci') ||
+           nameLow.includes('quadrell') ||
+           nameLow.includes('proiettil') ||
+           nameLow.includes('cerbottana') ||
+           nameLow.includes('dardo') ||
+           nameLow.includes('dardi') ||
+           nameLow.includes('faretr') ||
+           nameLow.includes('custodia per quadrell') ||
+           nameLow.includes('arrow') ||
+           nameLow.includes('bolt') ||
+           nameLow.includes('quiver');
+};
+
+const classifyEquipmentCategory = (item: any): 'armory' | 'magic' => {
+    return isSiegeEquipmentItem(item) || isWeaponOrArmorItem(item) ? 'armory' : 'magic';
+};
+
 const magicItemSchema = z.object({
   id: z.string().optional(),
   name: z.string().min(1, "Il nome è obbligatorio."),
@@ -118,11 +173,10 @@ const TechTypeSelector = ({ value, onChange }: { value?: TechType, onChange: (va
     );
 };
 
-export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { item?: Partial<MagicItem>, campaignId: string, trigger: React.ReactNode, onSave: (data: MagicItemFormData & { campaignId: string }) => Promise<any> | void }) {
+export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, onSave, onLocalSaved }: { item?: Partial<MagicItem>, campaignId: string, sectionMode?: 'armory' | 'magic' | 'all', trigger: React.ReactNode, onSave: (data: MagicItemFormData & { campaignId: string; target?: string }) => Promise<any> | void, onLocalSaved?: (saved: MagicItem) => void }) {
     const [isOpen, setIsOpen] = useState(false);
     const [isUploading, setIsUploading] = useState(false);
     const [isCompletingAi, setIsCompletingAi] = useState(false);
-    const [alsoSaveToSystem, setAlsoSaveToSystem] = useState(false);
     const formId = useId();
     const { toast } = useToast();
 
@@ -132,7 +186,7 @@ export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { ite
             id: item?.id,
             name: item?.name ?? '',
             type: item?.type ?? '',
-            rarity: item?.rarity ?? '',
+            rarity: item?.rarity ?? 'Comune',
             attunement: item?.attunement ?? 'No',
             description: item?.description ?? '',
             cost: item?.cost ?? '',
@@ -146,12 +200,11 @@ export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { ite
 
     useEffect(() => {
         if(isOpen) {
-            setAlsoSaveToSystem(false);
             form.reset({
                 id: item?.id,
                 name: item?.name ?? '',
                 type: item?.type ?? '',
-                rarity: item?.rarity ?? '',
+                rarity: item?.rarity ?? 'Comune',
                 attunement: item?.attunement ?? 'No',
                 description: item?.description ?? '',
                 cost: item?.cost ?? '',
@@ -236,24 +289,15 @@ export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { ite
     };
 
     const handleSubmit = async (values: MagicItemFormData) => {
-        if (alsoSaveToSystem) {
-            const { id: _ignoredId, ...systemValues } = values;
-            const sysRes = await actions.saveMagicItem({
-                ...systemValues,
-                attunement: values.attunement ?? 'No',
-                target: 'system',
-                campaignId: 'system',
-            });
-            if (sysRes && sysRes.success === false) {
-                toast({
-                    variant: 'destructive',
-                    title: 'Errore salvataggio Sistema',
-                    description: sysRes.error || 'Impossibile salvare nel sistema globale.',
-                });
-                return;
-            }
-        }
-        const res: any = await onSave({ ...values, attunement: values.attunement ?? 'No', campaignId });
+        const isEditingExistingCampaignItem = Boolean(values.id && item?.campaignId && item.campaignId !== 'system');
+        const resolvedCampaignId = isEditingExistingCampaignItem ? item!.campaignId! : 'system';
+        const savePayload: MagicItemFormData & { campaignId: string; target?: string } = {
+            ...values,
+            attunement: values.attunement ?? 'No',
+            campaignId: resolvedCampaignId,
+            ...(isEditingExistingCampaignItem ? {} : { target: 'system' }),
+        };
+        const res: any = await onSave(savePayload);
         if (res && res.success === false) {
             toast({
                 variant: 'destructive',
@@ -262,12 +306,26 @@ export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { ite
             });
             return;
         }
+        const savedId = res?.data?.id || values.id;
+        onLocalSaved?.({
+            ...values,
+            id: savedId,
+            attunement: values.attunement ?? 'No',
+            campaignId: resolvedCampaignId,
+            source: 'created',
+        } as MagicItem);
         if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+            window.dispatchEvent(new CustomEvent('dnd-data-updated', { detail: { full: true } }));
         }
+        const destCategory = classifyEquipmentCategory(values);
+        const destLabel = destCategory === 'armory' ? 'Armeria' : 'Oggetti';
+        const movedNotice =
+            sectionMode && sectionMode !== 'all' && sectionMode !== destCategory
+                ? ` Lo trovi nella sezione ${destLabel}.`
+                : ` Disponibile in ${destLabel} e nella scheda.`;
         toast({
-            title: 'Oggetto salvato!',
-            description: `${values.name} aggiornato nel database e disponibile nella scheda.`,
+            title: 'Salvato nel database!',
+            description: `"${values.name}" è stato salvato nel database unico.${movedNotice}`,
         });
         setIsOpen(false);
     };
@@ -371,12 +429,6 @@ export function MagicItemFormDialog({ item, campaignId, trigger, onSave }: { ite
 
                             <FormField control={form.control} name="attunement" render={({ field }) => (<FormItem><FormLabel>Sintonia</FormLabel><FormControl><Input placeholder="es. Sì, No, Sì (da un mago)..." {...field} value={field.value ?? ''} /></FormControl><FormMessage /></FormItem>)} />
                             <FormField control={form.control} name="description" render={({ field }) => (<FormItem><FormLabel>Descrizione</FormLabel><FormControl><Textarea className="min-h-[120px]" {...field} /></FormControl><FormMessage /></FormItem>)} />
-                            <div className="flex items-center space-x-2 pt-1">
-                                <Switch id={`${formId}-sys`} checked={alsoSaveToSystem} onCheckedChange={setAlsoSaveToSystem} />
-                                <Label htmlFor={`${formId}-sys`} className="text-xs text-muted-foreground cursor-pointer">
-                                    Salva anche nel Sistema globale (disponibile in tutte le campagne)
-                                </Label>
-                            </div>
                         </form>
                     </Form>
                 </div>
@@ -393,10 +445,12 @@ function AiEquipmentGeneratorDialog({
     campaignId,
     sectionMode,
     onSaveItem,
+    onLocalSaved,
 }: {
     campaignId: string;
     sectionMode: 'armory' | 'magic' | 'all';
-    onSaveItem: (data: Partial<MagicItem> & { campaignId: string }) => Promise<any> | void;
+    onSaveItem: (data: Partial<MagicItem> & { campaignId: string; target?: string }) => Promise<any> | void;
+    onLocalSaved?: (saved: MagicItem) => void;
 }) {
     const [isOpen, setIsOpen] = useState(false);
     const [prompt, setPrompt] = useState('');
@@ -405,7 +459,6 @@ function AiEquipmentGeneratorDialog({
     );
     const [isGenerating, setIsGenerating] = useState(false);
     const [generatedPreview, setGeneratedPreview] = useState<Partial<MagicItem> | null>(null);
-    const [saveToSystemToo, setSaveToSystemToo] = useState(false);
     const { toast } = useToast();
 
     useEffect(() => {
@@ -440,26 +493,10 @@ function AiEquipmentGeneratorDialog({
 
     const handleConfirmSave = async () => {
         if (!generatedPreview?.name) return;
-        if (saveToSystemToo) {
-            const { id: _ignoredId, ...sysPreview } = generatedPreview;
-            const sysRes = await actions.saveMagicItem({
-                ...sysPreview,
-                target: 'system',
-                campaignId: 'system',
-                source: 'created',
-            });
-            if (sysRes && sysRes.success === false) {
-                toast({
-                    variant: 'destructive',
-                    title: 'Errore salvataggio Sistema',
-                    description: sysRes.error || 'Impossibile salvare nel sistema globale.',
-                });
-                return;
-            }
-        }
         const res: any = await onSaveItem({
             ...generatedPreview,
-            campaignId,
+            campaignId: 'system',
+            target: 'system',
             source: 'created',
         });
         if (res && res.success === false) {
@@ -470,12 +507,24 @@ function AiEquipmentGeneratorDialog({
             });
             return;
         }
+        onLocalSaved?.({
+            ...generatedPreview,
+            id: res?.data?.id || generatedPreview.id,
+            campaignId: 'system',
+            source: 'created',
+        } as MagicItem);
         if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+            window.dispatchEvent(new CustomEvent('dnd-data-updated', { detail: { full: true } }));
         }
+        const destCategory = classifyEquipmentCategory(generatedPreview);
+        const destLabel = destCategory === 'armory' ? 'Armeria' : 'Oggetti';
+        const movedNotice =
+            sectionMode !== 'all' && sectionMode !== destCategory
+                ? ` Lo trovi nella sezione ${destLabel}.`
+                : ` Disponibile in ${destLabel}.`;
         toast({
             title: 'Equipaggiamento creato!',
-            description: `${generatedPreview.name} aggiunto al database.`,
+            description: `"${generatedPreview.name}" aggiunto al database unico.${movedNotice}`,
         });
         setGeneratedPreview(null);
         setPrompt('');
@@ -598,12 +647,6 @@ function AiEquipmentGeneratorDialog({
                                     {generatedPreview.description}
                                 </p>
                             )}
-                            <div className="flex items-center space-x-2 pt-1 border-t border-border/50">
-                                <Switch id="ai-gen-sys" checked={saveToSystemToo} onCheckedChange={setSaveToSystemToo} />
-                                <Label htmlFor="ai-gen-sys" className="text-[11px] text-muted-foreground cursor-pointer">
-                                    Salva anche nel Sistema globale
-                                </Label>
-                            </div>
                         </div>
                     )}
                 </div>
@@ -659,7 +702,7 @@ const TechBadge = ({ value, type }: { value?: string | null, type?: TechType }) 
     );
 };
 
-export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems = [], campaignId, possessedItems, onSaveItem, onDeleteItem, onTogglePossession, mode = 'all' }: { armor: Armor[], weapons: Weapon[], magicArmor: MagicItem[], magicWeapons: MagicItem[], allItems?: MagicItem[], campaignId: string, possessedItems: string[], onSaveItem: (item: Partial<MagicItem> & { campaignId: string }) => Promise<any> | void, onDeleteItem: (id: string) => Promise<any> | void, onTogglePossession: (itemName: string) => void, mode?: 'armory' | 'magic' | 'all' }) {
+export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems = [], campaignId, possessedItems, onSaveItem, onDeleteItem, onTogglePossession, mode = 'all' }: { armor: Armor[], weapons: Weapon[], magicArmor: MagicItem[], magicWeapons: MagicItem[], allItems?: MagicItem[], campaignId: string, possessedItems: string[], onSaveItem: (item: Partial<MagicItem> & { campaignId: string; target?: string }) => Promise<any> | void, onDeleteItem: (id: string) => Promise<any> | void, onTogglePossession: (itemName: string) => void, mode?: 'armory' | 'magic' | 'all' }) {
   const { isClientConnected } = useLiveSession();
   const [playerMode, setPlayerMode] = useState<boolean>(() => isPlayerMode());
   const [search, setSearch] = useState('');
@@ -671,8 +714,31 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
   const [isSortMenuOpen, setIsSortMenuOpen] = useState(false);
   const [isRarityMenuOpen, setIsRarityMenuOpen] = useState(false);
   const [isSourceMenuOpen, setIsSourceMenuOpen] = useState(false);
+  const [justSavedItems, setJustSavedItems] = useState<MagicItem[]>([]);
   const canOpenMenusRef = useRef(false);
   const { toast } = useToast();
+
+  const handleLocalSaved = (saved: MagicItem) => {
+    const key = normalizeCompendiumName(saved.name);
+    setJustSavedItems((prev) => [
+      { ...saved, source: 'created' },
+      ...prev.filter((i) => normalizeCompendiumName(i.name) !== key && (!saved.id || i.id !== saved.id)),
+    ]);
+  };
+
+  useEffect(() => {
+    if (justSavedItems.length === 0) return;
+    setJustSavedItems((prev) =>
+      prev.filter((localItem) => {
+        const key = normalizeCompendiumName(localItem.name);
+        return !allItems.some(
+          (dbItem) =>
+            dbItem.source === 'created' &&
+            ((localItem.id && dbItem.id === localItem.id) || normalizeCompendiumName(dbItem.name) === key)
+        );
+      })
+    );
+  }, [allItems, justSavedItems.length]);
 
   useEffect(() => {
     const syncMode = () => setPlayerMode(isPlayerMode());
@@ -702,78 +768,33 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
 
   const filteredAndSortedItems = useMemo(() => {
     const uniqueMap = new Map<string, any>();
-    
-    // Helper to identify siege items
-    const isSiegeItem = (item: any) => {
-      const typeLow = (item.type || '').toLowerCase();
-      const nameLow = (item.name || '').toLowerCase();
-      return typeLow.includes('assedio') ||
-             nameLow.includes('lanciabarili') ||
-             nameLow.includes('manganella') ||
-             nameLow.includes('trabucco') ||
-             nameLow.includes('torre d\'assedio');
-    };
-
-    const isWeaponOrArmor = (item: any) => {
-      const typeLow = (item.type || '').toLowerCase();
-      const nameLow = (item.name || '').toLowerCase();
-      return typeLow.includes('arma') || 
-             typeLow.includes('armatura') || 
-             typeLow.includes('scudo') || 
-             typeLow.includes('sword') || 
-             typeLow.includes('armor') || 
-             typeLow.includes('shield') ||
-             typeLow.includes('weapon') ||
-             nameLow.includes('spada') ||
-             nameLow.includes('ascia') ||
-             nameLow.includes('arco') ||
-             nameLow.includes('balestra') ||
-             nameLow.includes('martello') ||
-             nameLow.includes('pugnale') ||
-             nameLow.includes('lancia') ||
-             nameLow.includes('giaco') ||
-             nameLow.includes('usbergo') ||
-             nameLow.includes('piastre') ||
-             nameLow.includes('cuoio') ||
-             nameLow.includes('stocco') ||
-             nameLow.includes('scimitarra') ||
-             nameLow.includes('maglia') ||
-             typeLow.includes('munizion') ||
-             typeLow.includes('faretr') ||
-             typeLow.includes('ammunition') ||
-             typeLow.includes('quiver') ||
-             nameLow.includes('frecci') ||
-             nameLow.includes('quadrell') ||
-             nameLow.includes('proiettil') ||
-             nameLow.includes('cerbottana') ||
-             nameLow.includes('dardo') ||
-             nameLow.includes('dardi') ||
-             nameLow.includes('faretr') ||
-             nameLow.includes('custodia per quadrell') ||
-             nameLow.includes('arrow') ||
-             nameLow.includes('bolt') ||
-             nameLow.includes('quiver');
-    };
 
     const allCandidates = [
       ...armor.map(a => ({ ...a, itemCategory: 'armory' })),
       ...weapons.map(w => ({ ...w, itemCategory: 'armory' })),
       ...magicArmor.map(ma => ({ ...ma, itemCategory: 'armory' })),
       ...magicWeapons.map(mw => ({ ...mw, itemCategory: 'armory' })),
-      ...allItems.map(i => {
-        const isSiege = isSiegeItem(i);
-        const isGear = isWeaponOrArmor(i);
-        return { 
-          ...i, 
-          itemCategory: isSiege || isGear ? 'armory' : 'magic' 
-        };
-      })
+      ...allItems.map(i => ({
+        ...i,
+        itemCategory: classifyEquipmentCategory(i),
+      })),
+      ...justSavedItems.map(i => ({
+        ...i,
+        source: 'created' as const,
+        _isLocalFresh: true,
+        itemCategory: classifyEquipmentCategory(i),
+      })),
     ];
 
     allCandidates.forEach(item => {
-      const key = item.name.toLowerCase().trim();
+      if (!item?.name) return;
+      const key = normalizeCompendiumName(item.name);
       const existing = uniqueMap.get(key);
-      if (!existing || ((item as any).source === 'created' && existing.source !== 'created')) {
+      if (
+        !existing ||
+        (item as any)._isLocalFresh ||
+        ((item as any).source === 'created' && existing.source !== 'created')
+      ) {
         uniqueMap.set(key, item);
       }
     });
@@ -827,7 +848,7 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
     });
 
     return items;
-  }, [search, armor, weapons, magicArmor, magicWeapons, allItems, sortBy, showPossessed, selectedRarities, possessedItems, sourceFilter, mode]);
+  }, [search, armor, weapons, magicArmor, magicWeapons, allItems, justSavedItems, sortBy, showPossessed, selectedRarities, possessedItems, sourceFilter, mode]);
 
   const filterControls = (
      <div className="space-y-4">
@@ -843,12 +864,21 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
                 campaignId={campaignId}
                 sectionMode={mode}
                 onSaveItem={onSaveItem}
+                onLocalSaved={handleLocalSaved}
               />
             )}
             <MagicItemFormDialog
                 campaignId={campaignId}
+                sectionMode={mode}
                 onSave={onSaveItem}
-                item={{ type: 'Personalizzato', techType: 'defense' }}
+                onLocalSaved={handleLocalSaved}
+                item={
+                  mode === 'armory'
+                    ? { type: 'Arma', rarity: 'Comune', techType: 'damage' }
+                    : mode === 'magic'
+                      ? { type: 'Oggetto meraviglioso', rarity: 'Comune', techType: 'none' }
+                      : { type: 'Personalizzato', rarity: 'Comune', techType: 'damage' }
+                }
                 trigger={<Button size="icon" className="shrink-0" title="Aggiungi oggetto manuale"><Plus className="h-4 w-4" /></Button>}
             />
         </div>
@@ -1071,7 +1101,9 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
                               : item as MagicItem // It's already a MagicItem or Siege
                             }
                             campaignId={campaignId}
+                            sectionMode={mode}
                             onSave={onSaveItem}
+                            onLocalSaved={handleLocalSaved}
                             trigger={<Button variant="ghost" size="icon" className="h-8 w-8"><Pencil className="h-4 w-4" /><span className="sr-only">Modifica</span></Button>}
                         />
                         {!playerMode && !isClientConnected && (
@@ -1168,7 +1200,10 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
                                       <AlertDialogHeader><AlertDialogTitle>Sei sicuro?</AlertDialogTitle><AlertDialogDescription>Questa azione è irreversibile.</AlertDialogDescription></AlertDialogHeader>
                                       <AlertDialogFooter>
                                           <AlertDialogCancel>Annulla</AlertDialogCancel>
-                                          <AlertDialogAction onClick={() => onDeleteItem(item.id!)}>Elimina</AlertDialogAction>
+                                          <AlertDialogAction onClick={() => {
+                                            setJustSavedItems((prev) => prev.filter((j) => j.id !== item.id));
+                                            onDeleteItem(item.id!);
+                                          }}>Elimina</AlertDialogAction>
                                       </AlertDialogFooter>
                                   </AlertDialogContent>
                               </AlertDialog>

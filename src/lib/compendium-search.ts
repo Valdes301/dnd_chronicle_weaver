@@ -443,15 +443,27 @@ export function computeWeaponEntryForSheet(
 
 export function isQuiverItem(item: any): boolean {
   if (!item) return false;
-  const name = String(item.name || '').toLowerCase();
-  const type = String(item.type || '').toLowerCase();
+  const name = String(item.name || '').trim().toLowerCase();
+  const type = String(item.type || '').trim().toLowerCase();
+  const explicitQuiverType =
+    type.includes('faretr') ||
+    type.includes('quiver') ||
+    type.includes('custodia per quadrell') ||
+    type.includes('bolt case');
+  if (explicitQuiverType) return true;
+
+  // Esclude pile di munizioni il cui nome cita la faretra tra parentesi (es. "Frecce (faretra)")
+  const isAmmoStackName = /^(frecc|quadrell|proiettil|dardo|dardi|agh[io]\b|biglie|sfere|arrow|bolt|bullet|sling bullet|blowgun needle)/i.test(name);
+  if (isAmmoStackName) return false;
+
+  // Esclude tipi esplicitamente munizioni
+  if (type.includes('munizion') || type.includes('ammunition')) return false;
+
   return (
     name.includes('faretr') ||
     name.includes('quiver') ||
     name.includes('custodia per quadrell') ||
-    name.includes('bolt case') ||
-    type.includes('faretr') ||
-    type.includes('quiver')
+    name.includes('bolt case')
   );
 }
 

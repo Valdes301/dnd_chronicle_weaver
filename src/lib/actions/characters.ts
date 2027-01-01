@@ -257,9 +257,10 @@ export async function saveCharacterBackpackItem(item: any) {
         const id = item.id || randomUUID();
         const now = new Date().toISOString();
         const normalizedQty = Number.isFinite(Number(item.quantity)) ? Math.max(0, Number(item.quantity)) : 1;
+        const storageLocation = String(item.storageLocation || '').trim() || 'zaino';
         db.prepare(`
-            INSERT INTO CharacterBackpackItem (id, campaignId, characterId, name, category, rarity, quantity, charges, cost, damage, properties, weight, mastery, description, imageUrl, isEquipped, slot, source, createdAt)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO CharacterBackpackItem (id, campaignId, characterId, name, category, rarity, quantity, charges, cost, damage, properties, weight, mastery, description, imageUrl, isEquipped, slot, storageLocation, source, createdAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 category = excluded.category,
@@ -274,7 +275,8 @@ export async function saveCharacterBackpackItem(item: any) {
                 description = excluded.description,
                 imageUrl = excluded.imageUrl,
                 isEquipped = excluded.isEquipped,
-                slot = excluded.slot
+                slot = excluded.slot,
+                storageLocation = excluded.storageLocation
         `).run(
             id,
             item.campaignId,
@@ -293,6 +295,7 @@ export async function saveCharacterBackpackItem(item: any) {
             item.imageUrl || null,
             item.isEquipped ? 1 : 0,
             item.slot || null,
+            storageLocation,
             item.source || 'player_added',
             item.createdAt || now
         );
@@ -317,9 +320,10 @@ export async function sendItemToCharacterBackpack(campaignId: string, characterI
         const id = randomUUID();
         const now = new Date().toISOString();
         const normalizedQty = Number.isFinite(Number(item.quantity)) ? Math.max(1, Number(item.quantity)) : 1;
+        const storageLocation = String(item.storageLocation || '').trim() || 'zaino';
         db.prepare(`
-            INSERT INTO CharacterBackpackItem (id, campaignId, characterId, name, category, rarity, quantity, charges, cost, damage, properties, weight, mastery, description, imageUrl, isEquipped, slot, source, createdAt)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'master_sent', ?)
+            INSERT INTO CharacterBackpackItem (id, campaignId, characterId, name, category, rarity, quantity, charges, cost, damage, properties, weight, mastery, description, imageUrl, isEquipped, slot, storageLocation, source, createdAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'master_sent', ?)
         `).run(
             id,
             campaignId,
@@ -338,6 +342,7 @@ export async function sendItemToCharacterBackpack(campaignId: string, characterI
             item.imageUrl || null,
             0,
             null,
+            storageLocation,
             now
         );
         return actionResponse({ success: true, id });
@@ -358,6 +363,7 @@ type StarterKitItem = {
     weight?: string | null;
     mastery?: string | null;
     description?: string | null;
+    storageLocation?: string | null;
 };
 
 export async function applyStarterKitToCharacter(
@@ -373,7 +379,7 @@ export async function applyStarterKitToCharacter(
             { name: 'Torcia', category: 'consumable', quantity: 5, weight: '0,5 kg', description: 'Emana luce viva per 1 ora.' },
             { name: 'Corda di canapa (15m)', category: 'gear', quantity: 1, weight: '5 kg', description: 'Corda robusta per scalate o legature.' },
             { name: 'Razioni da viaggio (1 giorno)', category: 'consumable', quantity: 7, weight: '1 kg', description: 'Cibo conservato per i viaggi.' },
-            { name: 'Frecce (faretra)', category: 'gear', quantity: 20, weight: '0,05 kg', description: 'Faretra con frecce da caccia e combattimento.' },
+            { name: 'Frecce', category: 'gear', quantity: 20, weight: '0,05 kg', description: 'Scorta di frecce da caccia e combattimento.' },
         ];
         const starterItems: StarterKitItem[] = Array.isArray(customItems) && customItems.length > 0
             ? customItems.filter((it) => it && String(it.name || '').trim())
@@ -385,8 +391,8 @@ export async function applyStarterKitToCharacter(
 
         db.transaction(() => {
             const stmt = db.prepare(`
-                INSERT INTO CharacterBackpackItem (id, campaignId, characterId, name, category, rarity, quantity, charges, cost, damage, properties, weight, mastery, description, imageUrl, isEquipped, slot, source, createdAt)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 'starter_kit', ?)
+                INSERT INTO CharacterBackpackItem (id, campaignId, characterId, name, category, rarity, quantity, charges, cost, damage, properties, weight, mastery, description, imageUrl, isEquipped, slot, storageLocation, source, createdAt)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, 'starter_kit', ?)
             `);
             for (const item of starterItems) {
                 stmt.run(
@@ -405,6 +411,7 @@ export async function applyStarterKitToCharacter(
                     item.mastery || null,
                     item.description || null,
                     null,
+                    String(item.storageLocation || '').trim() || 'zaino',
                     now
                 );
             }

@@ -31,6 +31,8 @@ import {
   Lock,
   X,
   Check,
+  Archive,
+  MapPin,
 } from 'lucide-react';
 import type { Armor, CharacterBackpackItem, MagicItem, PlayerCharacter, Weapon } from '@/lib/types';
 import * as actions from '@/lib/platform/client-actions';
@@ -39,6 +41,15 @@ import { useLiveSession } from '@/lib/live-sync/live-session-context';
 import { pcMatchesPolicy } from '@/lib/live-sync/payload-filter';
 import { isPlayerMode, isViewBlockedInPlayerMode } from '@/lib/pin-storage';
 import { cn } from '@/lib/utils';
+import {
+  DEFAULT_STORAGE_LOCATION,
+  STORAGE_LOCATION_PRESETS,
+  getStorageLocationKey,
+  getStorageLocationLabel,
+  getUniqueStorageLocations,
+  isCarriedLocation,
+  normalizeStorageLocation,
+} from '@/lib/inventory-storage';
 import {
   WEAPON_MASTERY_OPTIONS,
   formatWeightKg,
@@ -72,13 +83,13 @@ const DEFAULT_STARTER_KIT_DRAFT: Omit<StarterKitDraftRow, 'tempId'>[] = [
   },
   {
     selected: true,
-    name: 'Frecce (faretra)',
+    name: 'Frecce',
     category: 'gear',
     quantity: 20,
     damage: '',
     charges: '',
     weight: '0,05 kg',
-    description: 'Faretra standard da 20 frecce',
+    description: 'Scorta di frecce da caccia e combattimento',
   },
   {
     selected: true,
@@ -354,6 +365,10 @@ export function ZainoView({
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [locationFilter, setLocationFilter] = useState<string>('all');
+  const [customLocations, setCustomLocations] = useState<string[]>([]);
+  const [isAddingContainer, setIsAddingContainer] = useState(false);
+  const [newContainerName, setNewContainerName] = useState('');
   const [avatarLoadError, setAvatarLoadError] = useState(false);
 
   // Add / Edit item dialog state
@@ -361,6 +376,8 @@ export function ZainoView({
   const [editingItem, setEditingItem] = useState<CharacterBackpackItem | null>(null);
   const [newItemName, setNewItemName] = useState('');
   const [newItemCategory, setNewItemCategory] = useState<'weapon' | 'armor' | 'consumable' | 'magic' | 'gear'>('gear');
+  const [newItemLocation, setNewItemLocation] = useState<string>(DEFAULT_STORAGE_LOCATION);
+  const [newItemCustomLocation, setNewItemCustomLocation] = useState<string>('');
   const [newItemQty, setNewItemQty] = useState(1);
   const [newItemDamage, setNewItemDamage] = useState('');
   const [newItemCharges, setNewItemCharges] = useState('');
@@ -374,6 +391,39 @@ export function ZainoView({
   const [catalogScope, setCatalogScope] = useState<'all' | 'armory' | 'objects'>('all');
   const [selectedCatalogName, setSelectedCatalogName] = useState<string | null>(null);
   const [isSavingItem, setIsSavingItem] = useState(false);
+
+  useEffect(() => {
+    if (!activePc?.id || typeof window === 'undefined') {
+      setCustomLocations([]);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(`dnd_custom_containers_${activePc.id}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setCustomLocations(Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string' && x.trim()) : []);
+    } catch {
+      setCustomLocations([]);
+    }
+  }, [activePc?.id]);
+
+  const registerCustomLocation = useCallback(
+    (rawName: string) => {
+      const norm = normalizeStorageLocation(rawName);
+      if (isCarriedLocation(norm) || STORAGE_LOCATION_PRESETS.some((p) => p.id === norm)) return norm;
+      setCustomLocations((prev) => {
+        if (prev.some((p) => p.toLowerCase() === norm.toLowerCase())) return prev;
+        const next = [...prev, norm];
+        if (activePc?.id && typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(`dnd_custom_containers_${activePc.id}`, JSON.stringify(next));
+          } catch {}
+        }
+        return next;
+      });
+      return norm;
+    },
+    [activePc?.id]
+  );
 
   useEffect(() => {
     setAvatarLoadError(false);
@@ -436,6 +486,8 @@ export function ZainoView({
     setEditingItem(null);
     setNewItemName('');
     setNewItemCategory('gear');
+    setNewItemLocation(locationFilter !== 'all' ? locationFilter : DEFAULT_STORAGE_LOCATION);
+    setNewItemCustomLocation('');
     setNewItemQty(1);
     setNewItemDamage('');
     setNewItemCharges('');
@@ -462,6 +514,8 @@ export function ZainoView({
         ? item.category
         : 'gear'
     );
+    setNewItemLocation(normalizeStorageLocation(item.storageLocation));
+    setNewItemCustomLocation('');
     setNewItemQty(item.quantity ?? 1);
     setNewItemDamage(item.damage || '');
     setNewItemCharges(item.charges != null ? String(item.charges) : '');
@@ -494,6 +548,10 @@ export function ZainoView({
     if (!newItemName.trim() || !activePc) return;
     setIsSavingItem(true);
     try {
+      const resolvedLocation =
+        newItemLocation === '__custom__'
+          ? registerCustomLocation(newItemCustomLocation.trim() || DEFAULT_STORAGE_LOCATION)
+          : normalizeStorageLocation(newItemLocation);
       const payload = {
         ...(editingItem || {}),
         id: editingItem?.id,
@@ -501,6 +559,7 @@ export function ZainoView({
         characterId: activePc.id,
         name: newItemName.trim(),
         category: newItemCategory,
+        storageLocation: resolvedLocation,
         quantity: Math.max(0, Number(newItemQty) || 0),
         damage: newItemDamage.trim() || null,
         charges: newItemCharges.trim() || null,
@@ -518,7 +577,8 @@ export function ZainoView({
         : await actions.saveCharacterBackpackItem(payload);
 
       if (res.success) {
-        toast({ title: editingItem ? 'Oggetto aggiornato!' : 'Oggetto aggiunto allo zaino!' });
+        const destLabel = getStorageLocationLabel(resolvedLocation, true);
+        toast({ title: editingItem ? 'Oggetto aggiornato!' : `Oggetto salvato in ${destLabel}!` });
         setIsAddItemOpen(false);
         setEditingItem(null);
         window.dispatchEvent(new CustomEvent('dnd-data-updated'));
@@ -589,6 +649,38 @@ export function ZainoView({
     }
   };
 
+  const handleMoveItem = async (item: CharacterBackpackItem, nextLocationRaw: string) => {
+    const nextLocation = normalizeStorageLocation(nextLocationRaw);
+    if (getStorageLocationKey(item.storageLocation) === getStorageLocationKey(nextLocation)) return;
+    registerCustomLocation(nextLocation);
+    setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, storageLocation: nextLocation } : i)));
+    try {
+      const payload = { ...item, storageLocation: nextLocation };
+      const res = isClientConnected
+        ? await upsertBackpackItemToMaster(payload)
+        : await actions.saveCharacterBackpackItem(payload);
+      if (res.success) {
+        toast({
+          title: 'Oggetto spostato',
+          description: `"${item.name}" ora si trova in: ${getStorageLocationLabel(nextLocation, true)}.`,
+        });
+        window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+      }
+    } catch (e) {
+      console.error('Errore spostamento oggetto:', e);
+    }
+  };
+
+  const handleCreateContainer = () => {
+    const trimmed = newContainerName.trim();
+    if (!trimmed) return;
+    const savedLoc = registerCustomLocation(trimmed);
+    setLocationFilter(savedLoc);
+    setNewContainerName('');
+    setIsAddingContainer(false);
+    toast({ title: `Contenitore "${getStorageLocationLabel(savedLoc, true)}" pronto!` });
+  };
+
   const openStarterKitBuilder = () => {
     setKitRows(
       DEFAULT_STARTER_KIT_DRAFT.map((row, idx) => ({
@@ -634,29 +726,56 @@ export function ZainoView({
     }
   };
 
+  const activeLocations = useMemo(
+    () => getUniqueStorageLocations(items, customLocations, false),
+    [items, customLocations]
+  );
+
+  const allAssignableLocations = useMemo(
+    () => getUniqueStorageLocations(items, customLocations, true),
+    [items, customLocations]
+  );
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const filterKey = locationFilter === 'all' ? 'all' : getStorageLocationKey(locationFilter);
     return items.filter((item) => {
+      if (filterKey !== 'all' && getStorageLocationKey(item.storageLocation) !== filterKey) return false;
       if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
       if (q) {
         const matches =
           item.name.toLowerCase().includes(q) ||
           (item.description || '').toLowerCase().includes(q) ||
-          (item.damage || '').toLowerCase().includes(q);
+          (item.damage || '').toLowerCase().includes(q) ||
+          getStorageLocationLabel(item.storageLocation).toLowerCase().includes(q);
         if (!matches) return false;
       }
       return true;
     });
-  }, [items, categoryFilter, searchQuery]);
+  }, [items, locationFilter, categoryFilter, searchQuery]);
 
-  const totalBackpackWeightKg = useMemo(() => {
+  const { carriedWeightKg, storedWeightKg, selectedLocationWeightKg } = useMemo(() => {
     const catalog = { allWeapons: weapons, allArmor: armor, magicWeapons, magicArmor, allItems };
-    return items.reduce((acc, item) => {
+    let carried = 0;
+    let stored = 0;
+    let selectedLoc = 0;
+    const filterKey = locationFilter === 'all' ? 'all' : getStorageLocationKey(locationFilter);
+    for (const item of items) {
       const qty = Math.max(0, Number(item.quantity ?? 1));
       const unitKg = resolveItemWeightKg(item.name, item.weight, catalog);
-      return acc + unitKg * qty;
-    }, 0);
-  }, [items, weapons, armor, magicWeapons, magicArmor, allItems]);
+      const w = unitKg * qty;
+      if (isCarriedLocation(item.storageLocation)) carried += w;
+      else stored += w;
+      if (filterKey !== 'all' && getStorageLocationKey(item.storageLocation) === filterKey) {
+        selectedLoc += w;
+      }
+    }
+    return {
+      carriedWeightKg: carried,
+      storedWeightKg: stored,
+      selectedLocationWeightKg: selectedLoc,
+    };
+  }, [items, locationFilter, weapons, armor, magicWeapons, magicArmor, allItems]);
 
   const isMaster = !playerMode && !isClientConnected;
   const canSearchArmory = isMaster || armoryAllowed;
@@ -830,21 +949,117 @@ export function ZainoView({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2.5 flex-wrap w-full md:w-auto justify-end">
+                <div className="flex items-center gap-2 flex-wrap w-full md:w-auto justify-end">
                   <Badge variant="outline" className="h-8 px-2.5 font-mono text-xs gap-1.5 border-amber-500/40 bg-amber-950/20 text-amber-200 shrink-0">
                     <Scale className="h-3.5 w-3.5 text-amber-400" />
-                    Peso Zaino: {formatWeightKg(totalBackpackWeightKg)}
+                    Peso Addosso (Zaino): {formatWeightKg(carriedWeightKg)}
                   </Badge>
+                  {storedWeightKg > 0 && (
+                    <Badge variant="outline" className="h-8 px-2.5 font-mono text-xs gap-1.5 border-sky-500/35 bg-sky-950/20 text-sky-200 shrink-0">
+                      <Archive className="h-3.5 w-3.5 text-sky-400" />
+                      {locationFilter !== 'all' && !isCarriedLocation(locationFilter)
+                        ? `${getStorageLocationLabel(locationFilter, true)}: ${formatWeightKg(selectedLocationWeightKg)}`
+                        : `Depositato: ${formatWeightKg(storedWeightKg)}`}
+                    </Badge>
+                  )}
                   <div className="relative w-full md:w-64">
                     <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
                     <Input
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Cerca nello zaino..."
+                      placeholder="Cerca nell'inventario..."
                       className="pl-8 h-8 text-xs"
                     />
                   </div>
                 </div>
+              </div>
+
+              {/* Posizioni / Contenitori (Zaino, Casse, Bastione, Gilda, Personalizzati) */}
+              <div className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                    <MapPin className="h-3.5 w-3.5 text-amber-400" />
+                    Posizione / Contenitori
+                  </span>
+                  {!isAddingContainer ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setIsAddingContainer(true)}
+                      className="h-6 px-2 text-[10px] font-semibold gap-1 text-amber-300 hover:bg-amber-500/10"
+                    >
+                      <Plus className="h-3 w-3" /> Nuovo Contenitore
+                    </Button>
+                  ) : (
+                    <div className="flex items-center gap-1.5 w-full sm:w-auto">
+                      <Input
+                        value={newContainerName}
+                        onChange={(e) => setNewContainerName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleCreateContainer();
+                          }
+                        }}
+                        placeholder="es. Cassa in Taverna, Baule Nave..."
+                        className="h-7 text-xs flex-1 sm:w-52"
+                        autoFocus
+                      />
+                      <Button type="button" size="sm" onClick={handleCreateContainer} className="h-7 px-2.5 text-[11px]">
+                        Crea
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setIsAddingContainer(false);
+                          setNewContainerName('');
+                        }}
+                        className="h-7 w-7 p-0"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={locationFilter === 'all' ? 'default' : 'outline'}
+                    onClick={() => setLocationFilter('all')}
+                    className="h-7 px-2.5 text-[11px] font-semibold gap-1"
+                  >
+                    Tutti ({items.length})
+                  </Button>
+                  {activeLocations.map((loc) => {
+                    const locKey = getStorageLocationKey(loc);
+                    const count = items.filter((it) => getStorageLocationKey(it.storageLocation) === locKey).length;
+                    const carried = isCarriedLocation(loc);
+                    const isActive = locationFilter !== 'all' && getStorageLocationKey(locationFilter) === locKey;
+                    return (
+                      <Button
+                        key={locKey}
+                        type="button"
+                        size="sm"
+                        variant={isActive ? 'default' : 'outline'}
+                        onClick={() => setLocationFilter(loc)}
+                        className={cn(
+                          'h-7 px-2.5 text-[11px] font-semibold gap-1',
+                          !isActive && !carried && 'border-sky-500/35 text-sky-200 hover:bg-sky-950/30'
+                        )}
+                      >
+                        {carried ? <Package className="h-3 w-3" /> : <Archive className="h-3 w-3" />}
+                        {getStorageLocationLabel(loc, true)} ({count})
+                      </Button>
+                    );
+                  })}
+                </div>
+                <p className="text-[10px] text-muted-foreground leading-snug">
+                  Solo gli oggetti nello <strong>Zaino</strong> contano nel peso trasportato e attivano le faretre in scheda. Puoi lasciare armi, scorte o tesori in casse, bastioni, gilde o contenitori personalizzati.
+                </p>
               </div>
 
               {/* Filtri Categoria */}
@@ -919,6 +1134,22 @@ export function ZainoView({
                           <h4 className="font-bold text-sm text-foreground leading-tight">{item.name}</h4>
                         </div>
                         <div className="flex flex-wrap gap-1 mt-1.5 items-center">
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              'text-[9px] py-0 px-1.5 gap-1',
+                              isCarriedLocation(item.storageLocation)
+                                ? 'border-amber-500/40 text-amber-300 bg-amber-950/20'
+                                : 'border-sky-500/40 text-sky-300 bg-sky-950/20'
+                            )}
+                          >
+                            {isCarriedLocation(item.storageLocation) ? (
+                              <Package className="h-2.5 w-2.5" />
+                            ) : (
+                              <Archive className="h-2.5 w-2.5" />
+                            )}
+                            {getStorageLocationLabel(item.storageLocation, true)}
+                          </Badge>
                           <Badge variant="outline" className="text-[9px] uppercase py-0 px-1.5">
                             {CATEGORY_LABELS[item.category] || item.category}
                           </Badge>
@@ -1006,7 +1237,26 @@ export function ZainoView({
                           )}
                         </div>
 
-                        <div className="flex items-center shrink-0">
+                        <div className="flex items-center gap-1 shrink-0">
+                          <select
+                            value={normalizeStorageLocation(item.storageLocation)}
+                            onChange={(e) => {
+                              if (e.target.value === '__edit__') {
+                                openEditDialog(item);
+                                return;
+                              }
+                              void handleMoveItem(item, e.target.value);
+                            }}
+                            title="Sposta in un altro contenitore"
+                            className="h-7 max-w-[110px] rounded border border-border/60 bg-background px-1.5 text-[10px] text-foreground truncate"
+                          >
+                            {allAssignableLocations.map((loc) => (
+                              <option key={getStorageLocationKey(loc)} value={loc}>
+                                {getStorageLocationLabel(loc, true)}
+                              </option>
+                            ))}
+                            <option value="__edit__">+ Altro...</option>
+                          </select>
                           <Button
                             type="button"
                             variant="ghost"
@@ -1023,7 +1273,7 @@ export function ZainoView({
                             size="icon"
                             className="h-7 w-7 text-destructive hover:bg-destructive/10"
                             onClick={() => handleDeleteItem(item.id)}
-                            title="Elimina oggetto dallo zaino"
+                            title="Elimina oggetto"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
@@ -1197,9 +1447,43 @@ export function ZainoView({
               <Input
                 value={newItemName}
                 onChange={(e) => setNewItemName(e.target.value)}
-                placeholder="es. Frecce (faretra), Pozione, Pugnale..."
+                placeholder="es. Frecce, Faretra, Pozione, Pugnale..."
                 className="w-full min-w-0"
               />
+            </div>
+            <div className="space-y-1.5 min-w-0">
+              <label className="text-xs font-bold uppercase flex items-center gap-1.5">
+                <MapPin className="h-3.5 w-3.5 text-amber-400" />
+                Posizione / Contenitore
+              </label>
+              <select
+                value={
+                  newItemLocation === '__custom__'
+                    ? '__custom__'
+                    : allAssignableLocations.find((l) => getStorageLocationKey(l) === getStorageLocationKey(newItemLocation)) || '__custom__'
+                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setNewItemLocation(val);
+                  if (val !== '__custom__') setNewItemCustomLocation('');
+                }}
+                className="w-full min-w-0 border rounded-md p-2 text-xs bg-background truncate"
+              >
+                {allAssignableLocations.map((loc) => (
+                  <option key={getStorageLocationKey(loc)} value={loc}>
+                    {getStorageLocationLabel(loc)}
+                  </option>
+                ))}
+                <option value="__custom__">+ Altro contenitore personalizzato...</option>
+              </select>
+              {newItemLocation === '__custom__' && (
+                <Input
+                  value={newItemCustomLocation}
+                  onChange={(e) => setNewItemCustomLocation(e.target.value)}
+                  placeholder="es. Cassa in taverna, Baule della nave, Stanza segreta..."
+                  className="w-full min-w-0 text-xs"
+                />
+              )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
               <div className="space-y-1 min-w-0">

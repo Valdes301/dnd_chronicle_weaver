@@ -4195,6 +4195,7 @@ export async function mobileSaveCharacterBackpackItem(item: any) {
   const normalizedQty = Number.isFinite(Number(item.quantity)) ? Math.max(0, Number(item.quantity)) : 1;
   const idx = db.CharacterBackpackItem.findIndex((b: any) => b.id === id);
   const existing = idx > -1 ? db.CharacterBackpackItem[idx] : null;
+  const storageLocation = String(item.storageLocation ?? existing?.storageLocation ?? '').trim() || 'zaino';
   const row: CharacterBackpackItem = {
     id,
     campaignId: item.campaignId || existing?.campaignId || '',
@@ -4213,6 +4214,7 @@ export async function mobileSaveCharacterBackpackItem(item: any) {
     imageUrl: item.imageUrl || null,
     isEquipped: item.isEquipped ? 1 : 0,
     slot: item.slot || null,
+    storageLocation,
     source: existing?.source || item.source || 'player_added',
     createdAt: existing?.createdAt || item.createdAt || now,
   };
@@ -4235,6 +4237,7 @@ export async function mobileSendItemToCharacterBackpack(campaignId: string, char
   const id = makeUuid();
   const now = new Date().toISOString();
   const normalizedQty = Number.isFinite(Number(item.quantity)) ? Math.max(1, Number(item.quantity)) : 1;
+  const storageLocation = String(item.storageLocation || '').trim() || 'zaino';
   const row: CharacterBackpackItem = {
     id,
     campaignId,
@@ -4253,6 +4256,7 @@ export async function mobileSendItemToCharacterBackpack(campaignId: string, char
     imageUrl: item.imageUrl || null,
     isEquipped: 0,
     slot: null,
+    storageLocation,
     source: 'master_sent',
     createdAt: now,
   };
@@ -4275,7 +4279,7 @@ export async function mobileApplyStarterKitToCharacter(
     { name: 'Torcia', category: 'consumable', quantity: 5, weight: '0,5 kg', description: 'Emana luce viva per 1 ora.' },
     { name: 'Corda di canapa (15m)', category: 'gear', quantity: 1, weight: '5 kg', description: 'Corda robusta per scalate o legature.' },
     { name: 'Razioni da viaggio (1 giorno)', category: 'consumable', quantity: 7, weight: '1 kg', description: 'Cibo conservato per i viaggi.' },
-    { name: 'Frecce (faretra)', category: 'gear', quantity: 20, weight: '0,05 kg', description: 'Faretra con frecce da caccia e combattimento.' },
+    { name: 'Frecce', category: 'gear', quantity: 20, weight: '0,05 kg', description: 'Scorta di frecce da caccia e combattimento.' },
   ];
   const starterItems = Array.isArray(customItems) && customItems.length > 0
     ? customItems.filter((it) => it && String(it.name || '').trim())
@@ -4304,6 +4308,7 @@ export async function mobileApplyStarterKitToCharacter(
       imageUrl: null,
       isEquipped: 0,
       slot: null,
+      storageLocation: String(item.storageLocation || '').trim() || 'zaino',
       source: 'starter_kit',
       createdAt: now,
     });

@@ -178,6 +178,7 @@ export interface CharacterBackpackItem {
   imageUrl?: string | null;
   isEquipped?: boolean | number;
   slot?: string | null;
+  storageLocation?: string | null;
   source?: string;
   createdAt?: string;
 }

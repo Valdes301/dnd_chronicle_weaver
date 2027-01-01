@@ -4,12 +4,19 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { Loader2, Package, Scale, Search, Swords, X, Zap } from 'lucide-react';
+import { Archive, Loader2, Package, Scale, Search, Swords, X, Zap } from 'lucide-react';
 import type { CharacterBackpackItem } from '@/lib/types';
 import * as actions from '@/lib/platform/client-actions';
 import { useLiveSession } from '@/lib/live-sync/live-session-context';
 import { cn } from '@/lib/utils';
 import { formatWeightKg, getWeaponMasteryInfo, parseWeightKg } from '@/lib/weapon-utils';
+import {
+  DEFAULT_STORAGE_LOCATION,
+  getStorageLocationKey,
+  getStorageLocationLabel,
+  getUniqueStorageLocations,
+  isCarriedLocation,
+} from '@/lib/inventory-storage';
 
 const CATEGORY_LABELS: Record<string, string> = {
   all: 'Tutti',
@@ -39,7 +46,7 @@ export function BackpackPickerModal({
   characterName,
   defaultCategory = 'all',
   title = 'Seleziona dallo Zaino',
-  subtitle = 'Scegli un oggetto dal tuo zaino per inserirlo e collegarlo alla scheda.',
+  subtitle = 'Scegli un oggetto per spostarlo nella scheda (verrà rimosso o scalato dall’inventario di origine).',
   onSelect,
 }: BackpackPickerModalProps) {
   const { isClientConnected, remoteSnapshot } = useLiveSession();
@@ -47,10 +54,12 @@ export function BackpackPickerModal({
   const [isLoading, setIsLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>(defaultCategory);
+  const [locationFilter, setLocationFilter] = useState<string>(DEFAULT_STORAGE_LOCATION);
 
   useEffect(() => {
     if (!isOpen) return;
     setCategoryFilter(defaultCategory || 'all');
+    setLocationFilter(DEFAULT_STORAGE_LOCATION);
     setSearch('');
 
     if (isClientConnected) {
@@ -82,9 +91,16 @@ export function BackpackPickerModal({
     };
   }, [isOpen, characterId, defaultCategory, isClientConnected, remoteSnapshot?.backpackItems]);
 
+  const availableLocations = useMemo(
+    () => getUniqueStorageLocations(items, [], false),
+    [items]
+  );
+
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const locFilterKey = locationFilter === 'all' ? 'all' : getStorageLocationKey(locationFilter);
     return items.filter((item) => {
+      if (locFilterKey !== 'all' && getStorageLocationKey(item.storageLocation) !== locFilterKey) return false;
       if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
       if (q) {
         const hit =
@@ -95,7 +111,7 @@ export function BackpackPickerModal({
       }
       return true;
     });
-  }, [items, categoryFilter, search]);
+  }, [items, locationFilter, categoryFilter, search]);
 
   if (!isOpen) return null;
 
@@ -139,6 +155,46 @@ export function BackpackPickerModal({
               className="pl-8 h-8 text-xs bg-stone-900 border-stone-700 text-stone-100"
             />
           </div>
+          {availableLocations.length > 1 && (
+            <div className="flex flex-wrap gap-1">
+              {availableLocations.map((loc) => {
+                const locKey = getStorageLocationKey(loc);
+                const carried = isCarriedLocation(loc);
+                const active = locationFilter !== 'all' && getStorageLocationKey(locationFilter) === locKey;
+                const count = items.filter((i) => getStorageLocationKey(i.storageLocation) === locKey).length;
+                return (
+                  <button
+                    key={locKey}
+                    type="button"
+                    onClick={() => setLocationFilter(loc)}
+                    className={cn(
+                      'px-2.5 py-1 rounded text-[10px] font-semibold border transition-colors cursor-pointer inline-flex items-center gap-1',
+                      active
+                        ? carried
+                          ? 'bg-amber-600 text-stone-950 border-amber-500'
+                          : 'bg-sky-600 text-stone-950 border-sky-500'
+                        : 'bg-stone-900 text-stone-300 border-stone-700 hover:bg-stone-800'
+                    )}
+                  >
+                    {carried ? <Package className="h-2.5 w-2.5" /> : <Archive className="h-2.5 w-2.5" />}
+                    {getStorageLocationLabel(loc, true)} ({count})
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setLocationFilter('all')}
+                className={cn(
+                  'px-2.5 py-1 rounded text-[10px] font-semibold border transition-colors cursor-pointer',
+                  locationFilter === 'all'
+                    ? 'bg-stone-200 text-stone-950 border-stone-300'
+                    : 'bg-stone-900 text-stone-400 border-stone-700 hover:bg-stone-800'
+                )}
+              >
+                Tutti ({items.length})
+              </button>
+            </div>
+          )}
           <div className="flex flex-wrap gap-1">
             {(['all', 'weapon', 'armor', 'consumable', 'magic', 'gear'] as const).map((cat) => (
               <button
@@ -178,6 +234,12 @@ export function BackpackPickerModal({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-bold text-sm text-stone-100">{item.name}</span>
+                    {!isCarriedLocation(item.storageLocation) && (
+                      <Badge variant="outline" className="text-[9px] border-sky-500/40 text-sky-300 gap-1">
+                        <Archive className="h-2.5 w-2.5" />
+                        {getStorageLocationLabel(item.storageLocation, true)}
+                      </Badge>
+                    )}
                     <Badge variant="outline" className="text-[9px] uppercase border-stone-700 text-stone-300">
                       {CATEGORY_LABELS[item.category] || item.category}
                     </Badge>

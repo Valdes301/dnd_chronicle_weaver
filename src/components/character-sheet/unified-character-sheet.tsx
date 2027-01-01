@@ -37,6 +37,7 @@ import * as actions from '@/lib/platform/client-actions';
 import { useLiveSession } from '@/lib/live-sync/live-session-context';
 import { isPlayerMode } from '@/lib/pin-storage';
 import { useToast } from '@/hooks/use-toast';
+import { isCarriedLocation } from '@/lib/inventory-storage';
 import { BackpackPickerModal } from '@/components/character-sheet/backpack-picker-modal';
 import { CompendiumAutocompleteInput } from '@/components/character-sheet/compendium-autocomplete-input';
 import {
@@ -416,6 +417,7 @@ export function UnifiedCharacterSheet({
     isNearbyHostActive,
     submitPlayerCharacterToMaster,
     upsertBackpackItemToMaster,
+    deleteBackpackItemFromMaster,
     broadcastSnapshotToAll,
     remoteSnapshot,
     localDeviceId,
@@ -988,9 +990,10 @@ export function UnifiedCharacterSheet({
       }
     }
 
-    // 2. Voci dallo Zaino del database / live session (zainoItems)
+    // 2. Voci dallo Zaino del database / live session (zainoItems) — SOLO oggetti effettivamente nello zaino (addosso)
     for (const dbItem of zainoItems || []) {
       if (!dbItem?.name?.trim()) continue;
+      if (!isCarriedLocation(dbItem.storageLocation)) continue;
       if (!isQuiverItem(dbItem)) continue;
       const qty = parseQty(dbItem.quantity ?? 1);
       if (qty <= 0) continue;
@@ -1317,8 +1320,9 @@ export function UnifiedCharacterSheet({
         .filter(Boolean)
         .join('\n');
 
-      const newItemPayload: Partial<MagicItem> & { campaignId: string } = {
-        campaignId,
+      const newItemPayload: Partial<MagicItem> & { campaignId: string; target?: string } = {
+        campaignId: 'system',
+        target: 'system',
         name: createWeaponDialog.name.trim(),
         type: createWeaponDialog.category.trim() || 'Arma',
         rarity: createWeaponDialog.rarity.trim() || 'Comune',
@@ -1403,7 +1407,7 @@ export function UnifiedCharacterSheet({
           });
         }
 
-        window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+        window.dispatchEvent(new CustomEvent('dnd-data-updated', { detail: { full: true } }));
         onCompendiaUpdated?.();
         setCreateWeaponDialog(null);
         toast({
@@ -6620,6 +6624,49 @@ export function UnifiedCharacterSheet({
           }
           onSelect={(bp) => {
             if (!pickerContext) return;
+            const bpQty = Number.isFinite(Number(bp.quantity)) ? Math.max(1, Number(bp.quantity)) : 1;
+            const consumeFromStorage = (removeAmount: number) => {
+              if (!bp.id || !character?.id) return;
+              const currentQty = Number.isFinite(Number(bp.quantity)) ? Math.max(0, Number(bp.quantity)) : 1;
+              const nextQty = Math.max(0, currentQty - removeAmount);
+              ignoreExternalZainoUntilRef.current = Date.now() + 900;
+
+              if (nextQty <= 0) {
+                const nextList = zainoItemsRef.current.filter((it) => it.id !== bp.id);
+                zainoItemsRef.current = nextList;
+                setZainoItems(nextList);
+                const promise = isClientConnected
+                  ? deleteBackpackItemFromMaster(bp.id, character.id)
+                  : actions.deleteCharacterBackpackItem(bp.id);
+                promise
+                  .then((res) => {
+                    if (res?.success !== false) {
+                      window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+                    } else {
+                      console.error('Errore rimozione oggetto spostato dallo zaino:', res?.error);
+                    }
+                  })
+                  .catch((err) => console.error('Errore rimozione oggetto spostato dallo zaino:', err));
+              } else {
+                const updatedBp: CharacterBackpackItem = { ...bp, quantity: nextQty };
+                const nextList = zainoItemsRef.current.map((it) => (it.id === bp.id ? updatedBp : it));
+                zainoItemsRef.current = nextList;
+                setZainoItems(nextList);
+                const promise = isClientConnected
+                  ? upsertBackpackItemToMaster(updatedBp)
+                  : actions.saveCharacterBackpackItem(updatedBp);
+                promise
+                  .then((res) => {
+                    if (res?.success !== false) {
+                      window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+                    } else {
+                      console.error('Errore aggiornamento quantità oggetto nello zaino:', res?.error);
+                    }
+                  })
+                  .catch((err) => console.error('Errore aggiornamento quantità oggetto nello zaino:', err));
+              }
+            };
+
             if (pickerContext.target === 'attack') {
               const dbMatch = findBestWeaponOrItemMatch(bp.name, compendiumCatalog);
               const computed = dbMatch
@@ -6640,9 +6687,13 @@ export function UnifiedCharacterSheet({
                   notes: computed?.notes || bp.description || '',
                   mastery: normalizeWeaponMastery(bp.mastery) || computed?.mastery || '',
                   weight: bp.weight || computed?.weight || '',
-                  backpackItemId: bp.id,
                 },
               ]);
+              consumeFromStorage(1);
+              toast({
+                title: `"${bp.name}" spostato in Attacchi`,
+                description: bpQty > 1 ? `Scalata 1 unità dall'inventario (rimangono ${bpQty - 1}).` : `Rimosso dall'inventario di origine.`,
+              });
             } else if (pickerContext.target === 'weapon') {
               const dbMatch = findBestWeaponOrItemMatch(bp.name, compendiumCatalog);
               const computed = dbMatch
@@ -6664,16 +6715,27 @@ export function UnifiedCharacterSheet({
                   weight: bp.weight || computed?.weight || '',
                 },
               ]);
+              consumeFromStorage(1);
+              toast({
+                title: `"${bp.name}" spostato in Armi`,
+                description: bpQty > 1 ? `Scalata 1 unità dall'inventario (rimangono ${bpQty - 1}).` : `Rimosso dall'inventario di origine.`,
+              });
             } else if (pickerContext.target === 'backpack') {
-              const existingIdx = data.backpack.findIndex((b) => b.backpackItemId === bp.id);
+              const normTarget = bp.name.trim().toLowerCase();
+              const existingIdx = data.backpack.findIndex(
+                (b) => b.backpackItemId === bp.id || (!b.backpackItemId && (b.name || '').trim().toLowerCase() === normTarget)
+              );
               if (existingIdx >= 0) {
                 const list = [...data.backpack];
+                const prevRow = list[existingIdx];
+                const prevQty = Number.isFinite(Number(prevRow.quantity)) ? Math.max(0, Number(prevRow.quantity)) : 0;
+                const nextQty = prevRow.backpackItemId === bp.id ? bpQty : prevQty + bpQty;
                 list[existingIdx] = {
-                  ...list[existingIdx],
+                  ...prevRow,
                   name: bp.name,
-                  quantity: bp.quantity ?? 1,
-                  weight: bp.weight || list[existingIdx].weight || '',
-                  backpackItemId: bp.id,
+                  quantity: nextQty,
+                  weight: bp.weight || prevRow.weight || '',
+                  backpackItemId: undefined,
                 };
                 updateField('backpack', list);
               } else {
@@ -6682,26 +6744,39 @@ export function UnifiedCharacterSheet({
                   {
                     id: String(Date.now()),
                     name: bp.name,
-                    quantity: bp.quantity ?? 1,
+                    quantity: bpQty,
                     weight: bp.weight || '',
-                    backpackItemId: bp.id,
                   },
                 ]);
               }
+              consumeFromStorage(bpQty);
+              toast({
+                title: `"${bp.name}" spostato in Scheda`,
+                description: `Rimosso dall'inventario di origine.`,
+              });
             } else if (pickerContext.target === 'consumable') {
-              const existingIdx = data.consumables.findIndex((c) => c.backpackItemId === bp.id);
+              const normTarget = bp.name.trim().toLowerCase();
+              const existingIdx = data.consumables.findIndex(
+                (c) => c.backpackItemId === bp.id || (!c.backpackItemId && (c.name || '').trim().toLowerCase() === normTarget)
+              );
               if (existingIdx >= 0) {
                 const list = [...data.consumables];
+                const prevRow = list[existingIdx];
+                const prevQty =
+                  typeof prevRow.quantity === 'number'
+                    ? prevRow.quantity
+                    : parseInt(String(prevRow.qty ?? '0'), 10) || 0;
+                const nextQty = prevRow.backpackItemId === bp.id ? bpQty : prevQty + bpQty;
                 list[existingIdx] = {
-                  ...list[existingIdx],
+                  ...prevRow,
                   name: bp.name,
-                  qty: String(bp.quantity ?? 1),
-                  quantity: bp.quantity ?? 1,
-                  desc: bp.description || '',
-                  description: bp.description || '',
-                  charges: bp.charges || '',
-                  weight: bp.weight || list[existingIdx].weight || '',
-                  backpackItemId: bp.id,
+                  qty: String(nextQty),
+                  quantity: nextQty,
+                  desc: bp.description || prevRow.desc || '',
+                  description: bp.description || prevRow.description || '',
+                  charges: bp.charges != null ? String(bp.charges) : prevRow.charges || '',
+                  weight: bp.weight || prevRow.weight || '',
+                  backpackItemId: undefined,
                 };
                 updateField('consumables', list);
               } else {
@@ -6709,24 +6784,32 @@ export function UnifiedCharacterSheet({
                   ...data.consumables,
                   {
                     id: String(Date.now()),
-                    qty: String(bp.quantity ?? 1),
-                    quantity: bp.quantity ?? 1,
+                    qty: String(bpQty),
+                    quantity: bpQty,
                     name: bp.name,
                     desc: bp.description || '',
                     description: bp.description || '',
-                    charges: bp.charges || '',
+                    charges: bp.charges != null ? String(bp.charges) : '',
                     weight: bp.weight || '',
-                    backpackItemId: bp.id,
                   },
                 ]);
               }
+              consumeFromStorage(bpQty);
+              toast({
+                title: `"${bp.name}" spostato in Consumabili`,
+                description: `Rimosso dall'inventario di origine.`,
+              });
             } else if (pickerContext.target === 'armor') {
               updateField('armorDetails', {
                 name: bp.name,
                 bonus: bp.damage || '',
                 desc: bp.description || bp.properties || '',
                 weight: bp.weight || '',
-                backpackItemId: bp.id,
+              });
+              consumeFromStorage(1);
+              toast({
+                title: `"${bp.name}" equipaggiato in Armatura`,
+                description: bpQty > 1 ? `Scalata 1 unità dall'inventario (rimangono ${bpQty - 1}).` : `Rimosso dall'inventario di origine.`,
               });
             } else if (pickerContext.target === 'worn' && pickerContext.wornKey) {
               const slotDesc = bp.description || bp.properties || '';
@@ -6736,7 +6819,11 @@ export function UnifiedCharacterSheet({
                 description: slotDesc,
                 weight: bp.weight || '',
                 attuned: false,
-                backpackItemId: bp.id,
+              });
+              consumeFromStorage(1);
+              toast({
+                title: `"${bp.name}" equipaggiato`,
+                description: bpQty > 1 ? `Scalata 1 unità dall'inventario (rimangono ${bpQty - 1}).` : `Rimosso dall'inventario di origine.`,
               });
             }
           }}

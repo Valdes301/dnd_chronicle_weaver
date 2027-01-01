@@ -259,6 +259,7 @@ db.exec(`
     imageUrl TEXT,
     isEquipped INTEGER DEFAULT 0,
     slot TEXT,
+    storageLocation TEXT DEFAULT 'zaino',
     source TEXT DEFAULT 'player_added',
     createdAt DATETIME DEFAULT CURRENT_TIMESTAMP
   );
@@ -513,6 +514,7 @@ export function ensureEquipmentSchema() {
   ensureColumn('CharacterBackpackItem', 'imageUrl', 'TEXT');
   ensureColumn('CharacterBackpackItem', 'isEquipped', 'INTEGER DEFAULT 0');
   ensureColumn('CharacterBackpackItem', 'slot', 'TEXT');
+  ensureColumn('CharacterBackpackItem', 'storageLocation', "TEXT DEFAULT 'zaino'");
   ensureColumn('CharacterBackpackItem', 'source', "TEXT DEFAULT 'player_added'");
 }
 
