@@ -34,7 +34,8 @@ import { isStandaloneMobileRuntime } from '@/lib/platform/runtime';
 
 type GenerateEquipmentAiPayload =
   | { mode: 'complete'; item: Record<string, any> }
-  | { mode: 'generate'; prompt?: string; categoryHint?: string; sectionMode?: string };
+  | { mode: 'enrich'; item: Record<string, any> }
+  | { mode: 'generate'; prompt?: string; categoryHint?: string; sectionMode?: string; styleHint?: 'base' | 'special' };
 
 async function callGenerateEquipmentAi(
   payload: GenerateEquipmentAiPayload
@@ -250,6 +251,8 @@ export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, on
     const [isOpen, setIsOpen] = useState(false);
     const [isUploading, setIsUploading] = useState(false);
     const [isCompletingAi, setIsCompletingAi] = useState(false);
+    const [isEnrichingAi, setIsEnrichingAi] = useState(false);
+    const [descriptionBackup, setDescriptionBackup] = useState<string | null>(null);
     const formId = useId();
     const { toast } = useToast();
 
@@ -289,6 +292,7 @@ export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, on
                 techType: item?.techType ?? 'damage',
                 imageUrl: item?.imageUrl ?? '',
             });
+            setDescriptionBackup(null);
         }
         wasOpenRef.current = isOpen;
     }, [isOpen, item, form]);
@@ -432,6 +436,71 @@ export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, on
         }
     };
 
+    const handleEnrichDescriptionWithAi = async () => {
+        const currentValues = form.getValues();
+        const trimmedName = currentValues.name?.trim() || '';
+        const currentDesc = currentValues.description?.trim() || '';
+        if (!trimmedName && !currentDesc) {
+            toast({
+                variant: 'destructive',
+                title: 'Contenuto mancante',
+                description: 'Scrivi almeno il nome o una bozza di descrizione da arricchire.',
+            });
+            return;
+        }
+
+        const isEmpty = (v?: string | null) => !v || !v.trim() || v.trim() === '—' || v.trim() === '-' || v.trim().toLowerCase() === 'n/d';
+        const isGenericType = (v?: string | null) =>
+            isEmpty(v) || GENERIC_TYPE_DEFAULTS.has(String(v || '').trim().toLowerCase());
+        const dirty = form.formState.dirtyFields;
+        const opts = { shouldDirty: true, shouldValidate: true } as const;
+
+        setIsEnrichingAi(true);
+        try {
+            const json = await callGenerateEquipmentAi({
+                mode: 'enrich',
+                item: {
+                    ...currentValues,
+                    name: trimmedName,
+                    description: currentDesc,
+                },
+            });
+            if (!json?.success || !json?.data) {
+                throw new Error(json?.error || 'Impossibile arricchire la descrizione con l’IA.');
+            }
+            const filled = json.data;
+            setDescriptionBackup(currentValues.description ?? '');
+
+            if (filled.name && isEmpty(currentValues.name)) form.setValue('name', String(filled.name).trim(), opts);
+            if (filled.type && (isGenericType(currentValues.type) || !dirty.type)) form.setValue('type', String(filled.type).trim(), opts);
+            if (filled.rarity && (isEmpty(currentValues.rarity) || !dirty.rarity)) form.setValue('rarity', String(filled.rarity).trim(), opts);
+            if (filled.attunement && (isEmpty(currentValues.attunement) || !dirty.attunement)) form.setValue('attunement', String(filled.attunement).trim(), opts);
+            if (filled.cost && isEmpty(currentValues.cost)) form.setValue('cost', String(filled.cost).trim(), opts);
+            if (filled.damage && isEmpty(currentValues.damage)) form.setValue('damage', String(filled.damage).trim(), opts);
+            if (filled.weight && isEmpty(currentValues.weight)) form.setValue('weight', String(filled.weight).trim(), opts);
+            if (filled.mastery && isEmpty(currentValues.mastery)) form.setValue('mastery', normalizeWeaponMastery(filled.mastery), opts);
+            if (filled.techType && (!currentValues.techType || currentValues.techType === 'none' || !dirty.techType)) {
+                form.setValue('techType', filled.techType, opts);
+            }
+            if (filled.description && String(filled.description).trim()) {
+                form.setValue('description', String(filled.description).trim(), opts);
+            }
+
+            toast({
+                title: 'Descrizione arricchita!',
+                description: 'Il tuo testo è stato mantenuto e ampliato con dettagli 5e. Puoi ripristinarlo o modificarlo prima di salvare.',
+            });
+        } catch (err: any) {
+            toast({
+                variant: 'destructive',
+                title: 'Errore IA',
+                description: err?.message || 'Errore durante l’arricchimento della descrizione.',
+            });
+        } finally {
+            setIsEnrichingAi(false);
+        }
+    };
+
     const handleSubmit = async (values: MagicItemFormData) => {
         const isEditingExistingCampaignItem = Boolean(values.id && item?.campaignId && item.campaignId !== 'system');
         const resolvedCampaignId = isEditingExistingCampaignItem ? item!.campaignId! : 'system';
@@ -489,7 +558,7 @@ export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, on
                             variant="outline"
                             size="sm"
                             onClick={handleCompleteMissingWithAi}
-                            disabled={isCompletingAi}
+                            disabled={isCompletingAi || isEnrichingAi}
                             className="shrink-0 gap-1.5 border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 text-xs"
                             title="Popola automaticamente peso (Kg), costo, danno/CA, padronanza 5e e descrizione se mancanti"
                         >
@@ -572,7 +641,49 @@ export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, on
                             </div>
 
                             <FormField control={form.control} name="attunement" render={({ field }) => (<FormItem><FormLabel>Sintonia</FormLabel><FormControl><Input placeholder="es. Sì, No, Sì (da un mago)..." {...field} value={field.value ?? ''} /></FormControl><FormMessage /></FormItem>)} />
-                            <FormField control={form.control} name="description" render={({ field }) => (<FormItem><FormLabel>Descrizione</FormLabel><FormControl><Textarea className="min-h-[120px]" {...field} /></FormControl><FormMessage /></FormItem>)} />
+                            <FormField control={form.control} name="description" render={({ field }) => (
+                                <FormItem>
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <FormLabel>Descrizione</FormLabel>
+                                        <div className="flex items-center gap-1.5">
+                                            {descriptionBackup !== null && (
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    onClick={() => {
+                                                        form.setValue('description', descriptionBackup, { shouldDirty: true, shouldValidate: true });
+                                                        setDescriptionBackup(null);
+                                                    }}
+                                                    className="h-7 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                                                >
+                                                    Ripristina
+                                                </Button>
+                                            )}
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={handleEnrichDescriptionWithAi}
+                                                disabled={isEnrichingAi || isCompletingAi}
+                                                className="h-7 px-2.5 gap-1.5 border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 text-[11px]"
+                                                title="Mantiene ciò che hai scritto e lo arricchisce con dettagli e statistiche D&D 5e"
+                                            >
+                                                {isEnrichingAi ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                                                Arricchisci con IA
+                                            </Button>
+                                        </div>
+                                    </div>
+                                    <FormControl>
+                                        <Textarea
+                                            className="min-h-[120px]"
+                                            placeholder="Scrivi anche solo una bozza o un dettaglio: poi usa 'Arricchisci con IA' per ampliarlo senza perdere quello che hai scritto."
+                                            {...field}
+                                        />
+                                    </FormControl>
+                                    <FormMessage />
+                                </FormItem>
+                            )} />
                         </form>
                     </Form>
                 </div>
@@ -601,6 +712,7 @@ function AiEquipmentGeneratorDialog({
     const [categoryHint, setCategoryHint] = useState<'random' | 'weapon' | 'armor' | 'item'>(
         sectionMode === 'armory' ? 'weapon' : sectionMode === 'magic' ? 'item' : 'random'
     );
+    const [qualityStyle, setQualityStyle] = useState<'base' | 'special'>('base');
     const [isGenerating, setIsGenerating] = useState(false);
     const [generatedPreview, setGeneratedPreview] = useState<Partial<MagicItem> | null>(null);
     const { toast } = useToast();
@@ -608,6 +720,7 @@ function AiEquipmentGeneratorDialog({
     useEffect(() => {
         if (isOpen) {
             setCategoryHint(sectionMode === 'armory' ? 'weapon' : sectionMode === 'magic' ? 'item' : 'random');
+            setQualityStyle('base');
         }
     }, [isOpen, sectionMode]);
 
@@ -619,6 +732,7 @@ function AiEquipmentGeneratorDialog({
                 prompt: forceRandom ? '' : prompt.trim(),
                 categoryHint: forceRandom ? 'random' : categoryHint,
                 sectionMode,
+                styleHint: qualityStyle,
             });
             if (!json?.success || !json?.data) {
                 throw new Error(json?.error || 'Impossibile generare l’equipaggiamento con l’IA.');
@@ -724,11 +838,45 @@ function AiEquipmentGeneratorDialog({
                     </div>
 
                     <div className="space-y-1.5">
+                        <Label className="text-xs font-bold uppercase">Tipologia</Label>
+                        <div className="flex flex-wrap gap-1.5">
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant={qualityStyle === 'base' ? 'default' : 'outline'}
+                                onClick={() => setQualityStyle('base')}
+                                className="h-8 text-xs"
+                            >
+                                Base / Comune
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant={qualityStyle === 'special' ? 'default' : 'outline'}
+                                onClick={() => setQualityStyle('special')}
+                                className="h-8 text-xs gap-1"
+                            >
+                                <Sparkles className="h-3 w-3" />
+                                Speciale / Magico
+                            </Button>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                            {qualityStyle === 'base'
+                                ? 'Senza indicazioni speciali genera equipaggiamento standard D&D 5e (non magico, rarità Comune).'
+                                : 'Genera oggetti magici, rari o con proprietà particolari.'}
+                        </p>
+                    </div>
+
+                    <div className="space-y-1.5">
                         <Label className="text-xs font-bold uppercase">Prompt personalizzato (opzionale)</Label>
                         <Textarea
                             value={prompt}
                             onChange={(e) => setPrompt(e.target.value)}
-                            placeholder="Es. Spada corta elfica che emette luce lunare e rallenta i nemici, oppure pozione alchemica per scalare pareti..."
+                            placeholder={
+                                qualityStyle === 'base'
+                                    ? 'Lascia vuoto per un oggetto/arma base casuale, oppure scrivi es. "scimitarra", "zaino da esploratore" o un effetto speciale...'
+                                    : 'Es. Spada corta elfica che emette luce lunare e rallenta i nemici, oppure pozione alchemica per scalare pareti...'
+                            }
                             className="min-h-[84px] text-sm"
                         />
                     </div>

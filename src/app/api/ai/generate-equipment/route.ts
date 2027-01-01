@@ -180,7 +180,12 @@ function normalizeWeightString(raw: unknown): string {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
-    const mode = body?.mode === 'complete' ? 'complete' : 'generate';
+    const mode: 'complete' | 'enrich' | 'generate' =
+      body?.mode === 'enrich'
+        ? 'enrich'
+        : body?.mode === 'complete'
+          ? 'complete'
+          : 'generate';
 
     if (mode === 'complete') {
       const item = body?.item || {};
@@ -298,24 +303,144 @@ Regole OBBLIGATORIE per il risultato JSON (tutto in ITALIANO):
       return NextResponse.json({ success: true, data: merged });
     }
 
+    if (mode === 'enrich') {
+      const item = body?.item || {};
+      const name = String(item?.name || '').trim();
+      const rawDescription = String(item?.description || '').trim();
+      if (!name && !rawDescription) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'Inserisci almeno il nome o una bozza di descrizione da arricchire.',
+          },
+          { status: 400 }
+        );
+      }
+
+      const ai = getGenAI('SHOPS');
+      const localBaseMatch = name ? findLocalCompendiumEquipment(name) : null;
+
+      const enrichPrompt = `Sei un esperto game designer e Dungeon Master di D&D 5e (edizione italiana 2024).
+Il tuo compito è ARRICCHIRE la descrizione e completare eventuali campi mancanti per questo equipaggiamento, MANTENENDO FEDELMENTE tutto ciò che l'utente ha già scritto.
+
+Dati attuali forniti dall'utente:
+${JSON.stringify({
+  name: name || '',
+  type: item.type || '',
+  rarity: item.rarity || '',
+  attunement: item.attunement || '',
+  cost: item.cost || '',
+  damage: item.damage || '',
+  weight: item.weight || '',
+  mastery: item.mastery || '',
+  techType: item.techType || '',
+  description: rawDescription,
+}, null, 2)}
+
+Regole OBBLIGATORIE per il risultato JSON (tutto in ITALIANO):
+1. Restituisci ESCLUSIVAMENTE un oggetto JSON valido con queste chiavi:
+   "name", "type", "rarity", "attunement", "cost", "damage", "weight", "mastery", "techType", "description".
+2. REGOLA MASSIMA per "description":
+   - Se l'utente ha scritto una descrizione, MANTIENI INTATTI tutti i concetti, nomi, numeri, effetti, dettagli e vincoli già scritti dall'utente: non cancellare, non accorciare e non contraddire nulla!
+   - Integra e arricchisci in modo naturale e scorrevole aggiungendo: dettagli pratici/materici, proprietà e meccaniche D&D 5e (2024) coerenti con quanto scritto, eventuale spunto d'uso al tavolo o breve nota descrittiva.
+   - NON aggiungere poteri magici, bonus +1/+2/+3 o rarità epiche se l'utente sta descrivendo un oggetto semplice/comune/non magico!
+3. Compila anche eventuali campi vuoti ("type", "rarity", "attunement", "cost", "damage", "weight", "mastery", "techType") in piena coerenza con la descrizione dell'utente.
+4. "weight": peso realistico in kg con virgola (es. "1,5 kg", "0,5 kg").
+5. "cost": prezzo in monete italiane D&D 5e (es. "25 mo", "15 ma", "50 mo").
+6. "rarity": una tra "Comune", "Non comune", "Rara", "Molto rara", "Leggendaria" (usa "Comune" se non risultano proprietà magiche).
+7. "mastery": SOLO se è un'arma, una tra "Drenare", "Graffio", "Incalzare", "Lentezza", "Sbilanciare", "Scalfire", "Spinta", "Vessazione"; altrimenti "".
+8. "attunement": "No", "Sì" o "Sì (requisito)".
+9. "techType": uno tra "damage", "defense", "cure", "alchemy", "charges", "reward", "none".`;
+
+      const response = await callGeminiWithDeadline((abortSignal) =>
+        runAiWithRetry(
+          async (modelName) =>
+            safeGenerateContent(
+              ai,
+              {
+                model: modelName,
+                contents: enrichPrompt,
+                config: {
+                  responseMimeType: 'application/json',
+                  abortSignal,
+                },
+              },
+              'SHOPS'
+            ),
+          undefined,
+          'SHOPS'
+        )
+      );
+
+      const generated = extractJsonObject(response?.text || '{}');
+
+      const merged = {
+        name: name || String(generated.name || localBaseMatch?.name || 'Equipaggiamento').trim(),
+        type: !isGenericTypePlaceholder(item.type)
+          ? String(item.type).trim()
+          : String(generated.type || localBaseMatch?.type || item.type || 'Equipaggiamento').trim(),
+        rarity: !isMissingField(item.rarity)
+          ? String(item.rarity).trim()
+          : String(generated.rarity || localBaseMatch?.rarity || 'Comune').trim(),
+        attunement: !isMissingField(item.attunement)
+          ? String(item.attunement).trim()
+          : String(generated.attunement || localBaseMatch?.attunement || 'No').trim(),
+        cost: !isMissingField(item.cost)
+          ? String(item.cost).trim()
+          : String(generated.cost || localBaseMatch?.cost || '10 mo').trim(),
+        damage: !isMissingField(item.damage)
+          ? String(item.damage).trim()
+          : String(generated.damage || localBaseMatch?.damage || '').trim(),
+        weight: !isMissingField(item.weight)
+          ? normalizeWeightString(item.weight)
+          : normalizeWeightString(generated.weight || localBaseMatch?.weight || '0,5 kg'),
+        mastery: !isMissingField(item.mastery)
+          ? normalizeWeaponMastery(item.mastery)
+          : normalizeWeaponMastery(generated.mastery || localBaseMatch?.mastery),
+        techType:
+          item.techType && VALID_TECH_TYPES.has(item.techType) && item.techType !== 'none'
+            ? (item.techType as TechType)
+            : normalizeTechType(generated.techType || localBaseMatch?.techType, generated.type || item.type),
+        description: String(generated.description || rawDescription || localBaseMatch?.description || '').trim(),
+      };
+
+      return NextResponse.json({ success: true, data: merged });
+    }
+
     const ai = getGenAI('SHOPS');
 
     const userPrompt = String(body?.prompt || '').trim();
     const categoryHint = String(body?.categoryHint || 'random').trim().toLowerCase();
     const sectionMode = String(body?.sectionMode || 'all').trim().toLowerCase();
+    const styleHint = String(body?.styleHint || 'base').trim().toLowerCase();
 
-    const categoryInstruction =
-      categoryHint === 'weapon'
-        ? 'Genera una NUOVA ARMA (semplice, da guerra o magica).'
+    const promptAsksSpecial =
+      /\b(magic\w*|incantat\w*|rar[aoie]|molto rar\w*|leggendari\w*|artefatt\w*|maledett\w*|runic\w*|reliquia|reliquie|elfic\w*|nanic\w*|drow|draconic\w*|divin\w*|infernal\w*|celestial\w*|omicid\w*|spettral\w*|fuoco|fiammeggi\w*|gelo|ghiacci\w*|fulmine|tuono|acido|velen\w*|luce|ombra|oscur\w*|radios\w*|necrotic\w*|psichic\w*|portale|carich\w*|volant\w*|invisibil\w*|\+[123]|speciale|particolare|unic[ao]|mistic\w*|alchemic\w*|arcan\w*)\b/i.test(
+        userPrompt
+      );
+    const wantsSpecial = styleHint === 'special' || promptAsksSpecial;
+
+    const categoryInstruction = wantsSpecial
+      ? categoryHint === 'weapon'
+        ? 'Genera una NUOVA ARMA particolare o magica.'
         : categoryHint === 'armor'
-          ? 'Genera una NUOVA ARMATURA o SCUDO (comune o magica).'
+          ? 'Genera una NUOVA ARMATURA o SCUDO particolare o magico.'
           : categoryHint === 'item'
-            ? 'Genera un NUOVO OGGETTO MERAVIGLIOSO, POZIONE, ANELLO, BACCHETTA o ATTREZZATURA.'
+            ? 'Genera un NUOVO OGGETTO MERAVIGLIOSO, POZIONE, ANELLO, BACCHETTA o RELIQUIA.'
             : sectionMode === 'armory'
-              ? 'Genera casualmente una NUOVA ARMA o ARMATURA/SCUDO interessante per l’Armeria.'
+              ? 'Genera casualmente una NUOVA ARMA o ARMATURA/SCUDO particolare o magico per l’Armeria.'
               : sectionMode === 'magic'
                 ? 'Genera casualmente un NUOVO OGGETTO MAGICO, POZIONE o RELIQUIA interessante.'
-                : 'Genera casualmente un nuovo pezzo di equipaggiamento (arma, armatura o oggetto magico/comune).';
+                : 'Genera casualmente un nuovo equipaggiamento speciale o magico (arma, armatura o oggetto).'
+      : categoryHint === 'weapon'
+        ? 'Genera un’ARMA BASE/STANDARD di D&D 5e (2024), NON magica, realistica e comune.'
+        : categoryHint === 'armor'
+          ? 'Genera un’ARMATURA o uno SCUDO BASE/STANDARD di D&D 5e (2024), NON magico, realistico e comune.'
+          : categoryHint === 'item'
+            ? 'Genera un OGGETTO o ATTREZZATURA BASE/STANDARD di D&D 5e (2024), NON magico, pratico e comune (es. attrezzi, equipaggiamento da viaggio, utensili, lanterna, corda, zaino, kits, ecc.).'
+            : sectionMode === 'armory'
+              ? 'Genera un’ARMA, ARMATURA o SCUDO BASE/STANDARD di D&D 5e (2024), NON magico, comune e realistico.'
+              : 'Genera un pezzo di equipaggiamento BASE/STANDARD di D&D 5e (2024), NON magico, comune e realistico.';
 
     const randomThemes = [
       'forgiato nelle profondità naniche',
@@ -327,19 +452,27 @@ Regole OBBLIGATORIE per il risultato JSON (tutto in ITALIANO):
     ];
     const pickedTheme = randomThemes[Math.floor(Math.random() * randomThemes.length)];
 
+    const requestLine = userPrompt
+      ? wantsSpecial
+        ? `Richiesta specifica dell'utente: "${userPrompt}".`
+        : `Richiesta dell'utente: "${userPrompt}". Mantieni l'oggetto BASE/STANDARD e non magico se non sono richiesti poteri magici o caratteristiche speciali.`
+      : wantsSpecial
+        ? `Nessun prompt specifico: crea un elemento originale e particolare ispirato al tema "${pickedTheme}".`
+        : `Nessun prompt specifico: scegli un classico equipaggiamento BASE/STANDARD D&D 5e (2024) non magico (rarità "Comune", sintonia "No"), con statistiche fedeli al Manuale del Giocatore.`;
+
     const genPrompt = `Sei un esperto game designer e Dungeon Master di D&D 5e (edizione italiana 2024).
 ${categoryInstruction}
-${userPrompt ? `Richiesta specifica dell'utente: "${userPrompt}"` : `Nessun prompt specifico: crea un elemento originale ispirato al tema "${pickedTheme}".`}
+${requestLine}
 
 Regole OBBLIGATORIE per il risultato JSON (tutto in ITALIANO):
 1. Restituisci ESCLUSIVAMENTE un oggetto JSON valido con queste chiavi:
    "name", "type", "rarity", "attunement", "cost", "damage", "weight", "mastery", "techType", "description".
-2. "name": nome evocativo in italiano.
-3. "type": es. "Arma (spada lunga)", "Armatura (cuoio borchiato)", "Pozione", "Oggetto meraviglioso", "Anello", "Equipaggiamento".
-4. "rarity": una tra "Comune", "Non comune", "Rara", "Molto rara", "Leggendaria".
-5. "attunement": "No", "Sì" o "Sì (requisito)".
-6. "cost": prezzo bilanciato in monete D&D 5e italiane (es. "250 mo", "50 mo").
-7. "damage": per armi dado e tipo (es. "1d8 tagliente"), per armature/scudi CA (es. "CA 14 + DES (max 2)" o "CA +2"), per oggetti curativi/a cariche indica il valore sintetico (es. "2d4+2 PF" o "3 cariche"), altrimenti "".
+2. "name": ${wantsSpecial ? 'nome evocativo in italiano.' : 'nome semplice e classico in italiano (es. "Scimitarra", "Balestra Leggera", "Giaco di Maglia", "Corda di seta", "Lanterna schermabile").'}
+3. "type": es. "Arma da Guerra da Mischia", "Arma Semplice a Distanza", "Armatura Leggera", "Equipaggiamento da avventuriero", "Oggetto meraviglioso", "Pozione", "Anello".
+4. "rarity": ${wantsSpecial ? 'una tra "Comune", "Non comune", "Rara", "Molto rara", "Leggendaria".' : '"Comune" (NON magico salvo richiesta esplicita).'}
+5. "attunement": ${wantsSpecial ? '"No", "Sì" o "Sì (requisito)".' : '"No".'}
+6. "cost": prezzo bilanciato in monete D&D 5e italiane (es. "25 mo", "15 ma", "5 mo"${wantsSpecial ? ', "250 mo"' : ''}).
+7. "damage": per armi dado e tipo (es. "1d6 tagliente"), per armature/scudi CA (es. "CA 14 + DES (max 2)" o "CA +2"), per oggetti curativi/a cariche indica il valore sintetico (es. "2d4+2 PF" o "3 cariche"), altrimenti "".
 8. "weight": peso realistico in chilogrammi in italiano con la virgola (es. "1,5 kg", "0,5 kg", "6 kg").
 9. "mastery": SOLO se è un'arma, scegli la Padronanza 5e (2024) italiana tra:
    "Drenare", "Graffio", "Incalzare", "Lentezza", "Sbilanciare", "Scalfire", "Spinta", "Vessazione".
