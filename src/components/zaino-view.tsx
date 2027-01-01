@@ -855,10 +855,10 @@ export function ZainoView({
           <div className="min-w-0 max-w-full">
             <CardTitle className="text-xl sm:text-2xl font-headline flex items-center gap-2 text-primary">
               <Package className="h-6 w-6 text-amber-500 shrink-0" />
-              <span className="truncate">Zaino &amp; Equipaggiamento</span>
+              <span className="truncate">Zaino &amp; Casse (Contenitori)</span>
             </CardTitle>
             <CardDescription className="break-words">
-              Gestisci l&apos;inventario personale, le scorte (frecce, pozioni, cariche) e gli oggetti ricevuti dal Master.
+              Gestisci l&apos;inventario addosso (Zaino) e i depositi (Cassa di Casa, Bastione, Gilda o contenitori personalizzati). Usa i filtri sotto o il menu a tendina su ogni oggetto per spostarlo.
             </CardDescription>
           </div>
 

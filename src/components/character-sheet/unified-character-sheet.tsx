@@ -961,7 +961,20 @@ export function UnifiedCharacterSheet({
       return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 1;
     };
 
-    // 1. Voci dallo Zaino della scheda (data.backpack)
+    const dbById = new Map<string, (typeof zainoItems)[number]>();
+    const dbNamesCarried = new Set<string>();
+    const dbNamesAll = new Set<string>();
+    for (const dbItem of zainoItems || []) {
+      if (!dbItem?.name?.trim()) continue;
+      const n = dbItem.name.trim().toLowerCase();
+      dbNamesAll.add(n);
+      if (isCarriedLocation(dbItem.storageLocation)) {
+        dbNamesCarried.add(n);
+      }
+      if (dbItem.id) dbById.set(dbItem.id, dbItem);
+    }
+
+    // 1. Voci dallo Zaino della scheda (data.backpack) — esclude eventuali faretre spostate in casse/bastioni
     for (const row of data.backpack || []) {
       if (!row?.name?.trim()) continue;
       if (!isQuiverItem({ name: row.name, type: '' })) continue;
@@ -969,6 +982,8 @@ export function UnifiedCharacterSheet({
       if (qty <= 0) continue;
       const normName = row.name.trim().toLowerCase();
       if (row.backpackItemId) {
+        const linkedDb = dbById.get(row.backpackItemId);
+        if (linkedDb && !isCarriedLocation(linkedDb.storageLocation)) continue;
         const prev = bySourceId.get(row.backpackItemId);
         bySourceId.set(row.backpackItemId, {
           baseKey: `bp:${row.backpackItemId}`,
@@ -979,6 +994,8 @@ export function UnifiedCharacterSheet({
           countedInBackpack: true,
         });
       } else {
+        // Se nel DB esiste già un oggetto con lo stesso nome ma non è nello Zaino (è in cassa/bastione), non attivarlo
+        if (dbNamesAll.has(normName) && !dbNamesCarried.has(normName)) continue;
         const prev = unlinkedSheetByName.get(normName);
         unlinkedSheetByName.set(normName, {
           baseKey: `sheet:${normName}`,
@@ -3158,7 +3175,8 @@ export function UnifiedCharacterSheet({
             </div>
           </div>
 
-          {/* RIGA 4B: FARETRE & MUNIZIONI (ABILITATE SOLO SE PRESENTI NELLO ZAINO) */}
+          {/* RIGA 4B: FARETRE & MUNIZIONI (VISIBILE SOLO SE PRESENTI NELLO ZAINO) */}
+          {backpackQuivers.length > 0 && (
           <div className={sectionCardClass}>
             <div className="flex flex-wrap items-center justify-between border-b border-border/70 pb-1.5 mb-2.5 gap-2">
               <div className="flex items-center gap-1.5">
@@ -3170,25 +3188,9 @@ export function UnifiedCharacterSheet({
                   ({formatWeightKg(weightBreakdown.categories.quiversKg)})
                 </span>
               </div>
-              {backpackQuivers.length === 0 && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setActiveTab('page2')}
-                  className="h-7 px-2 text-[11px] gap-1"
-                >
-                  <Package className="h-3 w-3" /> Vai allo Zaino
-                </Button>
-              )}
             </div>
 
-            {backpackQuivers.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground italic py-1">
-                Nessuna faretra nello Zaino. Aggiungi una faretra (es. Faretra, Faretra da Gamba, Custodia per Quadrelli o Faretra di Ehlonna) allo Zaino per abilitare la gestione munizioni.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {backpackQuivers.map((qv) => {
                   const stats = getQuiverStats(qv);
                   const ammoList = qv.ammo || [];
@@ -3321,8 +3323,8 @@ export function UnifiedCharacterSheet({
                   );
                 })}
               </div>
-            )}
           </div>
+          )}
 
           {/* RIGA 5: PRIVILEGI DI CLASSE (DINAMICO + EDITOR MASTER) */}
           <div className={sectionCardClass}>
@@ -4902,14 +4904,14 @@ export function UnifiedCharacterSheet({
                       onClick={() => openPicker({ target: 'backpack' })}
                       className="h-7 px-2 text-[11px] gap-1 border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/50"
                     >
-                      <Package className="h-3 w-3" /> Aggiungi da Zaino DB
+                      <Package className="h-3 w-3" /> Aggiungi da Zaino &amp; Casse
                     </Button>
                   )}
                 </div>
 
                 {backpackQuivers.length === 0 ? (
                   <p className="text-[11px] text-muted-foreground italic py-1">
-                    Nessuna faretra nello Zaino. Aggiungi una faretra (es. Faretra, Faretra da Gamba, Custodia per Quadrelli o Faretra di Ehlonna) allo Zaino per abilitare la gestione munizioni.
+                    Nessuna faretra nello Zaino. Sposta o aggiungi una faretra in Zaino (non in cassa/bastione) per abilitarla in scheda.
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

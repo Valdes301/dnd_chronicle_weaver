@@ -139,7 +139,7 @@ const SIDEBAR_GROUPS: SidebarSectionGroup[] = [
       { id: 'bestiario', label: 'Bestiario', icon: Skull },
       { id: 'equipaggiamento', label: 'Armeria', icon: Sword },
       { id: 'oggetti', label: 'Oggetti', icon: Package },
-      { id: 'zaino', label: 'Zaino & Equipaggiamento', icon: Package },
+      { id: 'zaino', label: 'Zaino & Casse', icon: Package },
     ],
   },
   {

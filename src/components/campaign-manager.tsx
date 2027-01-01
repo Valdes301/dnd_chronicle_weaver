@@ -359,7 +359,7 @@ const VIEW_METADATA: Record<string, { title: string, desc: string, icon: any }> 
     'manuale': { title: 'Manuale di Gioco', desc: 'Consulta le regole del PHB, DMG e del Tesserato.', icon: BookOpen },
     'manuale-importa': { title: 'Importazione Intelligente', desc: 'Estrai dati tecnici dai tuoi manuali con scansione visiva e ritaglio token.', icon: Sparkles },
     'abilità': { title: 'Abilità', desc: 'Consulta il compendio delle capacità.', icon: BrainCircuit },
-    'zaino': { title: 'Zaino & Equipaggiamento', desc: 'Inventario personale, zaino e oggetti posseduti.', icon: Package },
+    'zaino': { title: 'Zaino & Casse', desc: 'Inventario personale, casse, bastione, gilda e contenitori personalizzati.', icon: Package },
     'equipaggiamento': { title: 'Armeria', desc: 'Armi, armature e strumenti d\'assedio (magici e non).', icon: Sword },
     'oggetti': { title: 'Oggetti', desc: 'Reliquie, pozioni, oggetti meravigliosi e attrezzatura varia.', icon: Package },
     'bestiario': { title: 'Bestiario', desc: 'Statistiche e illustrazioni delle creature.', icon: Skull },
