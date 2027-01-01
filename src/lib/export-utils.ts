@@ -88,11 +88,13 @@ export async function saveBase64FileToDevice(options: {
     options.filename,
     options.mimeType.includes('pdf')
       ? 'pdf'
-      : options.mimeType.includes('png')
-        ? 'png'
-        : options.mimeType.includes('svg')
-          ? 'svg'
-          : 'bin'
+      : options.mimeType.includes('json')
+        ? 'json'
+        : options.mimeType.includes('png')
+          ? 'png'
+          : options.mimeType.includes('svg')
+            ? 'svg'
+            : 'bin'
   );
   const subfolder = options.subfolder || DEFAULT_EXPORT_SUBFOLDER;
 

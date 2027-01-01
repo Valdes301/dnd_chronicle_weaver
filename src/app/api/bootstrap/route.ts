@@ -325,7 +325,7 @@ async function loadBootstrapData(activeCampaignId?: string, deviceId?: string) {
           const placeholders = visibleIds.map(() => '?').join(',');
           backpackItems = db
             .prepare(
-              `SELECT * FROM CharacterBackpackItem WHERE campaignId = ? AND characterId IN (${placeholders}) ORDER BY createdAt DESC`
+              `SELECT * FROM CharacterBackpackItem WHERE campaignId = ? AND characterId IN (${placeholders}) AND COALESCE(quantity, 0) > 0 ORDER BY createdAt DESC`
             )
             .all(activeCampaignData.id, ...visibleIds) as CharacterBackpackItem[];
           for (const bp of backpackItems) {

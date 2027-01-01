@@ -76,7 +76,68 @@ const GENERIC_TYPE_DEFAULTS = new Set([
   'personalizzato',
   'equipaggiamento',
   'oggetto',
+  'oggetto comune',
 ]);
+
+const EQUIPMENT_TYPE_GROUPS: { id: 'objects' | 'weapons' | 'armor' | 'siege'; label: string; options: string[] }[] = [
+  {
+    id: 'objects',
+    label: 'Oggetti & Equipaggiamento',
+    options: [
+      'Oggetto comune',
+      'Attrezzatura da avventuriero',
+      'Strumento / Kit',
+      'Contenitore / Cassa',
+      'Pozione',
+      'Pergamena',
+      'Anello',
+      'Amuleto / Talismano',
+      'Bacchetta',
+      'Verga',
+      'Bastone',
+      'Oggetto meraviglioso',
+      'Tesoro / Gemma',
+      'Reliquia / Artefatto',
+    ],
+  },
+  {
+    id: 'weapons',
+    label: 'Armi & Munizioni',
+    options: [
+      'Arma',
+      'Arma Semplice da Mischia',
+      'Arma Semplice a Distanza',
+      'Arma da Guerra da Mischia',
+      'Arma da Guerra a Distanza',
+      'Munizioni',
+      'Faretra / Contenitore Munizioni',
+      'Faretra Magica',
+    ],
+  },
+  {
+    id: 'armor',
+    label: 'Armature & Scudi',
+    options: [
+      'Armatura',
+      'Armatura Leggera',
+      'Armatura Media',
+      'Armatura Pesante',
+      'Scudo',
+    ],
+  },
+  {
+    id: 'siege',
+    label: 'Assedio & Veicoli',
+    options: [
+      "Strumento d'assedio",
+      'Veicolo / Cavalcatura',
+    ],
+  },
+];
+
+const EQUIPMENT_TYPE_VALUE_SET = new Set(
+  EQUIPMENT_TYPE_GROUPS.flatMap((group) => group.options)
+);
 
 function findClientBaseEquipment(rawName: string): Partial<MagicItem> | null {
   const key = normalizeCompendiumName(rawName);
@@ -253,15 +314,27 @@ export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, on
     const [isCompletingAi, setIsCompletingAi] = useState(false);
     const [isEnrichingAi, setIsEnrichingAi] = useState(false);
     const [descriptionBackup, setDescriptionBackup] = useState<string | null>(null);
+    const fallbackType = sectionMode === 'armory' ? 'Arma' : 'Oggetto comune';
+    const [customTypeMode, setCustomTypeMode] = useState(false);
     const formId = useId();
     const { toast } = useToast();
+
+    const orderedTypeGroups = useMemo(() => {
+        if (sectionMode === 'armory') {
+            return [
+                ...EQUIPMENT_TYPE_GROUPS.filter((g) => g.id === 'weapons' || g.id === 'armor' || g.id === 'siege'),
+                ...EQUIPMENT_TYPE_GROUPS.filter((g) => g.id === 'objects'),
+            ];
+        }
+        return EQUIPMENT_TYPE_GROUPS;
+    }, [sectionMode]);
 
     const form = useForm<MagicItemFormData>({
         resolver: zodResolver(magicItemSchema),
         defaultValues: {
             id: item?.id,
             name: item?.name ?? '',
-            type: item?.type ?? '',
+            type: item?.type ?? fallbackType,
             rarity: item?.rarity ?? 'Comune',
             attunement: item?.attunement ?? 'No',
             description: item?.description ?? '',
@@ -275,13 +348,16 @@ export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, on
     });
 
     const wasOpenRef = useRef(false);
+    const initialNameRef = useRef<string>('');
 
     useEffect(() => {
         if (isOpen && !wasOpenRef.current) {
+            initialNameRef.current = item?.name ?? '';
+            const initialType = item?.type ?? fallbackType;
             form.reset({
                 id: item?.id,
                 name: item?.name ?? '',
-                type: item?.type ?? '',
+                type: initialType,
                 rarity: item?.rarity ?? 'Comune',
                 attunement: item?.attunement ?? 'No',
                 description: item?.description ?? '',
@@ -292,10 +368,11 @@ export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, on
                 techType: item?.techType ?? 'damage',
                 imageUrl: item?.imageUrl ?? '',
             });
+            setCustomTypeMode(Boolean(initialType && !EQUIPMENT_TYPE_VALUE_SET.has(initialType)));
             setDescriptionBackup(null);
         }
         wasOpenRef.current = isOpen;
-    }, [isOpen, item, form]);
+    }, [isOpen, item, fallbackType, form]);
 
     const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -342,7 +419,9 @@ export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, on
                 form.setValue('name', String(filled.name).trim(), opts);
             }
             if (filled.type && (isGenericType(currentValues.type) || !dirty.type)) {
-                form.setValue('type', String(filled.type).trim(), opts);
+                const nextType = String(filled.type).trim();
+                form.setValue('type', nextType, opts);
+                setCustomTypeMode(!EQUIPMENT_TYPE_VALUE_SET.has(nextType));
                 updatedCount++;
             }
             if (filled.rarity && (isEmpty(currentValues.rarity) || !dirty.rarity)) {
@@ -472,7 +551,11 @@ export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, on
             setDescriptionBackup(currentValues.description ?? '');
 
             if (filled.name && isEmpty(currentValues.name)) form.setValue('name', String(filled.name).trim(), opts);
-            if (filled.type && (isGenericType(currentValues.type) || !dirty.type)) form.setValue('type', String(filled.type).trim(), opts);
+            if (filled.type && (isGenericType(currentValues.type) || !dirty.type)) {
+                const nextType = String(filled.type).trim();
+                form.setValue('type', nextType, opts);
+                setCustomTypeMode(!EQUIPMENT_TYPE_VALUE_SET.has(nextType));
+            }
             if (filled.rarity && (isEmpty(currentValues.rarity) || !dirty.rarity)) form.setValue('rarity', String(filled.rarity).trim(), opts);
             if (filled.attunement && (isEmpty(currentValues.attunement) || !dirty.attunement)) form.setValue('attunement', String(filled.attunement).trim(), opts);
             if (filled.cost && isEmpty(currentValues.cost)) form.setValue('cost', String(filled.cost).trim(), opts);
@@ -504,11 +587,13 @@ export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, on
     const handleSubmit = async (values: MagicItemFormData) => {
         const isEditingExistingCampaignItem = Boolean(values.id && item?.campaignId && item.campaignId !== 'system');
         const resolvedCampaignId = isEditingExistingCampaignItem ? item!.campaignId! : 'system';
-        const savePayload: MagicItemFormData & { campaignId: string; target?: string } = {
+        const prevName = initialNameRef.current.trim();
+        const savePayload: MagicItemFormData & { campaignId: string; target?: string; previousName?: string } = {
             ...values,
             attunement: values.attunement ?? 'No',
             campaignId: resolvedCampaignId,
             ...(isEditingExistingCampaignItem ? {} : { target: 'system' }),
+            ...(prevName ? { previousName: prevName } : {}),
         };
         const res: any = await onSave(savePayload);
         if (res && res.success === false) {
@@ -520,14 +605,23 @@ export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, on
             return;
         }
         const savedId = res?.data?.id || values.id;
-        onLocalSaved?.({
+        const savedItemRecord = {
             ...values,
             id: savedId,
             attunement: values.attunement ?? 'No',
             campaignId: resolvedCampaignId,
             source: 'created',
-        } as MagicItem);
+        } as MagicItem;
+        onLocalSaved?.(savedItemRecord);
         if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+                new CustomEvent('dnd-equipment-propagated', {
+                    detail: {
+                        item: savedItemRecord,
+                        previousName: prevName || undefined,
+                    },
+                })
+            );
             window.dispatchEvent(new CustomEvent('dnd-data-updated', { detail: { full: true } }));
         }
         const destCategory = classifyEquipmentCategory(values);
@@ -573,7 +667,56 @@ export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, on
                             <div className="flex flex-col sm:flex-row gap-4">
                                 <div className="flex-1 space-y-4">
                                     <FormField control={form.control} name="name" render={({ field }) => (<FormItem><FormLabel>Nome</FormLabel><FormControl><Input {...field} /></FormControl><FormMessage /></FormItem>)} />
-                                    <FormField control={form.control} name="type" render={({ field }) => (<FormItem><FormLabel>Tipo</FormLabel><FormControl><Input placeholder="es. Arma (spada lunga), Armatura (piastre)..." {...field} /></FormControl><FormMessage /></FormItem>)} />
+                                    <FormField control={form.control} name="type" render={({ field }) => {
+                                        const isCustomValue = customTypeMode || (Boolean(field.value) && !EQUIPMENT_TYPE_VALUE_SET.has(field.value));
+                                        const selectValue = isCustomValue ? '__custom__' : (field.value || fallbackType);
+                                        return (
+                                            <FormItem>
+                                                <FormLabel>Tipo</FormLabel>
+                                                <FormControl>
+                                                    <div className="space-y-2">
+                                                        <select
+                                                            value={selectValue}
+                                                            onChange={(e) => {
+                                                                const val = e.target.value;
+                                                                if (val === '__custom__') {
+                                                                    setCustomTypeMode(true);
+                                                                    if (EQUIPMENT_TYPE_VALUE_SET.has(field.value)) {
+                                                                        field.onChange('');
+                                                                    }
+                                                                } else {
+                                                                    setCustomTypeMode(false);
+                                                                    field.onChange(val);
+                                                                }
+                                                            }}
+                                                            className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                                                        >
+                                                            {orderedTypeGroups.map((group) => (
+                                                                <optgroup key={group.id} label={group.label}>
+                                                                    {group.options.map((opt) => (
+                                                                        <option key={opt} value={opt}>{opt}</option>
+                                                                    ))}
+                                                                </optgroup>
+                                                            ))}
+                                                            <optgroup label="Altro">
+                                                                <option value="__custom__">Altro (personalizzato)...</option>
+                                                            </optgroup>
+                                                        </select>
+                                                        {isCustomValue && (
+                                                            <Input
+                                                                placeholder="es. Arma (spada lunga), Armatura (piastre)..."
+                                                                value={field.value ?? ''}
+                                                                onChange={field.onChange}
+                                                                onBlur={field.onBlur}
+                                                                name={field.name}
+                                                            />
+                                                        )}
+                                                    </div>
+                                                </FormControl>
+                                                <FormMessage />
+                                            </FormItem>
+                                        );
+                                    }} />
                                 </div>
                                 <div className="w-full sm:w-32 space-y-2">
                                     <Label>Miniatura / Immagine</Label>
@@ -1014,9 +1157,7 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
     () =>
       mode === 'armory'
         ? { type: 'Arma', rarity: 'Comune', techType: 'damage' }
-        : mode === 'magic'
-          ? { type: 'Oggetto meraviglioso', rarity: 'Comune', techType: 'none' }
-          : { type: 'Personalizzato', rarity: 'Comune', techType: 'damage' },
+        : { type: 'Oggetto comune', rarity: 'Comune', techType: 'none' },
     [mode]
   );
 

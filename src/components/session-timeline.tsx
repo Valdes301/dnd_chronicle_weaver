@@ -465,6 +465,10 @@ export function SessionTimeline({
       rewards: Reward[],
       characterEvents: (CharacterEvent & { characterName: string, characterType: string })[]
   } | null>(null);
+  const lootModalRef = useRef<{ session: Session } | null>(null);
+  const storyModalTabRef = useRef<'storia' | 'mappe' | 'loot' | 'png'>('loot');
+  lootModalRef.current = lootModalData ? { session: lootModalData.session } : null;
+  storyModalTabRef.current = storyModalTab;
 
   // Trigger Assegnazione XP Post-Sessione
   const [xpModalData, setXpModalData] = useState<{ sessionId: string, xp: number } | null>(null);
@@ -731,12 +735,23 @@ export function SessionTimeline({
     }
   };
 
+  useEffect(() => {
+    const onEquipmentPropagated = () => {
+      if (lootModalRef.current) {
+        void handleOpenLoot(lootModalRef.current.session, storyModalTabRef.current);
+      }
+    };
+    window.addEventListener('dnd-equipment-propagated', onEquipmentPropagated);
+    return () => window.removeEventListener('dnd-equipment-propagated', onEquipmentPropagated);
+  }, [handleOpenLoot]);
+
   const handleSaveItemFromLoot = async (itemData: Partial<MagicItem> & { campaignId: string }) => {
     const result = await actions.saveMagicItem(itemData);
     if (result.success) {
         toast({ title: "Oggetto Aggiornato!" });
         if (lootModalData) handleOpenLoot(lootModalData.session, 'loot');
     }
+    return result;
   };
 
   const handleSaveMonsterFromLoot = async (monsterData: any & { campaignId: string }) => {
@@ -1065,10 +1080,33 @@ export function SessionTimeline({
                         <div className="grid gap-2 sm:grid-cols-2">
                           {lootModalData.items.map(item => (
                             <div key={item.id} className="flex items-center justify-between gap-2 p-3 rounded-lg border bg-muted/20 group hover:bg-muted/30 transition-colors">
-                              <div className="flex flex-col min-w-0">
-                                <span className="font-bold text-sm truncate">{item.name}</span>
-                                <span className="text-[10px] text-muted-foreground uppercase">{item.type} · {item.rarity}</span>
-                              </div>
+                              {onEntityClick ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onEntityClick({
+                                      id: item.id,
+                                      name: item.name,
+                                      type: 'MagicItem',
+                                      description: item.description || '',
+                                      stats: item,
+                                    })
+                                  }
+                                  className="flex flex-col min-w-0 flex-1 text-left cursor-pointer hover:text-primary transition-colors"
+                                >
+                                  <span className="font-bold text-sm truncate">{item.name}</span>
+                                  <span className="text-[10px] text-muted-foreground uppercase">
+                                    {[item.type, item.damage, item.rarity].filter(Boolean).join(' · ')}
+                                  </span>
+                                </button>
+                              ) : (
+                                <div className="flex flex-col min-w-0">
+                                  <span className="font-bold text-sm truncate">{item.name}</span>
+                                  <span className="text-[10px] text-muted-foreground uppercase">
+                                    {[item.type, item.damage, item.rarity].filter(Boolean).join(' · ')}
+                                  </span>
+                                </div>
+                              )}
                               <div className="flex items-center gap-1 shrink-0">
                                 <SendToBackpackDialog
                                   item={item}

@@ -39,6 +39,7 @@ import {
   Pencil,
   Save,
   Scale,
+  Sparkles,
   Sword,
   Swords,
   Wand,
@@ -97,6 +98,23 @@ interface SheetInfoModalProps {
   onNavigateToSection?: (view: string) => void;
   onRulesUpdated?: () => void;
   onCompendiaUpdated?: () => void;
+  onOpenAiGenerate?: (req: {
+    kind: 'spell' | 'skill';
+    name: string;
+    initialSpell?: {
+      level?: string | number;
+      school?: string;
+      casting_time?: string;
+      range?: string;
+      components?: string;
+      duration?: string;
+      description?: string;
+    };
+    initialSkill?: {
+      ability?: string;
+      description?: string;
+    };
+  }) => void;
 }
 
 const SKILL_NAME_ALIASES: Record<string, string> = {
@@ -183,6 +201,7 @@ export function SheetInfoModal({
   onNavigateToSection,
   onRulesUpdated,
   onCompendiaUpdated,
+  onOpenAiGenerate,
 }: SheetInfoModalProps) {
   const { toast } = useToast();
   const {
@@ -540,11 +559,12 @@ export function SheetInfoModal({
       } else if (resolved.kind === 'item') {
         const existingMagic = resolved.matchedMagic;
         const it = resolved.displayItem;
-        const res = await actions.saveMagicItem({
+        const itemPayload = {
           ...(existingMagic?.source === 'created' && existingMagic?.id
             ? { id: existingMagic.id }
             : {}),
           campaignId,
+          previousName: it.name,
           name: draftTitle.trim(),
           type: draftType.trim() || it.type,
           rarity: draftRarity.trim() || 'Comune',
@@ -555,11 +575,24 @@ export function SheetInfoModal({
           mastery: draftMastery.trim() || null,
           techType: it.techType || 'none',
           description: draftContent,
-        });
+        };
+        const res = await actions.saveMagicItem(itemPayload);
         ok = Boolean(res?.success);
         errMsg = res?.error || '';
         if (ok) {
-          window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+          window.dispatchEvent(
+            new CustomEvent('dnd-equipment-propagated', {
+              detail: {
+                item: {
+                  ...itemPayload,
+                  id: (res as any)?.data?.id || existingMagic?.id,
+                  source: 'created',
+                },
+                previousName: it.name,
+              },
+            })
+          );
+          window.dispatchEvent(new CustomEvent('dnd-data-updated', { detail: { full: true } }));
           onCompendiaUpdated?.();
         }
       }
@@ -1005,6 +1038,89 @@ export function SheetInfoModal({
                 Apri in {resolved.sectionLabel}
               </Button>
             )}
+            {!isEditing &&
+              onOpenAiGenerate &&
+              resolved.kind === 'spell' &&
+              !resolved.spell &&
+              resolved.name.trim().length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="gap-1.5 text-xs bg-amber-600/90 hover:bg-amber-500 text-stone-950 font-semibold border border-amber-400/70"
+                  onClick={() => {
+                    const req = {
+                      kind: 'spell' as const,
+                      name: resolved.name.trim(),
+                      initialSpell: {
+                        level: resolved.level,
+                        school: resolved.school,
+                        casting_time: resolved.casting_time,
+                        range: resolved.range,
+                        components: resolved.components,
+                        duration: resolved.duration,
+                        description:
+                          target.kind === 'spell' ? target.fallbackNotes || '' : '',
+                      },
+                    };
+                    onClose();
+                    onOpenAiGenerate(req);
+                  }}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Genera con IA e salva in Incantesimi
+                </Button>
+              )}
+            {!isEditing &&
+              onOpenAiGenerate &&
+              resolved.kind === 'skill' &&
+              !resolved.skill &&
+              resolved.canonicalName.trim().length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="gap-1.5 text-xs bg-amber-600/90 hover:bg-amber-500 text-stone-950 font-semibold border border-amber-400/70"
+                  onClick={() => {
+                    const req = {
+                      kind: 'skill' as const,
+                      name: resolved.canonicalName.trim(),
+                      initialSkill: {
+                        ability: resolved.ability,
+                      },
+                    };
+                    onClose();
+                    onOpenAiGenerate(req);
+                  }}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Genera con IA e salva in Abilità
+                </Button>
+              )}
+            {!isEditing &&
+              onOpenAiGenerate &&
+              resolved.kind === 'manual' &&
+              !resolved.rule &&
+              resolved.title.trim().length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="gap-1.5 text-xs bg-amber-600/90 hover:bg-amber-500 text-stone-950 font-semibold border border-amber-400/70"
+                  onClick={() => {
+                    const req = {
+                      kind: 'skill' as const,
+                      name: resolved.title.trim(),
+                      initialSkill: {
+                        description:
+                          target.kind === 'manual' ? target.fallbackContent || '' : '',
+                      },
+                    };
+                    onClose();
+                    onOpenAiGenerate(req);
+                  }}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Genera con IA e salva in Abilità
+                </Button>
+              )}
           </div>
 
           <div className="flex items-center gap-2 ml-auto">

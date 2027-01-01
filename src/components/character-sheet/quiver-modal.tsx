@@ -13,7 +13,9 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowRightLeft,
+  ArrowUp,
   Crosshair,
   Minus,
   Plus,
@@ -118,6 +120,7 @@ export function QuiverModal({
   const [modalTab, setModalTab] = useState<'ammo' | 'settings'>('ammo');
   const [newAmmoQuery, setNewAmmoQuery] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
 
   const quiverId = quiver?.id || null;
 
@@ -125,6 +128,7 @@ export function QuiverModal({
     setModalTab('ammo');
     setNewAmmoQuery('');
     setConfirmDelete(false);
+    setQtyDrafts({});
   }, [quiverId]);
 
   const otherQuivers = useMemo(
@@ -140,11 +144,13 @@ export function QuiverModal({
   if (!quiver) return null;
 
   const stats = getQuiverStats(quiver);
+  const visibleAmmo = (quiver.ammo || []).filter((a) => (Number(a.quantity) || 0) > 0);
 
   const handleClose = () => {
     setModalTab('ammo');
     setNewAmmoQuery('');
     setConfirmDelete(false);
+    setQtyDrafts({});
     onClose();
   };
 
@@ -214,17 +220,67 @@ export function QuiverModal({
   };
 
   const updateAmmoItem = (ammoId: string, patch: Partial<SheetAmmoItem>) => {
+    if (patch.quantity !== undefined && patch.quantity <= 0) {
+      setQtyDrafts((prev) => {
+        if (!(ammoId in prev)) return prev;
+        const next = { ...prev };
+        delete next[ammoId];
+        return next;
+      });
+      onUpdate({
+        ...quiver,
+        ammo: (quiver.ammo || []).filter((a) => a.id !== ammoId),
+      });
+      return;
+    }
     onUpdate({
       ...quiver,
-      ammo: (quiver.ammo || []).map((a) => (a.id === ammoId ? { ...a, ...patch } : a)),
+      ammo: (quiver.ammo || [])
+        .map((a) => (a.id === ammoId ? { ...a, ...patch } : a))
+        .filter((a) => (Number(a.quantity) || 0) > 0),
     });
   };
 
   const removeAmmoItem = (ammoId: string) => {
+    setQtyDrafts((prev) => {
+      if (!(ammoId in prev)) return prev;
+      const next = { ...prev };
+      delete next[ammoId];
+      return next;
+    });
     onUpdate({
       ...quiver,
       ammo: (quiver.ammo || []).filter((a) => a.id !== ammoId),
     });
+  };
+
+  const moveAmmoItem = (ammoId: string, delta: -1 | 1) => {
+    const cleanList = (quiver.ammo || []).filter((a) => (Number(a.quantity) || 0) > 0);
+    const idx = cleanList.findIndex((a) => a.id === ammoId);
+    const target = idx + delta;
+    if (idx < 0 || target < 0 || target >= cleanList.length) return;
+    const next = [...cleanList];
+    const [moved] = next.splice(idx, 1);
+    next.splice(target, 0, moved);
+    onUpdate({ ...quiver, ammo: next });
+  };
+
+  const commitAmmoQtyDraft = (ammo: SheetAmmoItem, rawValue?: string) => {
+    const raw = (rawValue ?? qtyDrafts[ammo.id] ?? '').trim();
+    setQtyDrafts((prev) => {
+      if (!(ammo.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[ammo.id];
+      return next;
+    });
+    if (raw === '') return;
+    const parsed = parseInt(raw, 10);
+    if (Number.isNaN(parsed)) return;
+    if (parsed <= 0) {
+      removeAmmoItem(ammo.id);
+    } else if (parsed !== (Number(ammo.quantity) || 0)) {
+      updateAmmoItem(ammo.id, { quantity: parsed });
+    }
   };
 
   const handleApplyQuiverSuggestion = (item: any) => {
@@ -419,13 +475,13 @@ export function QuiverModal({
                   </span>
                 </div>
 
-                {(quiver.ammo || []).length === 0 ? (
+                {visibleAmmo.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-border/70 p-4 text-center text-xs text-muted-foreground italic">
                     Questa faretra è vuota. Usa uno dei pulsanti rapidi o cerca qui sopra per inserire frecce, quadrelli o altre munizioni.
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {(quiver.ammo || []).map((ammo) => {
+                    {visibleAmmo.map((ammo, ammoIdx) => {
                       const unitKg = parseWeightKg(ammo.unitWeight);
                       const rowTotalKg = quiver.isMagicWeightless
                         ? 0
@@ -437,12 +493,34 @@ export function QuiverModal({
                           className="rounded-lg border border-border/70 bg-background/60 p-2.5 space-y-2"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1 min-w-0 flex-1">
+                              {visibleAmmo.length > 1 && (
+                                <div className="flex flex-col shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={ammoIdx === 0}
+                                    onClick={() => moveAmmoItem(ammo.id, -1)}
+                                    className="h-4 w-5 flex items-center justify-center rounded-t border border-border/60 bg-background hover:bg-muted disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+                                    title="Sposta su"
+                                  >
+                                    <ArrowUp className="h-2.5 w-2.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={ammoIdx === visibleAmmo.length - 1}
+                                    onClick={() => moveAmmoItem(ammo.id, 1)}
+                                    className="h-4 w-5 flex items-center justify-center rounded-b border border-t-0 border-border/60 bg-background hover:bg-muted disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+                                    title="Sposta giù"
+                                  >
+                                    <ArrowDown className="h-2.5 w-2.5" />
+                                  </button>
+                                </div>
+                              )}
                               <input
                                 type="text"
                                 value={ammo.name}
                                 onChange={(e) => updateAmmoItem(ammo.id, { name: e.target.value })}
-                                className={cn(inputClass, 'font-semibold text-xs h-8')}
+                                className={cn(inputClass, 'font-semibold text-xs h-8 flex-1 min-w-0')}
                               />
                             </div>
 
@@ -451,11 +529,20 @@ export function QuiverModal({
                                 type="button"
                                 size="icon"
                                 variant="outline"
-                                onClick={() =>
-                                  updateAmmoItem(ammo.id, {
-                                    quantity: Math.max(0, (Number(ammo.quantity) || 0) - 1),
-                                  })
-                                }
+                                onClick={() => {
+                                  const nextQty = (Number(ammo.quantity) || 0) - 1;
+                                  setQtyDrafts((prev) => {
+                                    if (!(ammo.id in prev)) return prev;
+                                    const next = { ...prev };
+                                    delete next[ammo.id];
+                                    return next;
+                                  });
+                                  if (nextQty <= 0) {
+                                    removeAmmoItem(ammo.id);
+                                  } else {
+                                    updateAmmoItem(ammo.id, { quantity: nextQty });
+                                  }
+                                }}
                                 className="h-8 w-8"
                                 title="Spara / Rimuovi 1"
                               >
@@ -464,23 +551,40 @@ export function QuiverModal({
                               <input
                                 type="number"
                                 min={0}
-                                value={ammo.quantity}
-                                onChange={(e) =>
-                                  updateAmmoItem(ammo.id, {
-                                    quantity: Math.max(0, parseInt(e.target.value, 10) || 0),
-                                  })
-                                }
+                                value={qtyDrafts[ammo.id] ?? String(ammo.quantity)}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  setQtyDrafts((prev) => ({ ...prev, [ammo.id]: raw }));
+                                  const parsed = parseInt(raw, 10);
+                                  if (!Number.isNaN(parsed) && parsed > 0) {
+                                    updateAmmoItem(ammo.id, { quantity: parsed });
+                                  }
+                                }}
+                                onBlur={(e) => commitAmmoQtyDraft(ammo, e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    commitAmmoQtyDraft(ammo, (e.target as HTMLInputElement).value);
+                                    (e.target as HTMLInputElement).blur();
+                                  }
+                                }}
                                 className={cn(inputClass, 'w-14 h-8 text-center font-mono font-bold px-1')}
                               />
                               <Button
                                 type="button"
                                 size="icon"
                                 variant="outline"
-                                onClick={() =>
+                                onClick={() => {
+                                  setQtyDrafts((prev) => {
+                                    if (!(ammo.id in prev)) return prev;
+                                    const next = { ...prev };
+                                    delete next[ammo.id];
+                                    return next;
+                                  });
                                   updateAmmoItem(ammo.id, {
                                     quantity: (Number(ammo.quantity) || 0) + 1,
-                                  })
-                                }
+                                  });
+                                }}
                                 className="h-8 w-8"
                                 title="Recupera / Aggiungi 1"
                               >
@@ -516,7 +620,7 @@ export function QuiverModal({
                                 type="text"
                                 value={ammo.damage || ''}
                                 onChange={(e) => updateAmmoItem(ammo.id, { damage: e.target.value })}
-                                placeholder="—"
+                                placeholder="Es. 1d8, +1d6 fuoco"
                                 className={cn(inputClass, 'h-7 text-[11px]')}
                               />
                             </div>

@@ -244,7 +244,7 @@ export function MagicItemDetailCard({ item }: { item: any }) {
                             </Badge>
                             {stats.rarity && <Badge variant="outline" className="text-[10px] uppercase">{stats.rarity}</Badge>}
                             <TechBadge 
-                                value={stats.armorClass || stats.damage} 
+                                value={isArmor ? (stats.damage || stats.armorClass) : (stats.armorClass || stats.damage)} 
                                 type={stats.techType || (isArmor ? 'defense' : isWeapon ? 'damage' : 'none')} 
                             />
                         </div>
@@ -252,11 +252,25 @@ export function MagicItemDetailCard({ item }: { item: any }) {
 
                     <div className="grid grid-cols-1 gap-1">
                         <DetailItem label="Costo" value={stats.cost} />
-                        {stats.armorClass && <DetailItem label="Classe Armatura" value={stats.armorClass} />}
+                        {isArmor ? (
+                            <>
+                                {(stats.armorClass || stats.damage) && (
+                                    <DetailItem label="Classe Armatura" value={stats.armorClass || stats.damage} />
+                                )}
+                                {stats.damage && stats.armorClass && stats.damage !== stats.armorClass && (
+                                    <DetailItem label="Danno / Effetto" value={stats.damage} />
+                                )}
+                            </>
+                        ) : (
+                            <>
+                                {stats.armorClass && <DetailItem label="Classe Armatura" value={stats.armorClass} />}
+                                {stats.damage && <DetailItem label="Danno / Effetto" value={stats.damage} />}
+                            </>
+                        )}
                         {stats.strength && <DetailItem label="Forza Richiesta" value={stats.strength} />}
                         {stats.stealth && <DetailItem label="Furtività" value={stats.stealth} />}
-                        {stats.damage && <DetailItem label="Danno / Effetto" value={stats.damage} />}
                         {stats.properties && <DetailItem label="Proprietà" value={stats.properties} />}
+                        {stats.mastery && <DetailItem label="Padronanza" value={stats.mastery} />}
                         {stats.weight && <DetailItem label="Peso" value={stats.weight} />}
                         {stats.attunement && stats.attunement !== 'No' && <DetailItem label="Sintonia" value={stats.attunement} />}
                     </div>

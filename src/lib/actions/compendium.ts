@@ -23,6 +23,7 @@ import { expandLore, refineLoreDraft } from '@/ai/flows/expand-lore';
 import { consolidateAndDeduplicateLore, synthesizeInboxNotes } from '@/ai/flows/consolidate-lore';
 import { formatNarrativeText, formatTitleOrTag, sanitizeMonsterType, cleanAiHallucinatoryLoops } from '@/lib/formatter';
 import { extractBaseName, normalizeCompendiumName, actionResponse } from '@/lib/utils';
+import { propagateItemEditToBackpackRow, propagateItemEditToSheetData } from '@/lib/equipment-sync';
 import { logAiError } from '@/lib/ai-logger';
 import type { Session, CampaignWithRelations, Campaign, MagicItem, Monster, PlayerCharacter, Spell, Skill, LetterPreset, Shop, WorldLocation, Npc, NpcDetails, Combat, CombatDetails, GenerateCombatInput, GenerateNpcInput, GenerateShopInput, GenerateLocationInput, Reward, GenerateTreasureInput, CharacterEvent, StoryArc, HomebrewRule, ApiStats, LoreEntry, LoreVersion, GranularQuestConfig, PcXpAward, ExistenceConflictResult, BulkImportPayload } from '@/lib/types';
 import { getLevelFromXp } from '@/lib/dnd5e-xp';
@@ -50,6 +51,75 @@ import {
   type PresetModelItem
 } from './utils';
 
+function propagateEquipmentEditToDb(
+    editedItem: any,
+    previousName?: string,
+    scopeCampaignId?: string
+) {
+    try {
+        const now = new Date().toISOString();
+        const isGlobalScope = !scopeCampaignId || scopeCampaignId === 'system';
+
+        db.transaction(() => {
+            const bpRows = (
+                isGlobalScope
+                    ? db.prepare("SELECT * FROM CharacterBackpackItem").all()
+                    : db.prepare("SELECT * FROM CharacterBackpackItem WHERE campaignId = ?").all(scopeCampaignId)
+            ) as any[];
+
+            const updateBpStmt = db.prepare(`
+                UPDATE CharacterBackpackItem
+                SET name = ?, category = ?, rarity = ?, cost = ?, damage = ?, properties = ?, weight = ?, mastery = ?, description = ?, imageUrl = ?
+                WHERE id = ?
+            `);
+
+            for (const row of bpRows) {
+                const updatedBp = propagateItemEditToBackpackRow(row, editedItem, previousName);
+                if (updatedBp) {
+                    updateBpStmt.run(
+                        updatedBp.name,
+                        updatedBp.category,
+                        updatedBp.rarity ?? null,
+                        updatedBp.cost ?? null,
+                        updatedBp.damage ?? null,
+                        updatedBp.properties ?? null,
+                        updatedBp.weight ?? null,
+                        updatedBp.mastery ?? null,
+                        updatedBp.description ?? null,
+                        updatedBp.imageUrl ?? null,
+                        row.id
+                    );
+                }
+            }
+
+            const pcRows = (
+                isGlobalScope
+                    ? db.prepare("SELECT id, armorClass, sheetData FROM PlayerCharacter WHERE sheetData IS NOT NULL").all()
+                    : db.prepare("SELECT id, armorClass, sheetData FROM PlayerCharacter WHERE campaignId = ? AND sheetData IS NOT NULL").all(scopeCampaignId)
+            ) as Array<{ id: string; armorClass?: string | null; sheetData?: string | null }>;
+
+            const updatePcStmt = db.prepare("UPDATE PlayerCharacter SET sheetData = ?, armorClass = ?, updatedAt = ? WHERE id = ?");
+
+            for (const pc of pcRows) {
+                if (!pc.sheetData) continue;
+                try {
+                    const parsed = JSON.parse(pc.sheetData);
+                    if (!parsed || typeof parsed !== 'object') continue;
+                    const updatedSheet = propagateItemEditToSheetData(parsed, editedItem, previousName);
+                    if (!updatedSheet) continue;
+                    const nextAc =
+                        typeof updatedSheet.armorClass === 'number' && Number.isFinite(updatedSheet.armorClass)
+                            ? String(updatedSheet.armorClass)
+                            : (pc.armorClass ?? null);
+                    updatePcStmt.run(JSON.stringify(updatedSheet), nextAc, now, pc.id);
+                } catch {}
+            }
+        })();
+    } catch (err) {
+        console.warn('[saveMagicItem/propagate] Avviso propagazione equipaggiamento:', err);
+    }
+}
+
 export async function saveMagicItem(item: any) {
     try {
         const now = new Date().toISOString();
@@ -59,9 +129,15 @@ export async function saveMagicItem(item: any) {
             : ensureValidCampaignId(item.campaignId);
         const formattedName = formatTitleOrTag(item.name) || 'Oggetto Magico';
         const existingById = item.id
-            ? (db.prepare("SELECT id, campaignId FROM MagicItem WHERE id = ?").get(item.id) as { id: string; campaignId: string } | undefined)
+            ? (db.prepare("SELECT id, campaignId, name FROM MagicItem WHERE id = ?").get(item.id) as { id: string; campaignId: string; name?: string } | undefined)
             : undefined;
-        const existingByName = db.prepare("SELECT id, campaignId FROM MagicItem WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) AND campaignId = ?").get(formattedName, campaignId) as { id: string; campaignId: string } | undefined;
+        const existingByName = db.prepare("SELECT id, campaignId, name FROM MagicItem WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) AND campaignId = ?").get(formattedName, campaignId) as { id: string; campaignId: string; name?: string } | undefined;
+
+        const previousName =
+            (item.previousName && String(item.previousName).trim()) ||
+            existingById?.name ||
+            existingByName?.name ||
+            undefined;
 
         let id: string;
         if (existingById && existingById.campaignId === campaignId) {
@@ -119,6 +195,17 @@ export async function saveMagicItem(item: any) {
         if (item.sessionId) {
             db.prepare(`INSERT OR IGNORE INTO SessionLoot (sessionId, entityId, entityType) VALUES (?, ?, 'item')`).run(item.sessionId, id);
         }
+        propagateEquipmentEditToDb(
+            {
+                ...d,
+                ...(item.properties !== undefined ? { properties: item.properties } : {}),
+                ...(item.armorClass !== undefined ? { armorClass: item.armorClass } : {}),
+                ...(item.strength !== undefined ? { strength: item.strength } : {}),
+                ...(item.stealth !== undefined ? { stealth: item.stealth } : {}),
+            },
+            previousName,
+            campaignId
+        );
         return actionResponse({ id });
     } catch (e: any) { return actionResponse(null, e?.message || "Errore salvataggio oggetto magico"); }
 }
@@ -501,6 +588,14 @@ export async function saveArmor(armor: any) {
         const id = armor.id || randomUUID();
         const now = new Date().toISOString();
         const cols = getTableCols('MagicItem');
+        const existing = armor.id
+            ? (db.prepare("SELECT name, campaignId FROM MagicItem WHERE id = ?").get(armor.id) as { name?: string; campaignId?: string } | undefined)
+            : undefined;
+        const previousName =
+            (armor.previousName && String(armor.previousName).trim()) ||
+            existing?.name ||
+            undefined;
+        const resolvedCampaignId = armor.campaignId || existing?.campaignId || 'system';
         const d: Record<string, any> = {
             id,
             name: formatTitleOrTag(armor.name) || 'Armatura',
@@ -508,13 +603,30 @@ export async function saveArmor(armor: any) {
             rarity: armor.rarity || 'Comune',
             description: cleanAiHallucinatoryLoops(armor.description) || '',
             cost: armor.cost || 'N/D',
-            campaignId: armor.campaignId,
+            damage: armor.armorClass || armor.damage || '',
+            weight: armor.weight || '',
+            techType: armor.techType || 'defense',
+            campaignId: resolvedCampaignId,
             createdAt: now,
             updatedAt: now
         };
         const insertCols = Object.keys(d).filter(c => cols.includes(c.toLowerCase()));
         const placeholders = insertCols.map(() => '?').join(',');
-        db.prepare(`INSERT INTO MagicItem (${insertCols.join(',')}) VALUES (${placeholders}) ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, updatedAt=excluded.updatedAt`).run(...insertCols.map(c => d[c]));
+        const updateSet = insertCols
+            .filter(c => !['id', 'campaignid', 'createdat'].includes(c.toLowerCase()))
+            .map(c => `${c}=excluded.${c}`)
+            .join(', ');
+        db.prepare(`INSERT INTO MagicItem (${insertCols.join(',')}) VALUES (${placeholders}) ON CONFLICT(id) DO UPDATE SET ${updateSet}`).run(...insertCols.map(c => d[c]));
+        propagateEquipmentEditToDb(
+            {
+                ...d,
+                armorClass: armor.armorClass || armor.damage || '',
+                strength: armor.strength,
+                stealth: armor.stealth,
+            },
+            previousName,
+            resolvedCampaignId
+        );
         return actionResponse({ success: true, id });
     } catch (e: any) {
         return actionResponse(null, e.message);
@@ -1106,9 +1218,46 @@ export async function saveWeapon(weapon: any) {
         const now = new Date().toISOString();
         const cols = getTableCols('Weapon');
         const id = weapon.id || randomUUID();
-        const d: Record<string, any> = { id, campaignId: weapon.campaignId || 'system', name: weapon.name, category: weapon.category || 'Semplice', damage: weapon.damage || '1d6', damageType: weapon.damageType || 'Perforante', properties: weapon.properties || '', cost: weapon.cost || '1 MO', weight: weapon.weight || '1 kg', createdAt: now, updatedAt: now };
+        const existing = weapon.id
+            ? (db.prepare("SELECT name, campaignId FROM Weapon WHERE id = ?").get(weapon.id) as { name?: string; campaignId?: string } | undefined)
+            : undefined;
+        const previousName =
+            (weapon.previousName && String(weapon.previousName).trim()) ||
+            existing?.name ||
+            undefined;
+        const campaignId = weapon.campaignId || existing?.campaignId || 'system';
+        const combinedDamage =
+            weapon.damage && weapon.damageType && !String(weapon.damage).toLowerCase().includes(String(weapon.damageType).toLowerCase())
+                ? `${weapon.damage} ${weapon.damageType}`.trim()
+                : (weapon.damage || '1d6');
+        const d: Record<string, any> = {
+            id,
+            campaignId,
+            name: weapon.name,
+            category: weapon.category || 'Semplice',
+            type: weapon.type || weapon.category || 'Arma',
+            damage: weapon.damage || '1d6',
+            damageType: weapon.damageType || 'Perforante',
+            properties: weapon.properties || '',
+            mastery: weapon.mastery || '',
+            cost: weapon.cost || '1 MO',
+            weight: weapon.weight || '1 kg',
+            rarity: weapon.rarity || 'Comune',
+            createdAt: now,
+            updatedAt: now
+        };
         const insertCols = Object.keys(d).filter(c => cols.includes(c.toLowerCase()));
         db.prepare(`INSERT OR REPLACE INTO Weapon (${insertCols.join(',')}) VALUES (${insertCols.map(() => '?').join(',')})`).run(...insertCols.map(c => d[c]));
+        propagateEquipmentEditToDb(
+            {
+                ...d,
+                damage: combinedDamage,
+                techType: 'damage',
+                description: weapon.description || '',
+            },
+            previousName,
+            campaignId
+        );
         return actionResponse(true, { id });
     } catch (e: any) { return actionResponse(false, null, e?.message || "Errore salvataggio arma"); }
 }

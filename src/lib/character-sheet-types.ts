@@ -26,6 +26,8 @@ export interface SheetFeatureItem {
 export interface RangerSheetData {
   classTemplateId?: string;
   classLocked?: boolean;
+  featuresManualOrder?: boolean;
+  quiverOrder?: string[];
   pendingLevelUp?: {
     fromLevel: number;
     toLevel: number;
@@ -215,6 +217,18 @@ export interface RangerSheetData {
     feet: { name: string; description: string; desc?: string; attuned: boolean; weight?: string; backpackItemId?: string };
   };
 
+  extraWornSlots?: Array<{
+    id: string;
+    kind: 'ring' | 'neck';
+    label?: string;
+    name: string;
+    desc?: string;
+    description?: string;
+    attuned?: boolean;
+    weight?: string;
+    backpackItemId?: string;
+  }>;
+
   armors: Array<{
     id: string;
     name: string;
@@ -279,11 +293,13 @@ export interface RangerSheetData {
   attunements: [boolean, boolean, boolean];
   attunementSlots?: string[];
 
-  // --- PAGINA 3: SCHEDA INCANTESIMI ---
+  // --- PAGINA 3: SCHEDA MAGIE E INCANTESIMI ---
   spellcasting: {
     ability: string;
     cantripsKnown: number;
     spellsPreparedCount: number;
+    maxPreparedOverride?: number | null;
+    maxCantripsOverride?: number | null;
     modifierOverride?: number | null;
     spellAttackBonusOverride?: string | null;
     spellSaveDCOverride?: string | null;
@@ -308,6 +324,7 @@ export interface RangerSheetData {
   spellList: Array<{
     id: string;
     prepared: boolean;
+    alwaysPrepared?: boolean;
     level: string | number;
     name: string;
     school: string;
@@ -570,6 +587,7 @@ export function getDefaultRangerSheetData(pc?: Partial<any>): RangerSheetData {
       ringRight: { name: '', description: '', attuned: false },
       feet: { name: '', description: '', attuned: false },
     },
+    extraWornSlots: [],
     armors: [],
     armorDetails: {
       name: '',

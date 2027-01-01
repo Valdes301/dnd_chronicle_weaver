@@ -442,7 +442,9 @@ export function ZainoView({
       }
       if (isClientConnected) {
         const snapItems = Array.isArray(remoteSnapshot?.backpackItems)
-          ? remoteSnapshot.backpackItems.filter((item) => item.characterId === pcId)
+          ? remoteSnapshot.backpackItems.filter(
+              (item) => item.characterId === pcId && (Number(item.quantity) || 0) > 0
+            )
           : [];
         setItems(snapItems);
         return;
@@ -451,7 +453,7 @@ export function ZainoView({
       try {
         const res = await actions.getCharacterBackpackItems(pcId);
         if (res.success && Array.isArray(res.data)) {
-          setItems(res.data);
+          setItems(res.data.filter((item) => (Number(item.quantity) || 0) > 0));
         } else {
           setItems([]);
         }
@@ -618,6 +620,11 @@ export function ZainoView({
 
   const handleUpdateQty = async (item: CharacterBackpackItem, nextQty: number) => {
     const clamped = Math.max(0, nextQty);
+    if (clamped <= 0) {
+      setItems((prev) => prev.filter((i) => i.id !== item.id));
+      await handleDeleteItem(item.id);
+      return;
+    }
     setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, quantity: clamped } : i)));
     try {
       const payload = { ...item, quantity: clamped };
@@ -740,6 +747,7 @@ export function ZainoView({
     const q = searchQuery.trim().toLowerCase();
     const filterKey = locationFilter === 'all' ? 'all' : getStorageLocationKey(locationFilter);
     return items.filter((item) => {
+      if ((Number(item.quantity) || 0) <= 0) return false;
       if (filterKey !== 'all' && getStorageLocationKey(item.storageLocation) !== filterKey) return false;
       if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
       if (q) {
@@ -778,8 +786,8 @@ export function ZainoView({
   }, [items, locationFilter, weapons, armor, magicWeapons, magicArmor, allItems]);
 
   const isMaster = !playerMode && !isClientConnected;
-  const canSearchArmory = isMaster || armoryAllowed;
-  const canSearchObjects = isMaster || objectsAllowed;
+  const canSearchArmory = isMaster;
+  const canSearchObjects = isMaster;
 
   const searchableCatalog = useMemo<CatalogSearchEntry[]>(() => {
     if (!canSearchArmory && !canSearchObjects) return [];
@@ -1298,7 +1306,9 @@ export function ZainoView({
             <DialogDescription className="break-words text-xs sm:text-sm">
               {editingItem
                 ? `Aggiorna i dettagli o le cariche per ${activePc?.name || 'questo eroe'}.`
-                : `Cerca nei cataloghi abilitati o inserisci un oggetto personale per ${activePc?.name || 'questo eroe'}.`}
+                : isMaster
+                  ? `Cerca nei cataloghi (Armeria e Oggetti) o inserisci un oggetto personale per ${activePc?.name || 'questo eroe'}.`
+                  : `Inserisci un oggetto personale nei contenitori di ${activePc?.name || 'questo eroe'}. Solo il Master può aggiungere oggetti dai cataloghi.`}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2 min-w-0 w-full">
@@ -1436,7 +1446,7 @@ export function ZainoView({
                 <div className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground min-w-0">
                   <Lock className="h-3.5 w-3.5 shrink-0 text-amber-400 mt-0.5" />
                   <span className="break-words min-w-0">
-                    La ricerca in Armeria e Oggetti è disabilitata dal Master. Puoi comunque inserire oggetti manualmente.
+                    Solo il Master può aggiungere armi e oggetti dalle sezioni Armeria e Oggetti. Puoi comunque spostare ciò che possiedi tra Zaino e contenitori o annotare oggetti personali.
                   </span>
                 </div>
               )

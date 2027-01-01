@@ -705,6 +705,7 @@ export function computeSheetTotalWeightBreakdown(
     | 'quivers'
     | 'armorDetails'
     | 'wornEquipment'
+    | 'extraWornSlots'
     | 'backpack'
     | 'consumables'
     | 'treasure'
@@ -741,6 +742,11 @@ export function computeSheetTotalWeightBreakdown(
     const sName = String((slot as any).name || '').trim();
     if (!sName) continue;
     wornKg += resolveItemWeightKg(sName, (slot as any).weight, catalog);
+  }
+  for (const extra of sheet.extraWornSlots || []) {
+    const sName = String(extra?.name || '').trim();
+    if (!sName) continue;
+    wornKg += resolveItemWeightKg(sName, extra?.weight, catalog);
   }
 
   let backpackKg = 0;

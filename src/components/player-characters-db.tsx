@@ -645,6 +645,30 @@ export function PlayerCharactersDb({ campaignId, initialCharacters, compendia, o
         return null;
     }, [selectedSheetCharId, visibleCharacters]);
 
+    const isMasterViewingSheet = !playerMode && Boolean(isCreatingGuidedSheet || activeInlineChar);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        window.dispatchEvent(
+            new CustomEvent('dnd-pc-sheet-focus', { detail: { active: isMasterViewingSheet } })
+        );
+        return () => {
+            window.dispatchEvent(
+                new CustomEvent('dnd-pc-sheet-focus', { detail: { active: false } })
+            );
+        };
+    }, [isMasterViewingSheet]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined' || !isMasterViewingSheet) return;
+        const onExitSheet = () => {
+            setSelectedSheetCharId(null);
+            setIsCreatingGuidedSheet(false);
+        };
+        window.addEventListener('dnd-pc-sheet-exit', onExitSheet);
+        return () => window.removeEventListener('dnd-pc-sheet-exit', onExitSheet);
+    }, [isMasterViewingSheet]);
+
     if (playerMode) {
         const playerChar = activeInlineChar || visibleCharacters[0] || null;
         return (

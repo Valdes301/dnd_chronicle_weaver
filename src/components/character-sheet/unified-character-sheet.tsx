@@ -24,7 +24,8 @@ import {
   ClassSelectionScreen,
   ClassTemplateIcon,
 } from '@/components/character-sheet/class-selection-screen';
-import { loadAndSeedSheetManualRules } from '@/lib/sheet-help-rules';
+import { findManualRule, loadAndSeedSheetManualRules } from '@/lib/sheet-help-rules';
+import { calculateSpellPreparationLimits } from '@/lib/spell-preparation';
 import type { SystemRule } from '@/components/manuale-db';
 import {
   SheetInfoModal,
@@ -32,19 +33,31 @@ import {
   type SheetCompendiaProp,
   type SheetHelpTarget,
 } from '@/components/character-sheet/sheet-info-modal';
-import type { CharacterBackpackItem, MagicItem, PlayerCharacter } from '@/lib/types';
+import type { CharacterBackpackItem, MagicItem, PlayerCharacter, Skill, Spell } from '@/lib/types';
 import * as actions from '@/lib/platform/client-actions';
 import { useLiveSession } from '@/lib/live-sync/live-session-context';
 import { isPlayerMode } from '@/lib/pin-storage';
 import { useToast } from '@/hooks/use-toast';
-import { isCarriedLocation } from '@/lib/inventory-storage';
+import {
+  getStorageLocationKey,
+  getStorageLocationLabel,
+  getUniqueStorageLocations,
+  isCarriedLocation,
+  normalizeStorageLocation,
+} from '@/lib/inventory-storage';
 import { BackpackPickerModal } from '@/components/character-sheet/backpack-picker-modal';
+import { StowItemModal, type StowItemTarget } from '@/components/character-sheet/stow-item-modal';
 import { CompendiumAutocompleteInput } from '@/components/character-sheet/compendium-autocomplete-input';
 import {
   QuiverModal,
   getQuiverStats,
   type SheetQuiver,
 } from '@/components/character-sheet/quiver-modal';
+import {
+  AiCompendiumModal,
+  type AiCompendiumRequest,
+} from '@/components/character-sheet/ai-compendium-modal';
+import { SheetBackupModal } from '@/components/character-sheet/sheet-backup-modal';
 import {
   computeArmorDetailsFromMatch,
   computeQuiverDefaultsFromArmory,
@@ -74,6 +87,10 @@ import {
   type CompendiumMatchResult,
   type CompendiumSearchCatalog,
 } from '@/lib/weapon-utils';
+import {
+  propagateBackpackItemToSheetData,
+  propagateItemEditToSheetData,
+} from '@/lib/equipment-sync';
 import {
   Save,
   Plus,
@@ -107,6 +124,10 @@ import {
   PlusCircle,
   AlertTriangle,
   Crosshair,
+  Archive,
+  ArrowUp,
+  ArrowDown,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   AlertDialog,
@@ -139,6 +160,75 @@ function decrementChargeString(raw?: string | null): string {
   const curr = parseInt(m[1], 10);
   const next = Math.max(0, curr - 1);
   return trimmed.replace(m[1], String(next));
+}
+
+function moveListItem<T>(list: T[], index: number, delta: -1 | 1): T[] {
+  const target = index + delta;
+  if (index < 0 || index >= list.length || target < 0 || target >= list.length) {
+    return list;
+  }
+  const next = [...list];
+  const [item] = next.splice(index, 1);
+  next.splice(target, 0, item);
+  return next;
+}
+
+function ReorderButtons({
+  index,
+  total,
+  onMove,
+  orientation = 'horizontal',
+  className,
+}: {
+  index: number;
+  total: number;
+  onMove: (delta: -1 | 1) => void;
+  orientation?: 'horizontal' | 'vertical';
+  className?: string;
+}) {
+  if (total <= 1) return null;
+  const btnCls =
+    orientation === 'vertical'
+      ? 'h-4 w-5 rounded border border-border/60 bg-background/80 hover:bg-muted text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer transition-colors'
+      : 'h-6 w-5 rounded border border-border/60 bg-background/80 hover:bg-muted text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer transition-colors';
+  return (
+    <div
+      className={cn(
+        'inline-flex shrink-0',
+        orientation === 'vertical' ? 'flex-col gap-0.5' : 'items-center gap-0.5',
+        className
+      )}
+    >
+      <button
+        type="button"
+        disabled={index <= 0}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onMove(-1);
+        }}
+        title="Sposta su"
+        aria-label="Sposta su"
+        className={btnCls}
+      >
+        <ArrowUp className="h-2.5 w-2.5" />
+      </button>
+      <button
+        type="button"
+        disabled={index >= total - 1}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onMove(1);
+        }}
+        title="Sposta giù"
+        aria-label="Sposta giù"
+        className={btnCls}
+      >
+        <ArrowDown className="h-2.5 w-2.5" />
+      </button>
+    </div>
+  );
 }
 
 function AutoResizeTextarea({
@@ -425,6 +515,7 @@ export function UnifiedCharacterSheet({
 
   const [playerMode, setPlayerMode] = useState<boolean>(() => isPlayerMode());
   const [isMasterStructureMode, setIsMasterStructureMode] = useState(false);
+  const isMasterEditor = !playerMode && !isClientConnected;
   const [helpTarget, setHelpTarget] = useState<SheetHelpTarget | null>(null);
   const [manualRules, setManualRules] = useState<SystemRule[]>([]);
 
@@ -440,8 +531,11 @@ export function UnifiedCharacterSheet({
     wornKey?: string;
     wornLabel?: string;
   } | null>(null);
+  const [stowTarget, setStowTarget] = useState<StowItemTarget | null>(null);
+  const [isStowingItem, setIsStowingItem] = useState(false);
 
   const zainoItemsRef = useRef<CharacterBackpackItem[]>([]);
+  const compendiumCatalogRef = useRef<CompendiumSearchCatalog>({});
   const syncTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const pendingSyncPayloadsRef = useRef<
     Record<string, { item: CharacterBackpackItem; patch: { quantity?: number; charges?: string | null } }>
@@ -466,6 +560,10 @@ export function UnifiedCharacterSheet({
   const [showAddFeatureBar, setShowAddFeatureBar] = useState(false);
   const [addFeatureQuery, setAddFeatureQuery] = useState('');
   const [localAddedDbItems, setLocalAddedDbItems] = useState<MagicItem[]>([]);
+  const [localAddedSpells, setLocalAddedSpells] = useState<Spell[]>([]);
+  const [localAddedSkills, setLocalAddedSkills] = useState<Skill[]>([]);
+  const [aiCompendiumRequest, setAiCompendiumRequest] = useState<AiCompendiumRequest | null>(null);
+  const [showBackupModal, setShowBackupModal] = useState(false);
   const [createWeaponDialog, setCreateWeaponDialog] = useState<{
     attackIdx: number;
     targetList?: 'attacks' | 'weapons';
@@ -485,23 +583,27 @@ export function UnifiedCharacterSheet({
   const backpackQuiversRef = useRef<SheetQuiver[]>([]);
 
   const handleUpdateQuiver = useCallback((updated: SheetQuiver) => {
+    const cleaned: SheetQuiver = {
+      ...updated,
+      ammo: (updated.ammo || []).filter((a) => (Number(a.quantity) || 0) > 0),
+    };
     setIsDirty(true);
     setData((prev) => {
       const existing = prev.quivers || [];
       const matchIdx = existing.findIndex(
         (q) =>
-          q.id === updated.id ||
-          (updated.backpackSourceKey && q.backpackSourceKey === updated.backpackSourceKey)
+          q.id === cleaned.id ||
+          (cleaned.backpackSourceKey && q.backpackSourceKey === cleaned.backpackSourceKey)
       );
       if (matchIdx >= 0) {
         return {
           ...prev,
-          quivers: existing.map((q, idx) => (idx === matchIdx ? updated : q)),
+          quivers: existing.map((q, idx) => (idx === matchIdx ? cleaned : q)),
         };
       }
       return {
         ...prev,
-        quivers: [...existing, updated],
+        quivers: [...existing, cleaned],
       };
     });
   }, []);
@@ -525,10 +627,42 @@ export function UnifiedCharacterSheet({
             if (q.id !== quiverId) return q;
             return {
               ...q,
+              ammo: (q.ammo || [])
+                .map((a) =>
+                  a.id === ammoId
+                    ? { ...a, quantity: Math.max(0, (Number(a.quantity) || 0) + delta) }
+                    : a
+                )
+                .filter((a) => (Number(a.quantity) || 0) > 0),
+            };
+          }),
+        };
+      });
+    },
+    []
+  );
+
+  const handleUpdateQuiverAmmoDamage = useCallback(
+    (quiverId: string, ammoId: string, damage: string) => {
+      setIsDirty(true);
+      setData((prev) => {
+        const existing = prev.quivers || [];
+        const baseList = existing.some((q) => q.id === quiverId)
+          ? existing
+          : [
+              ...existing,
+              ...backpackQuiversRef.current.filter(
+                (bq) => bq.id === quiverId && !existing.some((e) => e.id === bq.id)
+              ),
+            ];
+        return {
+          ...prev,
+          quivers: baseList.map((q) => {
+            if (q.id !== quiverId) return q;
+            return {
+              ...q,
               ammo: (q.ammo || []).map((a) =>
-                a.id === ammoId
-                  ? { ...a, quantity: Math.max(0, (Number(a.quantity) || 0) + delta) }
-                  : a
+                a.id === ammoId ? { ...a, damage } : a
               ),
             };
           }),
@@ -543,8 +677,46 @@ export function UnifiedCharacterSheet({
     setData((prev) => ({
       ...prev,
       quivers: (prev.quivers || []).filter((q) => q.id !== quiverId),
+      quiverOrder: (prev.quiverOrder || []).filter((id) => id !== quiverId),
     }));
     setActiveQuiverId((prevId) => (prevId === quiverId ? null : prevId));
+  }, []);
+
+  const handleReorderQuiverAmmo = useCallback(
+    (quiverId: string, ammoId: string, delta: -1 | 1) => {
+      setIsDirty(true);
+      setData((prev) => {
+        const existing = prev.quivers || [];
+        const baseList = existing.some((q) => q.id === quiverId)
+          ? existing
+          : [
+              ...existing,
+              ...backpackQuiversRef.current.filter(
+                (bq) => bq.id === quiverId && !existing.some((e) => e.id === bq.id)
+              ),
+            ];
+        return {
+          ...prev,
+          quivers: baseList.map((q) => {
+            if (q.id !== quiverId) return q;
+            const visible = (q.ammo || []).filter((a) => (Number(a.quantity) || 0) > 0);
+            const idx = visible.findIndex((a) => a.id === ammoId);
+            if (idx < 0) return { ...q, ammo: visible };
+            return { ...q, ammo: moveListItem(visible, idx, delta) };
+          }),
+        };
+      });
+    },
+    []
+  );
+
+  const handleReorderQuiver = useCallback((quiverId: string, delta: -1 | 1) => {
+    const currentOrder = backpackQuiversRef.current.map((q) => q.id);
+    const idx = currentOrder.indexOf(quiverId);
+    if (idx < 0) return;
+    const nextOrder = moveListItem(currentOrder, idx, delta);
+    setIsDirty(true);
+    setData((prev) => ({ ...prev, quiverOrder: nextOrder }));
   }, []);
 
   const handleTransferQuiverAmmo = useCallback(
@@ -714,15 +886,38 @@ export function UnifiedCharacterSheet({
     toast({ title: 'Scheda allineata agli ultimi aggiornamenti' });
   };
 
-  const reconcileSheetWithZaino = useCallback((bpList: CharacterBackpackItem[]) => {
+  const reconcileSheetWithZaino = useCallback((rawBpList: CharacterBackpackItem[]) => {
+    const prevList = zainoItemsRef.current;
+    const bpList = (rawBpList || []).filter((bp) => (Number(bp.quantity) || 0) > 0);
     zainoItemsRef.current = bpList;
     setZainoItems(bpList);
     if (Date.now() < ignoreExternalZainoUntilRef.current || bpList.length === 0) return;
 
+    const prevById = new Map<string, CharacterBackpackItem>();
+    for (const prevBp of prevList) {
+      if (prevBp.id) prevById.set(prevBp.id, prevBp);
+    }
+
+    const editedFromZaino: Array<{ bp: CharacterBackpackItem; prevName?: string }> = [];
     const byId = new Map<string, CharacterBackpackItem>();
     const byNormName = new Map<string, CharacterBackpackItem[]>();
     for (const bp of bpList) {
-      if (bp.id) byId.set(bp.id, bp);
+      if (bp.id) {
+        byId.set(bp.id, bp);
+        const prevBp = prevById.get(bp.id);
+        if (
+          prevBp &&
+          (prevBp.name !== bp.name ||
+            (prevBp.damage ?? null) !== (bp.damage ?? null) ||
+            (prevBp.properties ?? null) !== (bp.properties ?? null) ||
+            (prevBp.mastery ?? null) !== (bp.mastery ?? null) ||
+            (prevBp.weight ?? null) !== (bp.weight ?? null) ||
+            (prevBp.description ?? null) !== (bp.description ?? null) ||
+            (prevBp.charges ?? null) !== (bp.charges ?? null))
+        ) {
+          editedFromZaino.push({ bp, prevName: prevBp.name });
+        }
+      }
       const norm = (bp.name || '').trim().toLowerCase();
       if (norm) {
         const arr = byNormName.get(norm) || [];
@@ -741,20 +936,50 @@ export function UnifiedCharacterSheet({
     };
 
     setData((prev) => {
+      let working = prev;
       let changed = false;
 
-      const nextBackpack = (prev.backpack || []).map((row) => {
+      if (editedFromZaino.length > 0) {
+        for (const entry of editedFromZaino) {
+          const propagated = propagateBackpackItemToSheetData(
+            working,
+            entry.bp,
+            entry.prevName,
+            compendiumCatalogRef.current
+          );
+          if (propagated) {
+            working = propagated;
+            changed = true;
+          }
+        }
+      }
+
+      const nextBackpack = (working.backpack || []).map((row) => {
         const match = resolveMatch(row.backpackItemId, row.name);
         if (!match) return row;
         const nextQty = typeof match.quantity === 'number' ? match.quantity : row.quantity;
-        if (row.backpackItemId !== match.id || row.quantity !== nextQty) {
+        const nextName =
+          row.backpackItemId === match.id && match.name ? match.name : row.name;
+        const nextWeight = match.weight || row.weight;
+        if (
+          row.backpackItemId !== match.id ||
+          row.quantity !== nextQty ||
+          row.name !== nextName ||
+          (nextWeight ?? '') !== (row.weight ?? '')
+        ) {
           changed = true;
-          return { ...row, backpackItemId: match.id, quantity: nextQty };
+          return {
+            ...row,
+            backpackItemId: match.id,
+            name: nextName,
+            quantity: nextQty,
+            ...(nextWeight ? { weight: nextWeight } : {}),
+          };
         }
         return row;
       });
 
-      const nextConsumables = (prev.consumables || []).map((c) => {
+      const nextConsumables = (working.consumables || []).map((c) => {
         const match = resolveMatch(c.backpackItemId, c.name);
         if (!match) return c;
         const currQty =
@@ -764,19 +989,26 @@ export function UnifiedCharacterSheet({
         const targetQty = typeof match.quantity === 'number' ? match.quantity : currQty;
         const targetCharges =
           match.charges !== undefined && match.charges !== null ? match.charges : c.charges;
+        const nextName =
+          c.backpackItemId === match.id && match.name ? match.name : c.name;
+        const nextWeight = match.weight || c.weight;
         if (
           c.backpackItemId !== match.id ||
           currQty !== targetQty ||
           String(c.qty ?? '') !== String(targetQty) ||
-          (targetCharges ?? '') !== (c.charges ?? '')
+          (targetCharges ?? '') !== (c.charges ?? '') ||
+          c.name !== nextName ||
+          (nextWeight ?? '') !== (c.weight ?? '')
         ) {
           changed = true;
           return {
             ...c,
             backpackItemId: match.id,
+            name: nextName,
             quantity: targetQty,
             qty: String(targetQty),
             charges: targetCharges || '',
+            ...(nextWeight ? { weight: nextWeight } : {}),
           };
         }
         return c;
@@ -784,7 +1016,7 @@ export function UnifiedCharacterSheet({
 
       if (!changed) return prev;
       return {
-        ...prev,
+        ...working,
         backpack: nextBackpack,
         consumables: nextConsumables,
       };
@@ -816,8 +1048,25 @@ export function UnifiedCharacterSheet({
     const handleExternalUpdate = () => {
       void loadAndReconcileZaino();
     };
+    const handleEquipmentPropagated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail?.item) return;
+      setData((prev) => {
+        const next = propagateItemEditToSheetData(
+          prev,
+          detail.item,
+          detail.previousName,
+          compendiumCatalogRef.current
+        );
+        return next || prev;
+      });
+    };
     window.addEventListener('dnd-data-updated', handleExternalUpdate);
-    return () => window.removeEventListener('dnd-data-updated', handleExternalUpdate);
+    window.addEventListener('dnd-equipment-propagated', handleEquipmentPropagated);
+    return () => {
+      window.removeEventListener('dnd-data-updated', handleExternalUpdate);
+      window.removeEventListener('dnd-equipment-propagated', handleEquipmentPropagated);
+    };
   }, [loadAndReconcileZaino]);
 
   useEffect(() => {
@@ -845,32 +1094,300 @@ export function UnifiedCharacterSheet({
     [character?.id, toast]
   );
 
+  const openStowModal = useCallback(
+    (target: StowItemTarget) => {
+      if (!character?.id) {
+        toast({
+          title: 'Salva prima la scheda',
+          description: 'Salva la scheda almeno una volta per spostare oggetti in Zaino, Scrigno o Cassa.',
+        });
+        return;
+      }
+      if (!target.name.trim()) {
+        toast({
+          title: 'Elemento vuoto',
+          description: 'Inserisci prima un nome per poterlo riporre senza perderlo.',
+        });
+        return;
+      }
+      setStowTarget({
+        ...target,
+        name: target.name.trim(),
+        maxQuantity: Math.max(1, Math.floor(Number(target.maxQuantity) || 1)),
+      });
+    },
+    [character?.id, toast]
+  );
+
+  const availableStorageLocations = React.useMemo(
+    () => getUniqueStorageLocations(zainoItems, [], false),
+    [zainoItems]
+  );
+
+  const handleConfirmStow = useCallback(
+    async ({ storageLocation, quantity }: { storageLocation: string; quantity: number }) => {
+      if (!stowTarget || !character?.id) return;
+      const target = stowTarget;
+      const moveQty = Math.min(target.maxQuantity, Math.max(1, Math.floor(Number(quantity) || 1)));
+      const remainingQty = Math.max(0, target.maxQuantity - moveQty);
+      const normLoc = normalizeStorageLocation(storageLocation);
+      const locKey = getStorageLocationKey(normLoc);
+      const destLabel = getStorageLocationLabel(normLoc, true);
+
+      setIsStowingItem(true);
+      try {
+        const currentList = zainoItemsRef.current;
+        const linkedItem = target.backpackItemId
+          ? currentList.find((b) => b.id === target.backpackItemId)
+          : undefined;
+
+        const saveOne = async (payload: CharacterBackpackItem) => {
+          return isClientConnected
+            ? await upsertBackpackItemToMaster(payload)
+            : await actions.saveCharacterBackpackItem(payload);
+        };
+
+        let nextZainoList = [...currentList];
+        ignoreExternalZainoUntilRef.current = Date.now() + 900;
+
+        if (linkedItem && remainingQty === 0) {
+          const updatedItem: CharacterBackpackItem = {
+            ...linkedItem,
+            name: target.name,
+            storageLocation: normLoc,
+            quantity: moveQty,
+            ...(target.weight ? { weight: target.weight } : {}),
+            ...(target.charges !== undefined ? { charges: target.charges || null } : {}),
+            ...(target.description ? { description: target.description } : {}),
+          };
+          const res = await saveOne(updatedItem);
+          if (res?.success === false) {
+            throw new Error(res.error || 'Impossibile spostare l’oggetto.');
+          }
+          nextZainoList = currentList.map((b) => (b.id === updatedItem.id ? updatedItem : b));
+        } else {
+          const normName = target.name.trim().toLowerCase();
+          const canStack =
+            (target.category === 'gear' || target.category === 'consumable') &&
+            !target.charges?.trim();
+          const stackTarget = canStack
+            ? currentList.find(
+                (b) =>
+                  b.id !== linkedItem?.id &&
+                  getStorageLocationKey(b.storageLocation) === locKey &&
+                  b.category === target.category &&
+                  (b.name || '').trim().toLowerCase() === normName &&
+                  !String(b.charges ?? '').trim()
+              )
+            : undefined;
+
+          if (stackTarget) {
+            const updatedStack: CharacterBackpackItem = {
+              ...stackTarget,
+              quantity: Math.max(0, Number(stackTarget.quantity) || 0) + moveQty,
+              ...(target.weight && !stackTarget.weight ? { weight: target.weight } : {}),
+            };
+            const res = await saveOne(updatedStack);
+            if (res?.success === false) {
+              throw new Error(res.error || 'Impossibile spostare l’oggetto.');
+            }
+            nextZainoList = currentList.map((b) => (b.id === updatedStack.id ? updatedStack : b));
+          } else {
+            const newItem: CharacterBackpackItem = {
+              id: `bp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+              campaignId,
+              characterId: character.id,
+              name: target.name,
+              category: target.category,
+              rarity: 'Comune',
+              quantity: moveQty,
+              charges: target.charges?.trim() || null,
+              damage: target.damage?.trim() || undefined,
+              properties: target.properties?.trim() || undefined,
+              mastery: target.mastery?.trim() || null,
+              weight: target.weight?.trim() || undefined,
+              description: target.description?.trim() || '',
+              storageLocation: normLoc,
+              source: 'player_added',
+            };
+            const res = await saveOne(newItem);
+            if (res?.success === false) {
+              throw new Error(res.error || 'Impossibile salvare l’oggetto nel contenitore.');
+            }
+            const savedId = (res as any)?.item?.id || (res as any)?.data?.id || newItem.id;
+            nextZainoList = [{ ...newItem, id: savedId }, ...currentList];
+          }
+
+          if (linkedItem && remainingQty > 0) {
+            const decrementedLinked: CharacterBackpackItem = {
+              ...linkedItem,
+              quantity: remainingQty,
+            };
+            const decRes = await saveOne(decrementedLinked);
+            if (decRes?.success !== false) {
+              nextZainoList = nextZainoList.map((b) =>
+                b.id === decrementedLinked.id ? decrementedLinked : b
+              );
+            }
+          }
+        }
+
+        zainoItemsRef.current = nextZainoList;
+        setZainoItems(nextZainoList);
+
+        setIsDirty(true);
+        setData((prev) => {
+          const src = target.source;
+          if (src.kind === 'attack') {
+            return {
+              ...prev,
+              attacks: (prev.attacks || []).filter((_, i) => i !== src.index),
+            };
+          }
+          if (src.kind === 'weapon') {
+            return {
+              ...prev,
+              weapons: (prev.weapons || []).filter((_, i) => i !== src.index),
+            };
+          }
+          if (src.kind === 'backpack') {
+            if (remainingQty > 0) {
+              return {
+                ...prev,
+                backpack: (prev.backpack || []).map((row, i) =>
+                  i === src.index ? { ...row, quantity: remainingQty } : row
+                ),
+              };
+            }
+            return {
+              ...prev,
+              backpack: (prev.backpack || []).filter((_, i) => i !== src.index),
+            };
+          }
+          if (src.kind === 'consumable') {
+            if (remainingQty > 0) {
+              return {
+                ...prev,
+                consumables: (prev.consumables || []).map((row, i) =>
+                  i === src.index
+                    ? { ...row, quantity: remainingQty, qty: String(remainingQty) }
+                    : row
+                ),
+              };
+            }
+            return {
+              ...prev,
+              consumables: (prev.consumables || []).filter((_, i) => i !== src.index),
+            };
+          }
+          if (src.kind === 'armor') {
+            return {
+              ...prev,
+              armorDetails: {
+                ...(prev.armorDetails || { name: '', bonus: '', desc: '' }),
+                name: '',
+                bonus: '',
+                desc: '',
+                weight: '',
+              },
+            };
+          }
+          if (src.kind === 'worn') {
+            if (src.wornKey.startsWith('__extra__:')) {
+              const extraId = src.wornKey.slice('__extra__:'.length);
+              return {
+                ...prev,
+                extraWornSlots: (prev.extraWornSlots || []).filter((s) => s.id !== extraId),
+              };
+            }
+            return {
+              ...prev,
+              wornEquipment: {
+                ...(prev.wornEquipment || {}),
+                [src.wornKey]: {
+                  name: '',
+                  desc: '',
+                  description: '',
+                  weight: '',
+                  attuned: false,
+                },
+              },
+            };
+          }
+          return prev;
+        });
+
+        window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+        toast({
+          title: `"${target.name}" riposto in ${destLabel}`,
+          description:
+            remainingQty > 0
+              ? `Spostate ${moveQty} unità (ne restano ${remainingQty} in scheda). Ricordati di salvare la scheda.`
+              : `Rimosso dalla scheda e salvato in ${destLabel}. Ricordati di salvare la scheda.`,
+        });
+        setStowTarget(null);
+      } catch (err: any) {
+        toast({
+          variant: 'destructive',
+          title: 'Errore spostamento',
+          description: err?.message || 'Impossibile riporre l’oggetto. La scheda non è stata modificata.',
+        });
+      } finally {
+        setIsStowingItem(false);
+      }
+    },
+    [stowTarget, character?.id, campaignId, isClientConnected, upsertBackpackItemToMaster, toast]
+  );
+
   const persistBackpackPatch = useCallback(
     async (
       targetItem: CharacterBackpackItem,
       patch: { quantity?: number; charges?: string | number | null }
     ) => {
+      const nextQty =
+        typeof patch.quantity === 'number'
+          ? Math.max(0, patch.quantity)
+          : Number(targetItem.quantity) || 0;
+      ignoreExternalZainoUntilRef.current = Date.now() + 900;
+
+      if (nextQty <= 0) {
+        const nextList = zainoItemsRef.current.filter((b) => b.id !== targetItem.id);
+        zainoItemsRef.current = nextList;
+        setZainoItems(nextList);
+        try {
+          const res = isClientConnected
+            ? await deleteBackpackItemFromMaster(targetItem.id, targetItem.characterId)
+            : await actions.deleteCharacterBackpackItem(targetItem.id);
+          if (res?.success !== false) {
+            window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+          }
+        } catch (e) {
+          console.error('Errore rimozione scheda -> zaino:', e);
+        }
+        return;
+      }
+
       const updatedItem: CharacterBackpackItem = {
         ...targetItem,
-        ...(typeof patch.quantity === 'number' ? { quantity: Math.max(0, patch.quantity) } : {}),
+        ...(typeof patch.quantity === 'number' ? { quantity: nextQty } : {}),
         ...(patch.charges !== undefined ? { charges: patch.charges } : {}),
       };
       zainoItemsRef.current = zainoItemsRef.current.map((b) =>
         b.id === updatedItem.id ? updatedItem : b
       );
-      ignoreExternalZainoUntilRef.current = Date.now() + 900;
+      setZainoItems(zainoItemsRef.current);
       try {
         const res = isClientConnected
           ? await upsertBackpackItemToMaster(updatedItem)
           : await actions.saveCharacterBackpackItem(updatedItem);
-        if (res?.success) {
+        if (res?.success !== false) {
           window.dispatchEvent(new CustomEvent('dnd-data-updated'));
         }
       } catch (e) {
         console.error('Errore sync scheda -> zaino:', e);
       }
     },
-    [isClientConnected, upsertBackpackItemToMaster]
+    [deleteBackpackItemFromMaster, isClientConnected, upsertBackpackItemToMaster]
   );
 
   const findLinkedZainoItem = useCallback(
@@ -939,6 +1456,22 @@ export function UnifiedCharacterSheet({
       allItems: mergedAllItems,
     };
   }, [compendia, localAddedDbItems]);
+
+  compendiumCatalogRef.current = compendiumCatalog;
+
+  const mergedDbSpells = React.useMemo<Spell[]>(() => {
+    const base = compendia?.dbSpells || [];
+    if (localAddedSpells.length === 0) return base;
+    const seen = new Set(localAddedSpells.map((s) => (s.name || '').trim().toLowerCase()));
+    return [...localAddedSpells, ...base.filter((s) => !seen.has((s.name || '').trim().toLowerCase()))];
+  }, [compendia?.dbSpells, localAddedSpells]);
+
+  const mergedDbSkills = React.useMemo<Skill[]>(() => {
+    const base = compendia?.skills || [];
+    if (localAddedSkills.length === 0) return base;
+    const seen = new Set(localAddedSkills.map((s) => (s.name || '').trim().toLowerCase()));
+    return [...localAddedSkills, ...base.filter((s) => !seen.has((s.name || '').trim().toLowerCase()))];
+  }, [compendia?.skills, localAddedSkills]);
 
   const backpackQuivers = React.useMemo<SheetQuiver[]>(() => {
     type RawSource = {
@@ -1132,8 +1665,17 @@ export function UnifiedCharacterSheet({
       }
     }
 
+    if (data.quiverOrder && data.quiverOrder.length > 0) {
+      const orderMap = new Map(data.quiverOrder.map((id, i) => [id, i]));
+      result.sort((a, b) => {
+        const ai = orderMap.has(a.id) ? orderMap.get(a.id)! : 9999;
+        const bi = orderMap.has(b.id) ? orderMap.get(b.id)! : 9999;
+        return ai - bi;
+      });
+    }
+
     return result;
-  }, [data.backpack, data.quivers, zainoItems, compendiumCatalog]);
+  }, [data.backpack, data.quivers, data.quiverOrder, zainoItems, compendiumCatalog]);
 
   useEffect(() => {
     backpackQuiversRef.current = backpackQuivers;
@@ -1472,12 +2014,36 @@ export function UnifiedCharacterSheet({
     formatMod(baseMod + (isProf ? pb : 0));
 
   const activeTemplate = getClassTemplateById(data.classTemplateId, data.header.className);
-  const spellAbilityRaw = (
+  const spellPrepLimits = React.useMemo(
+    () =>
+      calculateSpellPreparationLimits({
+        classId: activeTemplate.id,
+        classLabel: data.header.className || activeTemplate.label,
+        level,
+        specialization: data.header.specialization,
+      }),
+    [
+      activeTemplate.id,
+      activeTemplate.label,
+      data.header.className,
+      data.header.specialization,
+      level,
+    ]
+  );
+
+  const rawConfiguredSpellAbility = (
     data.spellcasting.ability ||
     activeTemplate.spellcastingAbility ||
     'SAGGEZZA'
   ).toUpperCase();
-  const isNonSpellcaster = spellAbilityRaw === 'NESSUNA' || spellAbilityRaw === 'NONE';
+  const spellAbilityRaw =
+    (rawConfiguredSpellAbility === 'NESSUNA' || rawConfiguredSpellAbility === 'NONE') &&
+    spellPrepLimits.isThirdCasterSubclass
+      ? 'INTELLIGENZA'
+      : rawConfiguredSpellAbility;
+  const isNonSpellcaster =
+    (spellAbilityRaw === 'NESSUNA' || spellAbilityRaw === 'NONE') &&
+    !spellPrepLimits.isThirdCasterSubclass;
   const { spellMod, spellAbilityShort } = (() => {
     if (isNonSpellcaster) return { spellMod: 0, spellAbilityShort: '—' };
     if (spellAbilityRaw.startsWith('FOR')) return { spellMod: strMod, spellAbilityShort: 'For' };
@@ -1487,6 +2053,35 @@ export function UnifiedCharacterSheet({
     if (spellAbilityRaw.startsWith('CAR')) return { spellMod: chaMod, spellAbilityShort: 'Car' };
     return { spellMod: wisMod, spellAbilityShort: 'Sag' };
   })();
+
+  const effectiveMaxPrepared =
+    data.spellcasting.maxPreparedOverride != null
+      ? Math.max(0, Number(data.spellcasting.maxPreparedOverride) || 0)
+      : spellPrepLimits.baseMaxPrepared;
+  const effectiveMaxCantrips =
+    data.spellcasting.maxCantripsOverride != null
+      ? Math.max(0, Number(data.spellcasting.maxCantripsOverride) || 0)
+      : spellPrepLimits.baseMaxCantrips + (spellPrepLimits.subclassBonus?.bonusCantrips || 0);
+  const alwaysPreparedBonusTotal =
+    spellPrepLimits.alwaysPreparedClassBonus + (spellPrepLimits.subclassBonus?.bonusLeveled || 0);
+
+  const spellCounts = React.useMemo(() => {
+    let regularPrepared = 0;
+    let alwaysPrepared = 0;
+    let cantrips = 0;
+    for (const sp of data.spellList || []) {
+      const parsedLvl = parseInt(String(sp.level ?? '0'), 10);
+      const isCantrip = !Number.isNaN(parsedLvl) && parsedLvl === 0;
+      if (isCantrip) {
+        cantrips += 1;
+      } else if (sp.alwaysPrepared) {
+        alwaysPrepared += 1;
+      } else if (sp.prepared) {
+        regularPrepared += 1;
+      }
+    }
+    return { regularPrepared, alwaysPrepared, cantrips };
+  }, [data.spellList]);
 
   const spellDC = isNonSpellcaster
     ? '—'
@@ -1511,9 +2106,49 @@ export function UnifiedCharacterSheet({
 
   const featuresList = materializeClassFeatures(data);
 
+  const orderedFeaturesList = React.useMemo(() => {
+    if (data.featuresManualOrder) {
+      return [...featuresList];
+    }
+    return [...featuresList].sort((a, b) => inferFeatureLevel(a) - inferFeatureLevel(b));
+  }, [featuresList, data.featuresManualOrder]);
+
   const updateFeaturesList = (nextFeatures: SheetFeatureItem[]) => {
     setIsDirty(true);
     setData((prev) => syncRangerFeaturesFromList(prev, nextFeatures));
+  };
+
+  const handleReorderFeature = (featId: string, delta: -1 | 1) => {
+    const idx = orderedFeaturesList.findIndex((f) => f.id === featId);
+    if (idx < 0) return;
+    const reordered = moveListItem(orderedFeaturesList, idx, delta);
+    setIsDirty(true);
+    setData((prev) => ({
+      ...syncRangerFeaturesFromList(prev, reordered),
+      featuresManualOrder: true,
+    }));
+  };
+
+  const isSpellInDb = (spellName?: string): boolean => {
+    const norm = (spellName || '').trim().toLowerCase();
+    if (!norm) return true;
+    return mergedDbSpells.some(
+      (s) =>
+        (s.name || '').trim().toLowerCase() === norm ||
+        (s.name || '').trim().toLowerCase().includes(norm)
+    );
+  };
+
+  const isFeatureInDb = (feat: SheetFeatureItem): boolean => {
+    const title = (feat.manualRuleTitle || feat.title || '').trim();
+    if (!title) return true;
+    if (findManualRule(manualRules, feat.manualRuleId, title)) return true;
+    const normTitle = title.toLowerCase();
+    const normRaw = (feat.title || '').trim().toLowerCase();
+    return mergedDbSkills.some((s) => {
+      const sn = (s.name || '').trim().toLowerCase();
+      return sn === normTitle || sn === normRaw || (normRaw.length >= 4 && sn.includes(normRaw));
+    });
   };
 
   const handleChooseClassFromScreen = (tpl: ClassTemplate, customName: string) => {
@@ -1797,6 +2432,56 @@ export function UnifiedCharacterSheet({
     }
   };
 
+  const handleRestoreSheetBackup = async (payload: {
+    sheetData: Partial<RangerSheetData>;
+    characterMeta?: Partial<PlayerCharacter>;
+    backpackItems?: CharacterBackpackItem[];
+    restoreBackpack: boolean;
+  }) => {
+    const mergedChar = {
+      ...(character || ({} as PlayerCharacter)),
+      ...(payload.characterMeta || {}),
+      id: character?.id || '',
+      sheetData: JSON.stringify(payload.sheetData),
+    } as PlayerCharacter;
+
+    const rebuilt = buildSheetDataFromCharacter(mergedChar, defaultCharacterName);
+    rebuilt.classLocked = isClassLocked ? true : Boolean(payload.sheetData.classLocked);
+    rebuilt.pendingLevelUp = null;
+
+    setData(rebuilt);
+    setNeedsClassSelection(false);
+    setIsDirty(true);
+
+    if (payload.restoreBackpack && payload.backpackItems?.length && character?.id) {
+      const existingIds = new Set(zainoItemsRef.current.map((b) => b.id));
+      const addedItems: CharacterBackpackItem[] = [];
+      for (const bp of payload.backpackItems) {
+        if (!bp?.name?.trim() || (Number(bp.quantity) || 0) <= 0) continue;
+        if (bp.id && existingIds.has(bp.id)) continue;
+        const nextBp: CharacterBackpackItem = {
+          ...bp,
+          id: bp.id || `bp_bak_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          campaignId,
+          characterId: character.id,
+        };
+        const res = isClientConnected
+          ? await upsertBackpackItemToMaster(nextBp)
+          : await actions.saveCharacterBackpackItem(nextBp);
+        if (res?.success !== false) {
+          addedItems.push(nextBp);
+          existingIds.add(nextBp.id);
+        }
+      }
+      if (addedItems.length > 0) {
+        const nextList = [...addedItems, ...zainoItemsRef.current];
+        zainoItemsRef.current = nextList;
+        setZainoItems(nextList);
+        window.dispatchEvent(new CustomEvent('dnd-data-updated'));
+      }
+    }
+  };
+
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1840,7 +2525,7 @@ export function UnifiedCharacterSheet({
           initialName={data.header.characterName || defaultCharacterName || ''}
           initialTemplateId={data.classTemplateId}
           onSelectClass={handleChooseClassFromScreen}
-          onCancel={onBackToParty}
+          onCancel={!playerMode ? onBackToParty : undefined}
         />
       </div>
     );
@@ -1857,16 +2542,17 @@ export function UnifiedCharacterSheet({
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 w-full min-w-0">
           {/* Riga 1: Indietro + Nome PG */}
           <div className="flex items-center gap-2 min-w-0 flex-1">
-            {onBackToParty && (
+            {onBackToParty && !playerMode && (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 onClick={onBackToParty}
-                className="h-8 px-2.5 text-xs gap-1.5 border-border/80 bg-background/60 hover:bg-muted shrink-0"
+                className="h-8 px-2.5 text-xs gap-1.5 border-amber-500/40 bg-amber-950/25 text-amber-200 hover:bg-amber-900/45 shrink-0"
+                title="Torna alla lista dei Personaggi Giocanti"
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Riepilogo PG</span>
+                <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+                <span>Indietro</span>
               </Button>
             )}
 
@@ -1911,7 +2597,7 @@ export function UnifiedCharacterSheet({
             <div
               className={cn(
                 'grid gap-2 w-full sm:flex sm:w-auto sm:items-center',
-                !isClassLocked ? 'grid-cols-3' : 'grid-cols-2'
+                !isClassLocked ? 'grid-cols-2 sm:flex' : 'grid-cols-3 sm:flex'
               )}
             >
               {!isClassLocked && (
@@ -1927,6 +2613,18 @@ export function UnifiedCharacterSheet({
                   <span className="sm:hidden truncate">Classe</span>
                 </Button>
               )}
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowBackupModal(true)}
+                className="h-9 sm:h-8 w-full sm:w-auto px-2 sm:px-2.5 text-xs gap-1.5 border-amber-500/40 bg-amber-950/20 text-amber-200 hover:bg-amber-900/40 print:hidden"
+                title="Backup locale o su file .json di questa scheda"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                <span className="truncate">Backup</span>
+              </Button>
 
               <Button
                 type="button"
@@ -2064,7 +2762,7 @@ export function UnifiedCharacterSheet({
           {[
             { id: 'page1', num: '1', short: 'PG & Comb.', label: '1. Combattimento & Privilegi' },
             { id: 'page2', num: '2', short: 'Equip', label: '2. Equipaggiamento' },
-            { id: 'page3', num: '3', short: 'Magie', label: '3. Incantesimi' },
+            { id: 'page3', num: '3', short: 'Magie', label: '3. Magie e Incantesimi' },
             { id: 'page4', num: '4', short: 'Bestia & BG', label: '4. Compagno & BG' },
           ].map((tab) => (
             <button
@@ -2890,9 +3588,11 @@ export function UnifiedCharacterSheet({
                     })
                   }
                 />
-                <span className="text-[10px] text-muted-foreground hidden sm:inline">
-                  • Digita il nome di un&apos;arma per compilarla dal DB o aggiungerla
-                </span>
+                {isMasterEditor && (
+                  <span className="text-[10px] text-muted-foreground hidden sm:inline">
+                    • Digita il nome di un&apos;arma per compilarla dal DB o aggiungerla
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-1.5">
                 <Button
@@ -2904,20 +3604,22 @@ export function UnifiedCharacterSheet({
                 >
                   <Package className="h-3.5 w-3.5" /> Dallo Zaino
                 </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    updateField('attacks', [
-                      ...data.attacks,
-                      { id: String(Date.now()), name: '', bonus: '+', damage: '', type: '', notes: '', mastery: '', weight: '' },
-                    ]);
-                  }}
-                  className="h-7 px-2 text-xs gap-1"
-                >
-                  <Plus className="h-3.5 w-3.5" /> Attacco
-                </Button>
+                {isMasterEditor && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      updateField('attacks', [
+                        ...data.attacks,
+                        { id: String(Date.now()), name: '', bonus: '+', damage: '', type: '', notes: '', mastery: '', weight: '' },
+                      ]);
+                    }}
+                    className="h-7 px-2 text-xs gap-1"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Attacco
+                  </Button>
+                )}
               </div>
             </div>
 
@@ -2981,24 +3683,26 @@ export function UnifiedCharacterSheet({
                               updateField('attacks', list);
                             }}
                             getSuggestions={(q) =>
-                              searchWeaponSuggestions(q, compendiumCatalog, 8).map((sug, sIdx) => {
-                                const sItem: any = sug.item;
-                                const sMastery = getWeaponMasteryInfo(sItem.mastery);
-                                return {
-                                  id: `${sug.kind}_${sItem.name}_${sIdx}`,
-                                  title: sItem.name,
-                                  subtitle: [
-                                    sItem.damage || '—',
-                                    sMastery ? `Padronanza: ${sMastery.label}` : '',
-                                    sItem.weight || '',
-                                  ]
-                                    .filter(Boolean)
-                                    .join(' • '),
-                                  badge: sug.kind === 'weapon' ? 'Base' : 'Magica',
-                                  badgeVariant: sug.kind === 'weapon' ? 'emerald' : 'purple',
-                                  data: sug,
-                                };
-                              })
+                              !isMasterEditor
+                                ? []
+                                : searchWeaponSuggestions(q, compendiumCatalog, 8).map((sug, sIdx) => {
+                                    const sItem: any = sug.item;
+                                    const sMastery = getWeaponMasteryInfo(sItem.mastery);
+                                    return {
+                                      id: `${sug.kind}_${sItem.name}_${sIdx}`,
+                                      title: sItem.name,
+                                      subtitle: [
+                                        sItem.damage || '—',
+                                        sMastery ? `Padronanza: ${sMastery.label}` : '',
+                                        sItem.weight || '',
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' • '),
+                                      badge: sug.kind === 'weapon' ? 'Base' : 'Magica',
+                                      badgeVariant: sug.kind === 'weapon' ? 'emerald' : 'purple',
+                                      data: sug,
+                                    };
+                                  })
                             }
                             onSelectSuggestion={(item) => applyCompendiumMatchToAttack(idx, item.data, true)}
                             className={cn(inputClass, 'font-semibold')}
@@ -3068,6 +3772,32 @@ export function UnifiedCharacterSheet({
                             title="Peso arma in Kg"
                           />
                         </div>
+                        <ReorderButtons
+                          index={idx}
+                          total={data.attacks.length}
+                          onMove={(delta) => updateField('attacks', moveListItem(data.attacks, idx, delta))}
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openStowModal({
+                              source: { kind: 'attack', index: idx },
+                              sourceLabel: 'Attacchi & Armi',
+                              name: atk.name,
+                              category: 'weapon',
+                              maxQuantity: 1,
+                              damage: [atk.damage?.trim(), atk.type?.trim()].filter(Boolean).join(' '),
+                              properties: atk.notes?.trim() || '',
+                              mastery: normalizeWeaponMastery(atk.mastery) || displayMastery || '',
+                              weight: atk.weight?.trim() || (resolvedKg > 0 ? formatWeightKg(resolvedKg) : ''),
+                              description: atk.notes?.trim() || '',
+                            })
+                          }
+                          className="text-amber-400 hover:text-amber-300 p-1 cursor-pointer shrink-0"
+                          title="Riponi in Zaino, Scrigno, Baule o Cassa"
+                        >
+                          <Archive className="h-3.5 w-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -3141,7 +3871,7 @@ export function UnifiedCharacterSheet({
                         )}
                       </div>
 
-                      {atk.name?.trim() && (
+                      {isMasterEditor && atk.name?.trim() && (
                         effectiveMatch ? (
                           <Button
                             type="button"
@@ -3191,9 +3921,9 @@ export function UnifiedCharacterSheet({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {backpackQuivers.map((qv) => {
+                {backpackQuivers.map((qv, qvIdx) => {
                   const stats = getQuiverStats(qv);
-                  const ammoList = qv.ammo || [];
+                  const ammoList = (qv.ammo || []).filter((a) => (Number(a.quantity) || 0) > 0);
                   return (
                     <div
                       key={qv.id}
@@ -3244,6 +3974,11 @@ export function UnifiedCharacterSheet({
                             {stats.isOverCapacity && <AlertTriangle className="h-2.5 w-2.5" />}
                             {stats.totalCount}/{stats.capacity}
                           </span>
+                          <ReorderButtons
+                            index={qvIdx}
+                            total={backpackQuivers.length}
+                            onMove={(delta) => handleReorderQuiver(qv.id, delta)}
+                          />
                           <Button
                             type="button"
                             size="sm"
@@ -3268,19 +4003,43 @@ export function UnifiedCharacterSheet({
                         </button>
                       ) : (
                         <div className="space-y-1">
-                          {ammoList.map((ammo) => (
+                          {ammoList.map((ammo, ammoIdx) => (
                             <div
                               key={ammo.id}
-                              className="flex items-center justify-between gap-2 rounded border border-border/50 bg-background/50 px-2 py-1"
+                              className="flex flex-wrap items-center justify-between gap-1.5 rounded border border-border/50 bg-background/50 px-2 py-1"
                             >
                               <button
                                 type="button"
                                 onClick={() => setActiveQuiverId(qv.id)}
-                                className="min-w-0 flex-1 text-left truncate text-[11px] font-medium text-foreground hover:text-primary cursor-pointer"
+                                className="min-w-[90px] flex-1 text-left truncate text-[11px] font-medium text-foreground hover:text-primary cursor-pointer"
                               >
                                 {ammo.name}
                               </button>
-                              <div className="flex items-center gap-1 shrink-0">
+                              <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                                <div
+                                  className="flex items-center gap-1 shrink-0"
+                                  title="Danno della freccia / munizione"
+                                >
+                                  <span className="text-[9px] uppercase font-semibold text-muted-foreground">
+                                    Danno
+                                  </span>
+                                  <input
+                                    type="text"
+                                    aria-label={`Danno ${ammo.name}`}
+                                    value={ammo.damage || ''}
+                                    onChange={(e) =>
+                                      handleUpdateQuiverAmmoDamage(qv.id, ammo.id, e.target.value)
+                                    }
+                                    placeholder="Es. 1d8"
+                                    title="Danno della freccia / munizione (es. 1d8, +1d6 fuoco, +2)"
+                                    className="w-20 sm:w-24 h-6 rounded border border-border/70 bg-background/90 px-1.5 text-[10px] font-mono text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-primary"
+                                  />
+                                </div>
+                                <ReorderButtons
+                                  index={ammoIdx}
+                                  total={ammoList.length}
+                                  onMove={(delta) => handleReorderQuiverAmmo(qv.id, ammo.id, delta)}
+                                />
                                 <button
                                   type="button"
                                   onClick={() => handleAdjustQuiverAmmo(qv.id, ammo.id, -1)}
@@ -3385,6 +4144,21 @@ export function UnifiedCharacterSheet({
                 >
                   <Plus className="h-3.5 w-3.5" /> Abilità / Privilegio
                 </Button>
+                {data.featuresManualOrder && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setIsDirty(true);
+                      setData((prev) => ({ ...prev, featuresManualOrder: false }));
+                    }}
+                    className="h-7 px-2 text-[11px] gap-1 text-muted-foreground hover:text-foreground"
+                    title="Ripristina ordinamento automatico per livello"
+                  >
+                    Ordina per Livello
+                  </Button>
+                )}
                 {isMasterStructureMode && (
                   <Button
                     type="button"
@@ -3431,7 +4205,7 @@ export function UnifiedCharacterSheet({
                   placeholder="Cerca abilità o privilegio (es. Ira, Attacco Furtivo, Azione Astuta, Nemico Prescelto)..."
                   className={cn(inputClass, 'font-semibold')}
                   getSuggestions={(q) =>
-                    searchSkillOrRuleSuggestions(q, compendia?.skills || [], manualRules, 10).map(
+                    searchSkillOrRuleSuggestions(q, mergedDbSkills, manualRules, 10).map(
                       (res, sIdx) => {
                         if (res.kind === 'skill') {
                           return {
@@ -3498,6 +4272,29 @@ export function UnifiedCharacterSheet({
                     onClick={() => {
                       const title = addFeatureQuery.trim();
                       if (!title) return;
+                      setAiCompendiumRequest({
+                        kind: 'skill',
+                        name: title,
+                        className: data.header.className,
+                        addAsNewFeature: true,
+                        initialSkill: { level: level || 1 },
+                      });
+                      setAddFeatureQuery('');
+                      setShowAddFeatureBar(false);
+                    }}
+                    className="h-8 px-2.5 text-xs gap-1 border-amber-500/50 bg-amber-950/40 text-amber-200 hover:bg-amber-900/60"
+                    title="Genera tutte le informazioni con IA e salva nella sezione Abilità"
+                  >
+                    <Sparkles className="h-3 w-3" /> Crea con IA
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!addFeatureQuery.trim()}
+                    onClick={() => {
+                      const title = addFeatureQuery.trim();
+                      if (!title) return;
                       updateFeaturesList([
                         ...featuresList,
                         {
@@ -3534,10 +4331,9 @@ export function UnifiedCharacterSheet({
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-stretch text-xs leading-relaxed">
-              {[...featuresList]
-                .sort((a, b) => inferFeatureLevel(a) - inferFeatureLevel(b))
-                .map((feat) => {
+              {orderedFeaturesList.map((feat, featOrdIdx) => {
                   const featIndex = featuresList.findIndex((x) => x.id === feat.id);
+                  const missingInDb = !isFeatureInDb(feat);
                   const patchFeature = (patch: Partial<SheetFeatureItem>) => {
                     if (featIndex < 0) return;
                     const next = [...featuresList];
@@ -3577,7 +4373,7 @@ export function UnifiedCharacterSheet({
                               className={cn(inputClass, 'font-bold w-full')}
                               placeholder="Titolo privilegio o abilità..."
                               getSuggestions={(q) =>
-                                searchSkillOrRuleSuggestions(q, compendia?.skills || [], manualRules, 8).map(
+                                searchSkillOrRuleSuggestions(q, mergedDbSkills, manualRules, 8).map(
                                   (res, sIdx) => ({
                                     id: `${res.kind}_${res.kind === 'skill' ? res.item.name : res.item.title}_${sIdx}`,
                                     title: res.kind === 'skill' ? res.item.name : res.item.title,
@@ -3609,6 +4405,11 @@ export function UnifiedCharacterSheet({
                                   });
                                 }
                               }}
+                            />
+                            <ReorderButtons
+                              index={featOrdIdx}
+                              total={orderedFeaturesList.length}
+                              onMove={(delta) => handleReorderFeature(feat.id, delta)}
                             />
                             <button
                               type="button"
@@ -3796,12 +4597,43 @@ export function UnifiedCharacterSheet({
                                     })
                                   }
                                 />
+                                {missingInDb && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      setAiCompendiumRequest({
+                                        kind: 'skill',
+                                        name: feat.title.trim(),
+                                        className: data.header.className,
+                                        featureId: feat.id,
+                                        initialSkill: {
+                                          badge: feat.badge,
+                                          level: inferFeatureLevel(feat),
+                                          description: feat.description,
+                                        },
+                                      });
+                                    }}
+                                    title={`"${feat.title}" non è nel DB: genera con IA e salva in Abilità`}
+                                    className="inline-flex items-center justify-center rounded-full border border-amber-400/50 bg-amber-950/50 text-amber-300 hover:bg-amber-800/70 hover:text-amber-100 h-4 w-4 shrink-0 cursor-pointer transition-colors"
+                                  >
+                                    <Sparkles className="h-2.5 w-2.5" />
+                                  </button>
+                                )}
                               </div>
-                              {feat.badge && (
-                                <span className="text-[10px] text-primary font-semibold shrink-0">
-                                  {feat.badge}
-                                </span>
-                              )}
+                              <div className="flex items-center gap-1 shrink-0">
+                                {feat.badge && (
+                                  <span className="text-[10px] text-primary font-semibold shrink-0">
+                                    {feat.badge}
+                                  </span>
+                                )}
+                                <ReorderButtons
+                                  index={featOrdIdx}
+                                  total={orderedFeaturesList.length}
+                                  onMove={(delta) => handleReorderFeature(feat.id, delta)}
+                                />
+                              </div>
                             </div>
 
                             {feat.description && (
@@ -4105,20 +4937,22 @@ export function UnifiedCharacterSheet({
                     >
                       <Package className="h-3 w-3" /> Dallo Zaino
                     </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        updateField('backpack', [
-                          ...data.backpack,
-                          { id: String(Date.now()), name: '', quantity: 1 },
-                        ]);
-                      }}
-                      className="h-7 px-2 text-xs gap-1"
-                    >
-                      <Plus className="h-3 w-3" /> Aggiungi
-                    </Button>
+                    {isMasterEditor && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          updateField('backpack', [
+                            ...data.backpack,
+                            { id: String(Date.now()), name: '', quantity: 1 },
+                          ]);
+                        }}
+                        className="h-7 px-2 text-xs gap-1"
+                      >
+                        <Plus className="h-3 w-3" /> Aggiungi
+                      </Button>
+                    )}
                   </div>
                 </div>
 
@@ -4208,27 +5042,29 @@ export function UnifiedCharacterSheet({
                           className={cn(inputClass, 'w-full h-7')}
                           placeholder="Oggetto nello zaino..."
                           getSuggestions={(q) =>
-                            searchItemSuggestions(q, compendiumCatalog, 'all', 8).map((m, sIdx) => {
-                              const it: any = m.item;
-                              return {
-                                id: `bp_${m.kind}_${it.name}_${sIdx}`,
-                                title: it.name,
-                                subtitle: [it.type || '', it.weight || '', it.cost || ''].filter(Boolean).join(' • '),
-                                badge:
-                                  m.kind === 'weapon' || m.kind === 'magicWeapon'
-                                    ? 'Arma'
-                                    : m.kind === 'armor' || m.kind === 'magicArmor'
-                                      ? 'Armatura'
-                                      : 'Oggetto',
-                                badgeVariant:
-                                  m.kind === 'weapon' || m.kind === 'magicWeapon'
-                                    ? 'amber'
-                                    : m.kind === 'armor' || m.kind === 'magicArmor'
-                                      ? 'sky'
-                                      : 'emerald',
-                                data: m,
-                              };
-                            })
+                            !isMasterEditor
+                              ? []
+                              : searchItemSuggestions(q, compendiumCatalog, 'all', 8).map((m, sIdx) => {
+                                  const it: any = m.item;
+                                  return {
+                                    id: `bp_${m.kind}_${it.name}_${sIdx}`,
+                                    title: it.name,
+                                    subtitle: [it.type || '', it.weight || '', it.cost || ''].filter(Boolean).join(' • '),
+                                    badge:
+                                      m.kind === 'weapon' || m.kind === 'magicWeapon'
+                                        ? 'Arma'
+                                        : m.kind === 'armor' || m.kind === 'magicArmor'
+                                          ? 'Armatura'
+                                          : 'Oggetto',
+                                    badgeVariant:
+                                      m.kind === 'weapon' || m.kind === 'magicWeapon'
+                                        ? 'amber'
+                                        : m.kind === 'armor' || m.kind === 'magicArmor'
+                                          ? 'sky'
+                                          : 'emerald',
+                                    data: m,
+                                  };
+                                })
                           }
                           onSelectSuggestion={(sug) => {
                             const it: any = sug.data.item;
@@ -4259,6 +5095,31 @@ export function UnifiedCharacterSheet({
                           })()}
                           title="Peso unitario in Kg"
                         />
+                        <ReorderButtons
+                          index={idx}
+                          total={data.backpack.length}
+                          onMove={(delta) =>
+                            updateField('backpack', moveListItem(data.backpack, idx, delta))
+                          }
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openStowModal({
+                              source: { kind: 'backpack', index: idx },
+                              sourceLabel: 'Zaino in Scheda',
+                              name: item.name,
+                              category: 'gear',
+                              maxQuantity: Math.max(1, qtyVal),
+                              weight: item.weight?.trim() || '',
+                              backpackItemId: item.backpackItemId,
+                            })
+                          }
+                          className="text-amber-400 hover:text-amber-300 cursor-pointer p-1 shrink-0"
+                          title="Riponi in Zaino, Scrigno, Baule o Cassa"
+                        >
+                          <Archive className="h-3.5 w-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -4268,6 +5129,7 @@ export function UnifiedCharacterSheet({
                             );
                           }}
                           className="text-rose-400 hover:text-rose-300 cursor-pointer p-1 shrink-0"
+                          title="Elimina riga"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -4328,9 +5190,55 @@ export function UnifiedCharacterSheet({
             {/* DESTRA: INDOSSATO + ARMATURA + CONSUMABILI */}
             <div className="lg:col-span-7 space-y-3">
               <div className={sectionCardClass}>
-                <span className="font-headline font-bold text-xs uppercase block border-b border-border/70 pb-1.5 mb-2.5 text-primary">
-                  Equipaggiamento Indossato
-                </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-1.5 mb-2.5">
+                  <span className="font-headline font-bold text-xs uppercase text-primary">
+                    Equipaggiamento Indossato
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateField('extraWornSlots', [
+                          ...(data.extraWornSlots || []),
+                          {
+                            id: `ring-extra-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                            kind: 'ring',
+                            name: '',
+                            desc: '',
+                            description: '',
+                            weight: '',
+                            attuned: false,
+                          },
+                        ])
+                      }
+                      className="h-6 px-2 rounded border border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/50 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      title="Aggiungi uno slot Anello extra"
+                    >
+                      <Plus className="h-3 w-3" /> Anello
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateField('extraWornSlots', [
+                          ...(data.extraWornSlots || []),
+                          {
+                            id: `neck-extra-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                            kind: 'neck',
+                            name: '',
+                            desc: '',
+                            description: '',
+                            weight: '',
+                            attuned: false,
+                          },
+                        ])
+                      }
+                      className="h-6 px-2 rounded border border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/50 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      title="Aggiungi uno slot Medaglione / Collo extra"
+                    >
+                      <Plus className="h-3 w-3" /> Medaglione
+                    </button>
+                  </div>
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                   {[
                     { key: 'face', label: 'Viso' },
@@ -4379,17 +5287,39 @@ export function UnifiedCharacterSheet({
                               />
                             )}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openPicker({ target: 'worn', wornKey: key, wornLabel: label })
-                            }
-                            className="h-6 px-1.5 rounded bg-amber-950/40 border border-amber-500/40 text-amber-200 flex items-center gap-1 text-[10px] shrink-0 cursor-pointer hover:bg-amber-900/50"
-                            title={`Scegli ${label} dallo Zaino`}
-                          >
-                            <Package className="h-3 w-3" />
-                            <span>Zaino</span>
-                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {val.name?.trim() && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openStowModal({
+                                    source: { kind: 'worn', wornKey: key, wornLabel: label },
+                                    sourceLabel: `Indossato (${label})`,
+                                    name: val.name,
+                                    category: 'magic',
+                                    maxQuantity: 1,
+                                    weight: val.weight?.trim() || '',
+                                    description: descText,
+                                  })
+                                }
+                                className="h-6 px-1.5 rounded bg-sky-950/40 border border-sky-500/40 text-sky-200 flex items-center gap-1 text-[10px] shrink-0 cursor-pointer hover:bg-sky-900/50"
+                                title={`Riponi ${val.name} in Zaino, Scrigno, Baule o Cassa`}
+                              >
+                                <Archive className="h-3 w-3" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openPicker({ target: 'worn', wornKey: key, wornLabel: label })
+                              }
+                              className="h-6 px-1.5 rounded bg-amber-950/40 border border-amber-500/40 text-amber-200 flex items-center gap-1 text-[10px] shrink-0 cursor-pointer hover:bg-amber-900/50"
+                              title={`Scegli ${label} dallo Zaino`}
+                            >
+                              <Package className="h-3 w-3" />
+                              <span>Zaino</span>
+                            </button>
+                          </div>
                         </div>
                         <div className="grid grid-cols-12 gap-1.5">
                           <CompendiumAutocompleteInput
@@ -4406,21 +5336,23 @@ export function UnifiedCharacterSheet({
                             className={cn(inputClass, 'w-full font-semibold')}
                             placeholder="Nome..."
                             getSuggestions={(q) =>
-                              searchItemSuggestions(q, compendiumCatalog, 'worn', 8).map((m, sIdx) => {
-                                const it: any = m.item;
-                                return {
-                                  id: `worn_${key}_${m.kind}_${it.name}_${sIdx}`,
-                                  title: it.name,
-                                  subtitle: [it.type || '', it.weight || '', it.rarity || ''].filter(Boolean).join(' • '),
-                                  badge:
-                                    m.kind === 'armor' || m.kind === 'magicArmor'
-                                      ? 'Armatura'
-                                      : 'Oggetto',
-                                  badgeVariant:
-                                    m.kind === 'armor' || m.kind === 'magicArmor' ? 'sky' : 'purple',
-                                  data: m,
-                                };
-                              })
+                              !isMasterEditor
+                                ? []
+                                : searchItemSuggestions(q, compendiumCatalog, 'worn', 8).map((m, sIdx) => {
+                                    const it: any = m.item;
+                                    return {
+                                      id: `worn_${key}_${m.kind}_${it.name}_${sIdx}`,
+                                      title: it.name,
+                                      subtitle: [it.type || '', it.weight || '', it.rarity || ''].filter(Boolean).join(' • '),
+                                      badge:
+                                        m.kind === 'armor' || m.kind === 'magicArmor'
+                                          ? 'Armatura'
+                                          : 'Oggetto',
+                                      badgeVariant:
+                                        m.kind === 'armor' || m.kind === 'magicArmor' ? 'sky' : 'purple',
+                                      data: m,
+                                    };
+                                  })
                             }
                             onSelectSuggestion={(sug) => {
                               const formatted = formatItemForWorn(sug.data);
@@ -4460,6 +5392,195 @@ export function UnifiedCharacterSheet({
                             )}
                             placeholder={(() => {
                               const kg = resolveItemWeightKg(val.name, val.weight, compendiumCatalog);
+                              return kg > 0 ? formatWeightKg(kg, false) : 'Kg';
+                            })()}
+                            title="Peso in Kg"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {(data.extraWornSlots || []).map((extraSlot, extraIdx, extraArr) => {
+                    const sameKindCount = extraArr
+                      .slice(0, extraIdx + 1)
+                      .filter((x) => x.kind === extraSlot.kind).length;
+                    const slotLabel =
+                      extraSlot.kind === 'neck'
+                        ? `Medaglione #${sameKindCount + 1}`
+                        : `Anello #${sameKindCount + 2}`;
+                    const descText = extraSlot.desc ?? extraSlot.description ?? '';
+                    const virtualWornKey = `__extra__:${extraSlot.id}`;
+                    const updateExtraSlot = (patch: Partial<typeof extraSlot>) => {
+                      const next = (data.extraWornSlots || []).map((item, i) =>
+                        i === extraIdx ? { ...item, ...patch } : item
+                      );
+                      updateField('extraWornSlots', next);
+                    };
+
+                    return (
+                      <div
+                        key={extraSlot.id}
+                        className={cn(subPanelClass, 'space-y-1 p-2 border-amber-500/35 bg-amber-950/10')}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <div className="flex items-center gap-1 min-w-0">
+                            <span className="text-[10px] font-bold text-amber-300 uppercase truncate">
+                              {slotLabel}
+                            </span>
+                            {extraSlot.name && (
+                              <SheetInfoTrigger
+                                size="xs"
+                                title={`Dettagli ${extraSlot.name}`}
+                                onClick={() =>
+                                  setHelpTarget({
+                                    kind: 'item',
+                                    itemName: extraSlot.name,
+                                    preferredSection: 'oggetti',
+                                    fallbackNotes: descText,
+                                  })
+                                }
+                              />
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {extraSlot.name?.trim() && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openStowModal({
+                                    source: {
+                                      kind: 'worn',
+                                      wornKey: virtualWornKey,
+                                      wornLabel: slotLabel,
+                                    },
+                                    sourceLabel: `Indossato (${slotLabel})`,
+                                    name: extraSlot.name,
+                                    category: 'magic',
+                                    maxQuantity: 1,
+                                    weight: extraSlot.weight?.trim() || '',
+                                    description: descText,
+                                  })
+                                }
+                                className="h-6 px-1.5 rounded bg-sky-950/40 border border-sky-500/40 text-sky-200 flex items-center gap-1 text-[10px] shrink-0 cursor-pointer hover:bg-sky-900/50"
+                                title={`Riponi ${extraSlot.name} in Zaino, Scrigno, Baule o Cassa`}
+                              >
+                                <Archive className="h-3 w-3" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openPicker({
+                                  target: 'worn',
+                                  wornKey: virtualWornKey,
+                                  wornLabel: slotLabel,
+                                })
+                              }
+                              className="h-6 px-1.5 rounded bg-amber-950/40 border border-amber-500/40 text-amber-200 flex items-center gap-1 text-[10px] shrink-0 cursor-pointer hover:bg-amber-900/50"
+                              title={`Scegli ${slotLabel} dallo Zaino`}
+                            >
+                              <Package className="h-3 w-3" />
+                              <span>Zaino</span>
+                            </button>
+                            <ReorderButtons
+                              index={extraIdx}
+                              total={extraArr.length}
+                              onMove={(delta) =>
+                                updateField(
+                                  'extraWornSlots',
+                                  moveListItem(data.extraWornSlots || [], extraIdx, delta)
+                                )
+                              }
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateField(
+                                  'extraWornSlots',
+                                  (data.extraWornSlots || []).filter((_, i) => i !== extraIdx)
+                                )
+                              }
+                              className="h-6 w-6 rounded border border-rose-500/30 bg-rose-950/20 text-rose-300 hover:bg-rose-900/40 flex items-center justify-center shrink-0 cursor-pointer"
+                              title={`Rimuovi slot ${slotLabel}`}
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-12 gap-1.5">
+                          <CompendiumAutocompleteInput
+                            value={extraSlot.name || ''}
+                            onValueChange={(nextName) =>
+                              updateExtraSlot({
+                                name: nextName,
+                                desc: descText,
+                                description: descText,
+                              })
+                            }
+                            wrapperClassName="col-span-5"
+                            className={cn(inputClass, 'w-full font-semibold')}
+                            placeholder={
+                              extraSlot.kind === 'neck' ? 'Nome medaglione...' : 'Nome anello...'
+                            }
+                            getSuggestions={(q) =>
+                              !isMasterEditor
+                                ? []
+                                : searchItemSuggestions(q, compendiumCatalog, 'worn', 8).map((m, sIdx) => {
+                                    const it: any = m.item;
+                                    return {
+                                      id: `worn_${extraSlot.id}_${m.kind}_${it.name}_${sIdx}`,
+                                      title: it.name,
+                                      subtitle: [it.type || '', it.weight || '', it.rarity || '']
+                                        .filter(Boolean)
+                                        .join(' • '),
+                                      badge:
+                                        m.kind === 'armor' || m.kind === 'magicArmor'
+                                          ? 'Armatura'
+                                          : 'Oggetto',
+                                      badgeVariant:
+                                        m.kind === 'armor' || m.kind === 'magicArmor' ? 'sky' : 'purple',
+                                      data: m,
+                                    };
+                                  })
+                            }
+                            onSelectSuggestion={(sug) => {
+                              const formatted = formatItemForWorn(sug.data);
+                              updateExtraSlot({
+                                name: formatted.name,
+                                desc: formatted.desc || descText,
+                                description: formatted.desc || descText,
+                                weight: formatted.weight || extraSlot.weight || '',
+                              });
+                            }}
+                          />
+                          <input
+                            value={descText}
+                            onChange={(e) =>
+                              updateExtraSlot({
+                                desc: e.target.value,
+                                description: e.target.value,
+                              })
+                            }
+                            className={cn(inputClass, 'col-span-5')}
+                            placeholder="Effetto / Note..."
+                          />
+                          <input
+                            value={extraSlot.weight || ''}
+                            onChange={(e) => updateExtraSlot({ weight: e.target.value })}
+                            className={cn(
+                              inputClass,
+                              'col-span-2 text-center font-mono px-1',
+                              !extraSlot.weight &&
+                                resolveItemWeightKg(extraSlot.name, extraSlot.weight, compendiumCatalog) > 0 &&
+                                'placeholder:text-emerald-300/80'
+                            )}
+                            placeholder={(() => {
+                              const kg = resolveItemWeightKg(
+                                extraSlot.name,
+                                extraSlot.weight,
+                                compendiumCatalog
+                              );
                               return kg > 0 ? formatWeightKg(kg, false) : 'Kg';
                             })()}
                             title="Peso in Kg"
@@ -4519,6 +5640,30 @@ export function UnifiedCharacterSheet({
                             <Shield className="h-3 w-3" /> Applica CA {suggestedAc}
                           </Button>
                         )}
+                        {data.armorDetails?.name?.trim() && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              openStowModal({
+                                source: { kind: 'armor' },
+                                sourceLabel: 'Armatura',
+                                name: data.armorDetails?.name || '',
+                                category: 'armor',
+                                maxQuantity: 1,
+                                damage: data.armorDetails?.bonus?.trim() || '',
+                                properties: data.armorDetails?.desc?.trim() || '',
+                                weight: data.armorDetails?.weight?.trim() || '',
+                                description: data.armorDetails?.desc?.trim() || '',
+                              })
+                            }
+                            className="h-7 px-2 text-xs gap-1 border-sky-500/40 bg-sky-950/30 text-sky-200 hover:bg-sky-900/50"
+                            title="Riponi l'armatura in Zaino, Scrigno, Baule o Cassa"
+                          >
+                            <Archive className="h-3 w-3" /> Riponi
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           size="sm"
@@ -4538,17 +5683,19 @@ export function UnifiedCharacterSheet({
                         className={cn(inputClass, 'w-full font-semibold')}
                         placeholder="Nome Armatura (es. Cuoio Borchiato)..."
                         getSuggestions={(q) =>
-                          searchArmorSuggestions(q, compendiumCatalog, 8).map((m, sIdx) => {
-                            const it: any = m.item;
-                            return {
-                              id: `arm_${m.kind}_${it.name}_${sIdx}`,
-                              title: it.name,
-                              subtitle: [it.armorClass || '', it.type || '', it.weight || ''].filter(Boolean).join(' • '),
-                              badge: m.kind === 'armor' ? 'Base' : 'Magica',
-                              badgeVariant: m.kind === 'armor' ? 'sky' : 'purple',
-                              data: m,
-                            };
-                          })
+                          !isMasterEditor
+                            ? []
+                            : searchArmorSuggestions(q, compendiumCatalog, 8).map((m, sIdx) => {
+                                const it: any = m.item;
+                                return {
+                                  id: `arm_${m.kind}_${it.name}_${sIdx}`,
+                                  title: it.name,
+                                  subtitle: [it.armorClass || '', it.type || '', it.weight || ''].filter(Boolean).join(' • '),
+                                  badge: m.kind === 'armor' ? 'Base' : 'Magica',
+                                  badgeVariant: m.kind === 'armor' ? 'sky' : 'purple',
+                                  data: m,
+                                };
+                              })
                         }
                         onSelectSuggestion={(sug) => {
                           const filled = computeArmorDetailsFromMatch(sug.data, dexMod);
@@ -4619,9 +5766,11 @@ export function UnifiedCharacterSheet({
                     <span className="font-headline font-bold text-xs uppercase text-primary flex items-center gap-1">
                       <Swords className="h-3.5 w-3.5" /> Armi
                     </span>
-                    <span className="text-[10px] text-muted-foreground hidden sm:inline">
-                      • Compila automaticamente da Armeria
-                    </span>
+                    {isMasterEditor && (
+                      <span className="text-[10px] text-muted-foreground hidden sm:inline">
+                        • Compila automaticamente da Armeria
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Button
@@ -4633,28 +5782,30 @@ export function UnifiedCharacterSheet({
                     >
                       <Package className="h-3 w-3" /> Dallo Zaino
                     </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        updateField('weapons', [
-                          ...(data.weapons || []),
-                          {
-                            id: String(Date.now()),
-                            name: '',
-                            bonus: '+',
-                            properties: '',
-                            description: '',
-                            mastery: '',
-                            weight: '',
-                          },
-                        ]);
-                      }}
-                      className="h-7 px-2 text-xs gap-1"
-                    >
-                      <Plus className="h-3 w-3" /> Arma
-                    </Button>
+                    {isMasterEditor && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          updateField('weapons', [
+                            ...(data.weapons || []),
+                            {
+                              id: String(Date.now()),
+                              name: '',
+                              bonus: '+',
+                              properties: '',
+                              description: '',
+                              mastery: '',
+                              weight: '',
+                            },
+                          ]);
+                        }}
+                        className="h-7 px-2 text-xs gap-1"
+                      >
+                        <Plus className="h-3 w-3" /> Arma
+                      </Button>
+                    )}
                   </div>
                 </div>
 
@@ -4723,24 +5874,26 @@ export function UnifiedCharacterSheet({
                                 className={cn(inputClass, 'w-full font-semibold')}
                                 placeholder="Nome arma (es. Spada Lunga, Arco Lungo)..."
                                 getSuggestions={(q) =>
-                                  searchWeaponSuggestions(q, compendiumCatalog, 8).map((sug, sIdx) => {
-                                    const sItem: any = sug.item;
-                                    const sMastery = getWeaponMasteryInfo(sItem.mastery);
-                                    return {
-                                      id: `wp_${sug.kind}_${sItem.name}_${sIdx}`,
-                                      title: sItem.name,
-                                      subtitle: [
-                                        sItem.damage || '—',
-                                        sMastery ? `Padronanza: ${sMastery.label}` : '',
-                                        sItem.weight || '',
-                                      ]
-                                        .filter(Boolean)
-                                        .join(' • '),
-                                      badge: sug.kind === 'weapon' ? 'Base' : 'Magica',
-                                      badgeVariant: sug.kind === 'weapon' ? 'emerald' : 'purple',
-                                      data: sug,
-                                    };
-                                  })
+                                  !isMasterEditor
+                                    ? []
+                                    : searchWeaponSuggestions(q, compendiumCatalog, 8).map((sug, sIdx) => {
+                                        const sItem: any = sug.item;
+                                        const sMastery = getWeaponMasteryInfo(sItem.mastery);
+                                        return {
+                                          id: `wp_${sug.kind}_${sItem.name}_${sIdx}`,
+                                          title: sItem.name,
+                                          subtitle: [
+                                            sItem.damage || '—',
+                                            sMastery ? `Padronanza: ${sMastery.label}` : '',
+                                            sItem.weight || '',
+                                          ]
+                                            .filter(Boolean)
+                                            .join(' • '),
+                                          badge: sug.kind === 'weapon' ? 'Base' : 'Magica',
+                                          badgeVariant: sug.kind === 'weapon' ? 'emerald' : 'purple',
+                                          data: sug,
+                                        };
+                                      })
                                 }
                                 onSelectSuggestion={(sug) => applyCompendiumMatchToWeapon(idx, sug.data, true)}
                               />
@@ -4800,6 +5953,36 @@ export function UnifiedCharacterSheet({
                                   title="Peso in Kg"
                                 />
                               </div>
+                              <ReorderButtons
+                                index={idx}
+                                total={(data.weapons || []).length}
+                                onMove={(delta) =>
+                                  updateField(
+                                    'weapons',
+                                    moveListItem(data.weapons || [], idx, delta)
+                                  )
+                                }
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openStowModal({
+                                    source: { kind: 'weapon', index: idx },
+                                    sourceLabel: 'Armi (Pagina 2)',
+                                    name: wp.name,
+                                    category: 'weapon',
+                                    maxQuantity: 1,
+                                    properties: wp.properties?.trim() || '',
+                                    mastery: normalizeWeaponMastery(wp.mastery) || displayMastery || '',
+                                    weight: wp.weight?.trim() || (resolvedKg > 0 ? formatWeightKg(resolvedKg) : ''),
+                                    description: wp.description?.trim() || wp.properties?.trim() || '',
+                                  })
+                                }
+                                className="text-amber-400 hover:text-amber-300 p-1 cursor-pointer shrink-0"
+                                title="Riponi in Zaino, Scrigno, Baule o Cassa"
+                              >
+                                <Archive className="h-3.5 w-3.5" />
+                              </button>
                               <button
                                 type="button"
                                 onClick={() =>
@@ -4816,7 +5999,7 @@ export function UnifiedCharacterSheet({
                             </div>
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          <div>
                             <input
                               value={wp.properties}
                               onChange={(e) => {
@@ -4826,17 +6009,6 @@ export function UnifiedCharacterSheet({
                               }}
                               className={cn(inputClass, 'h-7 text-[11px]')}
                               placeholder="Proprietà (Accurata, Versatile, Gittata...)"
-                            />
-                            <AutoResizeTextarea
-                              minRows={1}
-                              value={wp.description}
-                              onChange={(e) => {
-                                const list = [...(data.weapons || [])];
-                                list[idx] = { ...list[idx], description: e.target.value };
-                                updateField('weapons', list);
-                              }}
-                              className={cn(inputClass, 'min-h-[28px] py-1 text-[11px] leading-snug')}
-                              placeholder="Danni, costo e descrizione arma..."
                             />
                           </div>
 
@@ -4853,27 +6025,29 @@ export function UnifiedCharacterSheet({
                                 >
                                   <ArrowRight className="h-3 w-3" /> Invia ad Attacchi
                                 </Button>
-                                {effectiveMatch ? (
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => applyCompendiumMatchToWeapon(idx, effectiveMatch, false)}
-                                    className="h-6 px-2 text-[10px] gap-1 border-emerald-500/45 bg-emerald-950/35 text-emerald-200 hover:bg-emerald-900/50"
-                                  >
-                                    <Wand2 className="h-3 w-3" /> Compila DB
-                                  </Button>
-                                ) : wp.name.trim().length >= 2 ? (
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => handleOpenCreateWeaponModalFromWeapons(idx)}
-                                    className="h-6 px-2 text-[10px] gap-1 border-amber-500/45 bg-amber-950/35 text-amber-200 hover:bg-amber-900/50"
-                                  >
-                                    <PlusCircle className="h-3 w-3" /> Aggiungi al DB
-                                  </Button>
-                                ) : null}
+                                {isMasterEditor && (
+                                  effectiveMatch ? (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => applyCompendiumMatchToWeapon(idx, effectiveMatch, false)}
+                                      className="h-6 px-2 text-[10px] gap-1 border-emerald-500/45 bg-emerald-950/35 text-emerald-200 hover:bg-emerald-900/50"
+                                    >
+                                      <Wand2 className="h-3 w-3" /> Compila DB
+                                    </Button>
+                                  ) : wp.name.trim().length >= 2 ? (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => handleOpenCreateWeaponModalFromWeapons(idx)}
+                                      className="h-6 px-2 text-[10px] gap-1 border-amber-500/45 bg-amber-950/35 text-amber-200 hover:bg-amber-900/50"
+                                    >
+                                      <PlusCircle className="h-3 w-3" /> Aggiungi al DB
+                                    </Button>
+                                  ) : null
+                                )}
                               </>
                             )}
                           </div>
@@ -4915,9 +6089,9 @@ export function UnifiedCharacterSheet({
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {backpackQuivers.map((qv) => {
+                    {backpackQuivers.map((qv, qvIdx) => {
                       const stats = getQuiverStats(qv);
-                      const ammoList = qv.ammo || [];
+                      const ammoList = (qv.ammo || []).filter((a) => (Number(a.quantity) || 0) > 0);
                       return (
                         <div
                           key={qv.id}
@@ -4968,6 +6142,11 @@ export function UnifiedCharacterSheet({
                                 {stats.isOverCapacity && <AlertTriangle className="h-2.5 w-2.5" />}
                                 {stats.totalCount}/{stats.capacity}
                               </span>
+                              <ReorderButtons
+                                index={qvIdx}
+                                total={backpackQuivers.length}
+                                onMove={(delta) => handleReorderQuiver(qv.id, delta)}
+                              />
                               <Button
                                 type="button"
                                 size="sm"
@@ -4991,7 +6170,7 @@ export function UnifiedCharacterSheet({
                             </button>
                           ) : (
                             <div className="space-y-1">
-                              {ammoList.map((ammo) => (
+                              {ammoList.map((ammo, ammoIdx) => (
                                 <div
                                   key={ammo.id}
                                   className="flex items-center justify-between gap-2 rounded border border-border/50 bg-background/50 px-2 py-1"
@@ -5004,6 +6183,11 @@ export function UnifiedCharacterSheet({
                                     {ammo.name}
                                   </button>
                                   <div className="flex items-center gap-1 shrink-0">
+                                    <ReorderButtons
+                                      index={ammoIdx}
+                                      total={ammoList.length}
+                                      onMove={(delta) => handleReorderQuiverAmmo(qv.id, ammo.id, delta)}
+                                    />
                                     <button
                                       type="button"
                                       onClick={() => handleAdjustQuiverAmmo(qv.id, ammo.id, -1)}
@@ -5065,27 +6249,29 @@ export function UnifiedCharacterSheet({
                     >
                       <Package className="h-3 w-3" /> Dallo Zaino
                     </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        updateField('consumables', [
-                          ...data.consumables,
-                          {
-                            id: String(Date.now()),
-                            qty: '1',
-                            quantity: 1,
-                            name: '',
-                            desc: '',
-                            charges: '',
-                          },
-                        ]);
-                      }}
-                      className="h-7 px-2 text-xs gap-1"
-                    >
-                      <Plus className="h-3 w-3" /> Aggiungi
-                    </Button>
+                    {isMasterEditor && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          updateField('consumables', [
+                            ...data.consumables,
+                            {
+                              id: String(Date.now()),
+                              qty: '1',
+                              quantity: 1,
+                              name: '',
+                              desc: '',
+                              charges: '',
+                            },
+                          ]);
+                        }}
+                        className="h-7 px-2 text-xs gap-1"
+                      >
+                        <Plus className="h-3 w-3" /> Aggiungi
+                      </Button>
+                    )}
                   </div>
                 </div>
 
@@ -5205,19 +6391,21 @@ export function UnifiedCharacterSheet({
                               className={cn(inputClass, 'w-full font-semibold h-7')}
                               placeholder="Pozione / Pergamena..."
                               getSuggestions={(q) =>
-                                searchItemSuggestions(q, compendiumCatalog, 'consumable', 8).map(
-                                  (m, sIdx) => {
-                                    const it: any = m.item;
-                                    return {
-                                      id: `cons_${m.kind}_${it.name}_${sIdx}`,
-                                      title: it.name,
-                                      subtitle: [it.type || '', it.rarity || '', it.weight || ''].filter(Boolean).join(' • '),
-                                      badge: 'Oggetto',
-                                      badgeVariant: 'amber',
-                                      data: m,
-                                    };
-                                  }
-                                )
+                                !isMasterEditor
+                                  ? []
+                                  : searchItemSuggestions(q, compendiumCatalog, 'consumable', 8).map(
+                                      (m, sIdx) => {
+                                        const it: any = m.item;
+                                        return {
+                                          id: `cons_${m.kind}_${it.name}_${sIdx}`,
+                                          title: it.name,
+                                          subtitle: [it.type || '', it.rarity || '', it.weight || ''].filter(Boolean).join(' • '),
+                                          badge: 'Oggetto',
+                                          badgeVariant: 'amber',
+                                          data: m,
+                                        };
+                                      }
+                                    )
                               }
                               onSelectSuggestion={(sug) => {
                                 const filled = formatItemForConsumable(sug.data);
@@ -5305,6 +6493,37 @@ export function UnifiedCharacterSheet({
                               -1
                             </button>
                           )}
+                          <ReorderButtons
+                            index={idx}
+                            total={data.consumables.length}
+                            onMove={(delta) =>
+                              updateField(
+                                'consumables',
+                                moveListItem(data.consumables, idx, delta)
+                              )
+                            }
+                            className="ml-auto"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openStowModal({
+                                source: { kind: 'consumable', index: idx },
+                                sourceLabel: 'Consumabili & Magici',
+                                name: c.name,
+                                category: 'consumable',
+                                maxQuantity: Math.max(1, qtyVal),
+                                weight: c.weight?.trim() || '',
+                                charges: c.charges != null ? String(c.charges) : '',
+                                description: c.desc ?? c.description ?? '',
+                                backpackItemId: c.backpackItemId,
+                              })
+                            }
+                            className="text-amber-400 hover:text-amber-300 cursor-pointer p-1 shrink-0"
+                            title="Riponi in Zaino, Scrigno, Baule o Cassa"
+                          >
+                            <Archive className="h-3.5 w-3.5" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -5313,7 +6532,8 @@ export function UnifiedCharacterSheet({
                                 data.consumables.filter((_, i) => i !== idx)
                               );
                             }}
-                            className="text-rose-400 hover:text-rose-300 cursor-pointer p-1 shrink-0 ml-auto"
+                            className="text-rose-400 hover:text-rose-300 cursor-pointer p-1 shrink-0"
+                            title="Elimina riga"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -5329,7 +6549,7 @@ export function UnifiedCharacterSheet({
       )}
 
       {/* ========================================================================= */}
-      {/* PAGINA 3: INCANTESIMI */}
+      {/* PAGINA 3: MAGIE E INCANTESIMI */}
       {/* ========================================================================= */}
       {activeTab === 'page3' && (
         <div className="space-y-3 sm:space-y-4">
@@ -5621,29 +6841,79 @@ export function UnifiedCharacterSheet({
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
-                <div className="rounded-lg border border-border/60 bg-card/60 p-2">
+                <div
+                  className={cn(
+                    'rounded-lg border p-2',
+                    effectiveMaxCantrips > 0 && spellCounts.cantrips > effectiveMaxCantrips
+                      ? 'border-rose-500/60 bg-rose-950/25'
+                      : 'border-border/60 bg-card/60'
+                  )}
+                >
                   <span className="block text-[10px] font-bold uppercase text-muted-foreground">
                     Trucchetti
                   </span>
-                  <SheetNumberInput
-                    min={0}
-                    fallbackValue={0}
-                    value={data.spellcasting.cantripsKnown}
-                    onCommit={(val) => updateField('spellcasting.cantripsKnown', val)}
-                    className="w-full text-center font-bold font-mono text-base bg-transparent p-0 text-foreground mt-0.5 focus:outline-none"
-                  />
+                  <div className="flex items-baseline justify-center gap-0.5 mt-0.5 font-mono">
+                    <span
+                      className={cn(
+                        'text-base font-black tabular-nums',
+                        effectiveMaxCantrips > 0 && spellCounts.cantrips > effectiveMaxCantrips
+                          ? 'text-rose-300'
+                          : effectiveMaxCantrips > 0 && spellCounts.cantrips === effectiveMaxCantrips
+                            ? 'text-emerald-300'
+                            : 'text-foreground'
+                      )}
+                    >
+                      {spellCounts.cantrips}
+                    </span>
+                    <span className="text-xs font-bold text-muted-foreground">
+                      /{effectiveMaxCantrips}
+                    </span>
+                  </div>
+                  <span className="block text-[9px] text-muted-foreground/80 mt-0.5 leading-tight">
+                    {data.spellcasting.maxCantripsOverride != null
+                      ? 'Max manuale'
+                      : spellPrepLimits.subclassBonus?.bonusCantrips
+                        ? `${spellPrepLimits.baseMaxCantrips} + ${spellPrepLimits.subclassBonus.bonusCantrips} spec.`
+                        : 'Auto (classe/liv.)'}
+                  </span>
                 </div>
-                <div className="rounded-lg border border-border/60 bg-card/60 p-2">
+                <div
+                  className={cn(
+                    'rounded-lg border p-2',
+                    spellCounts.regularPrepared > effectiveMaxPrepared
+                      ? 'border-rose-500/60 bg-rose-950/25'
+                      : effectiveMaxPrepared > 0 && spellCounts.regularPrepared === effectiveMaxPrepared
+                        ? 'border-emerald-500/50 bg-emerald-950/20'
+                        : 'border-border/60 bg-card/60'
+                  )}
+                >
                   <span className="block text-[10px] font-bold uppercase text-muted-foreground">
                     Preparati
                   </span>
-                  <SheetNumberInput
-                    min={0}
-                    fallbackValue={0}
-                    value={data.spellcasting.spellsPreparedCount}
-                    onCommit={(val) => updateField('spellcasting.spellsPreparedCount', val)}
-                    className="w-full text-center font-bold font-mono text-base bg-transparent p-0 text-foreground mt-0.5 focus:outline-none"
-                  />
+                  <div className="flex items-baseline justify-center gap-0.5 mt-0.5 font-mono">
+                    <span
+                      className={cn(
+                        'text-base font-black tabular-nums',
+                        spellCounts.regularPrepared > effectiveMaxPrepared
+                          ? 'text-rose-300'
+                          : effectiveMaxPrepared > 0 && spellCounts.regularPrepared === effectiveMaxPrepared
+                            ? 'text-emerald-300'
+                            : 'text-foreground'
+                      )}
+                    >
+                      {spellCounts.regularPrepared}
+                    </span>
+                    <span className="text-xs font-bold text-muted-foreground">
+                      /{effectiveMaxPrepared}
+                    </span>
+                  </div>
+                  <span className="block text-[9px] text-muted-foreground/80 mt-0.5 leading-tight">
+                    {alwaysPreparedBonusTotal > 0 || spellCounts.alwaysPrepared > 0
+                      ? `+${spellCounts.alwaysPrepared}${alwaysPreparedBonusTotal > 0 ? `/${alwaysPreparedBonusTotal}` : ''} ★ fisse`
+                      : data.spellcasting.maxPreparedOverride != null
+                        ? 'Max manuale'
+                        : 'Auto (classe/liv.)'}
+                  </span>
                 </div>
                 <div className="rounded-lg border border-border/60 bg-card/60 p-2">
                   <span className="block text-[10px] font-bold uppercase text-muted-foreground">
@@ -5661,6 +6931,114 @@ export function UnifiedCharacterSheet({
                     {spellAtkBonus}
                   </span>
                 </div>
+              </div>
+
+              {/* Limite auto per Classe / Livello / Specializzazione + Override opzionale */}
+              <div className="rounded-lg border border-border/60 bg-background/55 px-2.5 py-2 text-[11px] space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="font-semibold text-foreground leading-snug">
+                    {spellPrepLimits.formulaNote}
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {(data.spellcasting.maxPreparedOverride != null ||
+                      data.spellcasting.maxCantripsOverride != null) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsDirty(true);
+                          setData((prev) => ({
+                            ...prev,
+                            spellcasting: {
+                              ...prev.spellcasting,
+                              maxPreparedOverride: null,
+                              maxCantripsOverride: null,
+                              spellsPreparedCount: spellPrepLimits.baseMaxPrepared,
+                              cantripsKnown:
+                                spellPrepLimits.baseMaxCantrips +
+                                (spellPrepLimits.subclassBonus?.bonusCantrips || 0),
+                            },
+                          }));
+                        }}
+                        className="text-[10px] text-amber-300 hover:text-amber-200 underline cursor-pointer"
+                      >
+                        Reset auto
+                      </button>
+                    )}
+                    <label className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                      <span>Max prep.:</span>
+                      <SheetNumberInput
+                        min={0}
+                        max={40}
+                        fallbackValue={spellPrepLimits.baseMaxPrepared}
+                        value={effectiveMaxPrepared}
+                        onCommit={(val) => {
+                          const clean = Math.max(0, Math.min(40, val));
+                          setIsDirty(true);
+                          setData((prev) => ({
+                            ...prev,
+                            spellcasting: {
+                              ...prev.spellcasting,
+                              maxPreparedOverride:
+                                clean === spellPrepLimits.baseMaxPrepared ? null : clean,
+                              spellsPreparedCount: clean,
+                            },
+                          }));
+                        }}
+                        className="w-10 h-5 rounded border border-border/80 bg-background px-1 text-center font-mono text-[10px] font-bold text-foreground"
+                        title="Modifica manuale limite magie preparate (talenti/oggetti)"
+                      />
+                    </label>
+                    <label className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                      <span>Max trucc.:</span>
+                      <SheetNumberInput
+                        min={0}
+                        max={20}
+                        fallbackValue={
+                          spellPrepLimits.baseMaxCantrips +
+                          (spellPrepLimits.subclassBonus?.bonusCantrips || 0)
+                        }
+                        value={effectiveMaxCantrips}
+                        onCommit={(val) => {
+                          const autoCantrips =
+                            spellPrepLimits.baseMaxCantrips +
+                            (spellPrepLimits.subclassBonus?.bonusCantrips || 0);
+                          const clean = Math.max(0, Math.min(20, val));
+                          setIsDirty(true);
+                          setData((prev) => ({
+                            ...prev,
+                            spellcasting: {
+                              ...prev.spellcasting,
+                              maxCantripsOverride: clean === autoCantrips ? null : clean,
+                              cantripsKnown: clean,
+                            },
+                          }));
+                        }}
+                        className="w-10 h-5 rounded border border-border/80 bg-background px-1 text-center font-mono text-[10px] font-bold text-foreground"
+                        title="Modifica manuale limite trucchetti (talenti/specie)"
+                      />
+                    </label>
+                  </div>
+                </div>
+                {spellPrepLimits.alwaysPreparedClassNote && (
+                  <p className="text-[10px] text-amber-200/90 leading-snug">
+                    ★ {spellPrepLimits.alwaysPreparedClassNote}
+                  </p>
+                )}
+                {spellPrepLimits.subclassBonus && (
+                  <p className="text-[10px] text-emerald-200/90 leading-snug">
+                    ★ {spellPrepLimits.subclassBonus.note}
+                  </p>
+                )}
+                {spellCounts.regularPrepared > effectiveMaxPrepared && (
+                  <p className="text-[10px] font-semibold text-rose-300 leading-snug flex items-center gap-1">
+                    <AlertTriangle className="h-3 w-3 shrink-0" />
+                    <span>
+                      Hai {spellCounts.regularPrepared} magie preparate su un massimo di{' '}
+                      {effectiveMaxPrepared}. Deseleziona quelle in eccesso oppure segna come{' '}
+                      <strong>★ Sempre preparata</strong> eventuali magie di classe, specializzazione o specie.
+                    </span>
+                  </p>
+                )}
               </div>
 
               <div className="rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 flex items-center justify-between gap-2">
@@ -5698,14 +7076,43 @@ export function UnifiedCharacterSheet({
             <span><strong className="text-foreground">A:</strong> Azione</span>
             <span><strong className="text-foreground">B:</strong> Azione Bonus</span>
             <span><strong className="text-foreground">Z:</strong> Reazione</span>
+            <span>·</span>
+            <span><strong className="text-amber-300">★:</strong> Sempre preparata (non conta nel limite)</span>
           </div>
 
-          {/* TABELLA INCANTESIMI */}
+          {/* TABELLA MAGIE E INCANTESIMI */}
           <div className={sectionCardClass}>
-            <div className="flex items-center justify-between border-b border-border/70 pb-2 mb-2.5">
-              <span className="font-headline font-bold text-sm uppercase tracking-wider text-primary">
-                Grimorio Incantesimi
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2 mb-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-headline font-bold text-sm uppercase tracking-wider text-primary">
+                  Magie e Incantesimi
+                </span>
+                <span
+                  className={cn(
+                    'text-[10px] font-mono font-bold px-2 py-0.5 rounded border',
+                    spellCounts.regularPrepared > effectiveMaxPrepared
+                      ? 'border-rose-500/60 bg-rose-950/40 text-rose-200'
+                      : effectiveMaxPrepared > 0 && spellCounts.regularPrepared === effectiveMaxPrepared
+                        ? 'border-emerald-500/50 bg-emerald-950/35 text-emerald-200'
+                        : 'border-border/70 bg-background/60 text-muted-foreground'
+                  )}
+                >
+                  Preparati: {spellCounts.regularPrepared}/{effectiveMaxPrepared}
+                  {spellCounts.alwaysPrepared > 0 ? ` (+${spellCounts.alwaysPrepared} ★)` : ''}
+                </span>
+                {effectiveMaxCantrips > 0 && (
+                  <span
+                    className={cn(
+                      'text-[10px] font-mono font-bold px-2 py-0.5 rounded border',
+                      spellCounts.cantrips > effectiveMaxCantrips
+                        ? 'border-rose-500/60 bg-rose-950/40 text-rose-200'
+                        : 'border-border/70 bg-background/60 text-muted-foreground'
+                    )}
+                  >
+                    Trucchetti: {spellCounts.cantrips}/{effectiveMaxCantrips}
+                  </span>
+                )}
+              </div>
               <Button
                 type="button"
                 size="sm"
@@ -5716,6 +7123,7 @@ export function UnifiedCharacterSheet({
                     {
                       id: String(Date.now()),
                       prepared: false,
+                      alwaysPrepared: false,
                       level: 1,
                       name: '',
                       school: '',
@@ -5727,38 +7135,98 @@ export function UnifiedCharacterSheet({
                 }}
                 className="h-7 px-2 text-xs gap-1"
               >
-                <Plus className="h-3.5 w-3.5" /> Incantesimo
+                <Plus className="h-3.5 w-3.5" /> Magia / Incantesimo
               </Button>
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] text-xs text-left border-collapse">
+              <table className="w-full min-w-[660px] text-xs text-left border-collapse">
                 <thead>
                   <tr className="border-b border-border/70 font-semibold uppercase text-[10px] text-muted-foreground">
-                    <th className="py-1.5 px-1 w-10 text-center">Prep</th>
+                    <th className="py-1.5 px-1 w-14 text-center">Prep/★</th>
                     <th className="py-1.5 px-1 w-14 text-center">Liv</th>
                     <th className="py-1.5 px-1">Nome</th>
                     <th className="py-1.5 px-1 w-28">Scuola</th>
                     <th className="py-1.5 px-1 w-20 text-center">Gittata</th>
                     <th className="py-1.5 px-1 w-28">Tempo/Comp</th>
                     <th className="py-1.5 px-1">Note</th>
-                    <th className="py-1.5 px-1 w-8"></th>
+                    <th className="py-1.5 px-1 w-20 text-center">Azioni</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {data.spellList.map((sp, idx) => (
+                  {data.spellList.map((sp, idx) => {
+                    const missingSpellInDb = Boolean(sp.name?.trim()) && !isSpellInDb(sp.name);
+                    const parsedSpLvl = parseInt(String(sp.level ?? '0'), 10);
+                    const isCantripRow = !Number.isNaN(parsedSpLvl) && parsedSpLvl === 0;
+                    const isAlwaysPrep = Boolean(sp.alwaysPrepared);
+                    return (
                     <tr key={sp.id || idx} className="border-b border-border/40 last:border-b-0">
                       <td className="py-1 px-1 text-center">
-                        <input
-                          type="checkbox"
-                          checked={sp.prepared}
-                          onChange={(e) => {
-                            const list = [...data.spellList];
-                            list[idx].prepared = e.target.checked;
-                            updateField('spellList', list);
-                          }}
-                          className="h-4 w-4 accent-amber-500 rounded"
-                        />
+                        <div className="inline-flex items-center justify-center gap-1">
+                          <input
+                            type="checkbox"
+                            checked={isAlwaysPrep || Boolean(sp.prepared)}
+                            disabled={isAlwaysPrep}
+                            title={
+                              isAlwaysPrep
+                                ? 'Sempre preparata (non conta nel limite). Premi ★ per rimuovere.'
+                                : isCantripRow
+                                  ? 'Trucchetto (non conta nel limite delle magie preparate)'
+                                  : 'Segna come preparata'
+                            }
+                            onChange={(e) => {
+                              const wantPrepared = e.target.checked;
+                              if (
+                                wantPrepared &&
+                                !isCantripRow &&
+                                !isAlwaysPrep &&
+                                spellCounts.regularPrepared >= effectiveMaxPrepared
+                              ) {
+                                toast({
+                                  variant: 'destructive',
+                                  title: `Limite magie preparate raggiunto (${spellCounts.regularPrepared}/${effectiveMaxPrepared})`,
+                                  description:
+                                    effectiveMaxPrepared === 0
+                                      ? `${activeTemplate.label} non ha magie preparabili di base. Segnala come ★ Sempre preparata se proviene da specie/talento, oppure imposta un Max manuale.`
+                                      : `Deseleziona un’altra magia prima di prepararne una nuova, oppure premi ★ se è sempre preparata da classe, specializzazione o specie.`,
+                                });
+                                return;
+                              }
+                              const list = [...data.spellList];
+                              list[idx] = { ...list[idx], prepared: wantPrepared };
+                              updateField('spellList', list);
+                            }}
+                            className="h-4 w-4 accent-amber-500 rounded cursor-pointer disabled:opacity-75 disabled:cursor-default"
+                          />
+                          {!isCantripRow && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const list = [...data.spellList];
+                                const nextAlways = !Boolean(list[idx].alwaysPrepared);
+                                list[idx] = {
+                                  ...list[idx],
+                                  alwaysPrepared: nextAlways,
+                                  prepared: nextAlways ? true : list[idx].prepared,
+                                };
+                                updateField('spellList', list);
+                              }}
+                              title={
+                                isAlwaysPrep
+                                  ? 'Rimuovi stato "Sempre preparata"'
+                                  : 'Segna come Sempre preparata (classe, specializzazione, specie — non conta nel limite)'
+                              }
+                              className={cn(
+                                'h-4 w-4 inline-flex items-center justify-center rounded transition-colors cursor-pointer',
+                                isAlwaysPrep
+                                  ? 'text-amber-300 bg-amber-950/60 border border-amber-400/60'
+                                  : 'text-muted-foreground/50 hover:text-amber-300'
+                              )}
+                            >
+                              <Star className={cn('h-2.5 w-2.5', isAlwaysPrep && 'fill-amber-300')} />
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="py-1 px-1">
                         <SheetNumberInput
@@ -5791,6 +7259,32 @@ export function UnifiedCharacterSheet({
                               })
                             }
                           />
+                          {missingSpellInDb && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setAiCompendiumRequest({
+                                  kind: 'spell',
+                                  name: sp.name.trim(),
+                                  className: data.header.className,
+                                  spellRowIndex: idx,
+                                  initialSpell: {
+                                    level: sp.level,
+                                    school: sp.school,
+                                    range: sp.range,
+                                    components: sp.componentsTime,
+                                    description: sp.notes,
+                                  },
+                                });
+                              }}
+                              title={`"${sp.name}" non è nel DB: genera con IA e salva in Incantesimi`}
+                              className="inline-flex items-center justify-center rounded-full border border-amber-400/50 bg-amber-950/50 text-amber-300 hover:bg-amber-800/70 hover:text-amber-100 h-4 w-4 shrink-0 cursor-pointer transition-colors"
+                            >
+                              <Sparkles className="h-2.5 w-2.5" />
+                            </button>
+                          )}
                           <CompendiumAutocompleteInput
                             value={sp.name}
                             onValueChange={(val) => {
@@ -5801,7 +7295,7 @@ export function UnifiedCharacterSheet({
                             className={cn(inputClass, 'w-full font-semibold font-serif')}
                             placeholder="Es. Luce splendente, Marchio del Cacciatore..."
                             getSuggestions={(q) =>
-                              searchSpellSuggestions(q, compendia?.dbSpells || [], 10).map(
+                              searchSpellSuggestions(q, mergedDbSpells, 10).map(
                                 (spell, sIdx) => ({
                                   id: `sp_${spell.id || spell.name}_${sIdx}`,
                                   title: spell.name,
@@ -5895,21 +7389,32 @@ export function UnifiedCharacterSheet({
                         />
                       </td>
                       <td className="py-1 px-1 text-center">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            updateField(
-                              'spellList',
-                              data.spellList.filter((_, i) => i !== idx)
-                            );
-                          }}
-                          className="text-rose-400 hover:text-rose-300 cursor-pointer p-1"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        <div className="inline-flex items-center gap-0.5">
+                          <ReorderButtons
+                            index={idx}
+                            total={data.spellList.length}
+                            onMove={(delta) =>
+                              updateField('spellList', moveListItem(data.spellList, idx, delta))
+                            }
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateField(
+                                'spellList',
+                                data.spellList.filter((_, i) => i !== idx)
+                              );
+                            }}
+                            className="text-rose-400 hover:text-rose-300 cursor-pointer p-1"
+                            title="Rimuovi incantesimo"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -6140,6 +7645,16 @@ export function UnifiedCharacterSheet({
                       className={cn(inputClass, 'font-headline font-bold text-sm flex-1')}
                       placeholder="Nome Bestia (es. Lupo Dire)..."
                     />
+                    <ReorderButtons
+                      index={beastIdx}
+                      total={(data.wildShape?.beasts || []).length}
+                      onMove={(delta) =>
+                        updateField(
+                          'wildShape.beasts',
+                          moveListItem(data.wildShape?.beasts || [], beastIdx, delta)
+                        )
+                      }
+                    />
                     <button
                       type="button"
                       onClick={() => {
@@ -6319,6 +7834,18 @@ export function UnifiedCharacterSheet({
                             }}
                             className={cn(inputClass, 'w-16 text-center text-xs font-mono')}
                             placeholder="1d6+2"
+                          />
+                          <ReorderButtons
+                            index={bAtkIdx}
+                            total={beast.attacks.length}
+                            onMove={(delta) => {
+                              const list = [...(data.wildShape?.beasts || [])];
+                              list[beastIdx] = {
+                                ...list[beastIdx],
+                                attacks: moveListItem(list[beastIdx].attacks, bAtkIdx, delta),
+                              };
+                              updateField('wildShape.beasts', list);
+                            }}
                           />
                           <button
                             type="button"
@@ -6567,6 +8094,16 @@ export function UnifiedCharacterSheet({
                           className={cn(inputClass, 'w-20 text-center font-mono shrink-0')}
                           placeholder="1d8+3"
                         />
+                        <ReorderButtons
+                          index={idx}
+                          total={data.companion.attacks.length}
+                          onMove={(delta) =>
+                            updateField(
+                              'companion.attacks',
+                              moveListItem(data.companion.attacks, idx, delta)
+                            )
+                          }
+                        />
                         <button
                           type="button"
                           onClick={() => {
@@ -6627,14 +8164,61 @@ export function UnifiedCharacterSheet({
           onSelect={(bp) => {
             if (!pickerContext) return;
             const bpQty = Number.isFinite(Number(bp.quantity)) ? Math.max(1, Number(bp.quantity)) : 1;
+            const normTarget = bp.name.trim().toLowerCase();
+
+            const decrementSheetBackpackRows = (
+              rows: typeof data.backpack,
+              removeAmount: number
+            ) => {
+              let remaining = removeAmount;
+              const nextRows: typeof data.backpack = [];
+              for (const row of rows || []) {
+                const linkedMatch = Boolean(bp.id && row.backpackItemId === bp.id);
+                const unlinkedExactMatch =
+                  !row.backpackItemId &&
+                  (row.name || '').trim().toLowerCase() === normTarget;
+                if (remaining > 0 && (linkedMatch || unlinkedExactMatch)) {
+                  const rowQty = Number.isFinite(Number(row.quantity))
+                    ? Math.max(0, Number(row.quantity))
+                    : parseInt(String(row.qty ?? '1'), 10) || 1;
+                  if (rowQty <= remaining) {
+                    remaining -= rowQty;
+                    continue;
+                  }
+                  const left = rowQty - remaining;
+                  remaining = 0;
+                  nextRows.push({
+                    ...row,
+                    quantity: left,
+                    ...(row.qty !== undefined ? { qty: String(left) } : {}),
+                  });
+                } else {
+                  nextRows.push(row);
+                }
+              }
+              return nextRows;
+            };
+
             const consumeFromStorage = (removeAmount: number) => {
               if (!bp.id || !character?.id) return;
+              const prevList = [...zainoItemsRef.current];
               const currentQty = Number.isFinite(Number(bp.quantity)) ? Math.max(0, Number(bp.quantity)) : 1;
               const nextQty = Math.max(0, currentQty - removeAmount);
-              ignoreExternalZainoUntilRef.current = Date.now() + 900;
+              ignoreExternalZainoUntilRef.current = Date.now() + 2000;
+
+              const rollbackStorage = (errMsg?: string) => {
+                zainoItemsRef.current = prevList;
+                setZainoItems(prevList);
+                toast({
+                  variant: 'destructive',
+                  title: 'Errore aggiornamento Zaino',
+                  description:
+                    errMsg || 'Impossibile aggiornare o rimuovere l’oggetto dallo Zaino.',
+                });
+              };
 
               if (nextQty <= 0) {
-                const nextList = zainoItemsRef.current.filter((it) => it.id !== bp.id);
+                const nextList = prevList.filter((it) => it.id !== bp.id);
                 zainoItemsRef.current = nextList;
                 setZainoItems(nextList);
                 const promise = isClientConnected
@@ -6645,13 +8229,13 @@ export function UnifiedCharacterSheet({
                     if (res?.success !== false) {
                       window.dispatchEvent(new CustomEvent('dnd-data-updated'));
                     } else {
-                      console.error('Errore rimozione oggetto spostato dallo zaino:', res?.error);
+                      rollbackStorage(res?.error);
                     }
                   })
-                  .catch((err) => console.error('Errore rimozione oggetto spostato dallo zaino:', err));
+                  .catch((err) => rollbackStorage(err?.message));
               } else {
                 const updatedBp: CharacterBackpackItem = { ...bp, quantity: nextQty };
-                const nextList = zainoItemsRef.current.map((it) => (it.id === bp.id ? updatedBp : it));
+                const nextList = prevList.map((it) => (it.id === bp.id ? updatedBp : it));
                 zainoItemsRef.current = nextList;
                 setZainoItems(nextList);
                 const promise = isClientConnected
@@ -6662,10 +8246,10 @@ export function UnifiedCharacterSheet({
                     if (res?.success !== false) {
                       window.dispatchEvent(new CustomEvent('dnd-data-updated'));
                     } else {
-                      console.error('Errore aggiornamento quantità oggetto nello zaino:', res?.error);
+                      rollbackStorage(res?.error);
                     }
                   })
-                  .catch((err) => console.error('Errore aggiornamento quantità oggetto nello zaino:', err));
+                  .catch((err) => rollbackStorage(err?.message));
               }
             };
 
@@ -6678,19 +8262,24 @@ export function UnifiedCharacterSheet({
                     compendiumCatalog
                   )
                 : null;
-              updateField('attacks', [
-                ...data.attacks,
-                {
-                  id: String(Date.now()),
-                  name: bp.name,
-                  bonus: computed?.bonus || '+',
-                  damage: computed?.damage || bp.damage || '',
-                  type: computed?.type || bp.properties || '',
-                  notes: computed?.notes || bp.description || '',
-                  mastery: normalizeWeaponMastery(bp.mastery) || computed?.mastery || '',
-                  weight: bp.weight || computed?.weight || '',
-                },
-              ]);
+              setIsDirty(true);
+              setData((prev) => ({
+                ...prev,
+                attacks: [
+                  ...(prev.attacks || []),
+                  {
+                    id: String(Date.now()),
+                    name: bp.name,
+                    bonus: computed?.bonus || '+',
+                    damage: computed?.damage || bp.damage || '',
+                    type: computed?.type || bp.properties || '',
+                    notes: computed?.notes || bp.description || '',
+                    mastery: normalizeWeaponMastery(bp.mastery) || computed?.mastery || '',
+                    weight: bp.weight || computed?.weight || '',
+                  },
+                ],
+                backpack: decrementSheetBackpackRows(prev.backpack || [], 1),
+              }));
               consumeFromStorage(1);
               toast({
                 title: `"${bp.name}" spostato in Attacchi`,
@@ -6705,109 +8294,132 @@ export function UnifiedCharacterSheet({
                     compendiumCatalog
                   )
                 : null;
-              updateField('weapons', [
-                ...(data.weapons || []),
-                {
-                  id: String(Date.now()),
-                  name: bp.name,
-                  bonus: computed?.bonus || '+',
-                  properties: computed?.properties || bp.properties || '',
-                  description: computed?.description || bp.description || '',
-                  mastery: normalizeWeaponMastery(bp.mastery) || computed?.mastery || '',
-                  weight: bp.weight || computed?.weight || '',
-                },
-              ]);
+              setIsDirty(true);
+              setData((prev) => ({
+                ...prev,
+                weapons: [
+                  ...(prev.weapons || []),
+                  {
+                    id: String(Date.now()),
+                    name: bp.name,
+                    bonus: computed?.bonus || '+',
+                    properties: computed?.properties || bp.properties || '',
+                    description: computed?.description || bp.description || '',
+                    mastery: normalizeWeaponMastery(bp.mastery) || computed?.mastery || '',
+                    weight: bp.weight || computed?.weight || '',
+                  },
+                ],
+                backpack: decrementSheetBackpackRows(prev.backpack || [], 1),
+              }));
               consumeFromStorage(1);
               toast({
                 title: `"${bp.name}" spostato in Armi`,
                 description: bpQty > 1 ? `Scalata 1 unità dall'inventario (rimangono ${bpQty - 1}).` : `Rimosso dall'inventario di origine.`,
               });
             } else if (pickerContext.target === 'backpack') {
-              const normTarget = bp.name.trim().toLowerCase();
-              const existingIdx = data.backpack.findIndex(
-                (b) => b.backpackItemId === bp.id || (!b.backpackItemId && (b.name || '').trim().toLowerCase() === normTarget)
-              );
-              if (existingIdx >= 0) {
-                const list = [...data.backpack];
-                const prevRow = list[existingIdx];
-                const prevQty = Number.isFinite(Number(prevRow.quantity)) ? Math.max(0, Number(prevRow.quantity)) : 0;
-                const nextQty = prevRow.backpackItemId === bp.id ? bpQty : prevQty + bpQty;
-                list[existingIdx] = {
-                  ...prevRow,
-                  name: bp.name,
-                  quantity: nextQty,
-                  weight: bp.weight || prevRow.weight || '',
-                  backpackItemId: undefined,
-                };
-                updateField('backpack', list);
-              } else {
-                updateField('backpack', [
-                  ...data.backpack,
-                  {
-                    id: String(Date.now()),
+              setIsDirty(true);
+              setData((prev) => {
+                const list = [...(prev.backpack || [])];
+                const existingIdx = list.findIndex(
+                  (b) => b.backpackItemId === bp.id || (!b.backpackItemId && (b.name || '').trim().toLowerCase() === normTarget)
+                );
+                if (existingIdx >= 0) {
+                  const prevRow = list[existingIdx];
+                  const prevQty = Number.isFinite(Number(prevRow.quantity)) ? Math.max(0, Number(prevRow.quantity)) : 0;
+                  const nextQty = prevRow.backpackItemId === bp.id ? bpQty : prevQty + bpQty;
+                  list[existingIdx] = {
+                    ...prevRow,
                     name: bp.name,
-                    quantity: bpQty,
-                    weight: bp.weight || '',
-                  },
-                ]);
-              }
+                    quantity: nextQty,
+                    weight: bp.weight || prevRow.weight || '',
+                    backpackItemId: undefined,
+                  };
+                  return { ...prev, backpack: list };
+                }
+                return {
+                  ...prev,
+                  backpack: [
+                    ...list,
+                    {
+                      id: String(Date.now()),
+                      name: bp.name,
+                      quantity: bpQty,
+                      weight: bp.weight || '',
+                    },
+                  ],
+                };
+              });
               consumeFromStorage(bpQty);
               toast({
                 title: `"${bp.name}" spostato in Scheda`,
                 description: `Rimosso dall'inventario di origine.`,
               });
             } else if (pickerContext.target === 'consumable') {
-              const normTarget = bp.name.trim().toLowerCase();
-              const existingIdx = data.consumables.findIndex(
-                (c) => c.backpackItemId === bp.id || (!c.backpackItemId && (c.name || '').trim().toLowerCase() === normTarget)
-              );
-              if (existingIdx >= 0) {
-                const list = [...data.consumables];
-                const prevRow = list[existingIdx];
-                const prevQty =
-                  typeof prevRow.quantity === 'number'
-                    ? prevRow.quantity
-                    : parseInt(String(prevRow.qty ?? '0'), 10) || 0;
-                const nextQty = prevRow.backpackItemId === bp.id ? bpQty : prevQty + bpQty;
-                list[existingIdx] = {
-                  ...prevRow,
-                  name: bp.name,
-                  qty: String(nextQty),
-                  quantity: nextQty,
-                  desc: bp.description || prevRow.desc || '',
-                  description: bp.description || prevRow.description || '',
-                  charges: bp.charges != null ? String(bp.charges) : prevRow.charges || '',
-                  weight: bp.weight || prevRow.weight || '',
-                  backpackItemId: undefined,
-                };
-                updateField('consumables', list);
-              } else {
-                updateField('consumables', [
-                  ...data.consumables,
-                  {
-                    id: String(Date.now()),
-                    qty: String(bpQty),
-                    quantity: bpQty,
+              setIsDirty(true);
+              setData((prev) => {
+                const list = [...(prev.consumables || [])];
+                const existingIdx = list.findIndex(
+                  (c) => c.backpackItemId === bp.id || (!c.backpackItemId && (c.name || '').trim().toLowerCase() === normTarget)
+                );
+                if (existingIdx >= 0) {
+                  const prevRow = list[existingIdx];
+                  const prevQty =
+                    typeof prevRow.quantity === 'number'
+                      ? prevRow.quantity
+                      : parseInt(String(prevRow.qty ?? '0'), 10) || 0;
+                  const nextQty = prevRow.backpackItemId === bp.id ? bpQty : prevQty + bpQty;
+                  list[existingIdx] = {
+                    ...prevRow,
                     name: bp.name,
-                    desc: bp.description || '',
-                    description: bp.description || '',
-                    charges: bp.charges != null ? String(bp.charges) : '',
-                    weight: bp.weight || '',
-                  },
-                ]);
-              }
+                    qty: String(nextQty),
+                    quantity: nextQty,
+                    desc: bp.description || prevRow.desc || '',
+                    description: bp.description || prevRow.description || '',
+                    charges: bp.charges != null ? String(bp.charges) : prevRow.charges || '',
+                    weight: bp.weight || prevRow.weight || '',
+                    backpackItemId: undefined,
+                  };
+                  return {
+                    ...prev,
+                    consumables: list,
+                    backpack: decrementSheetBackpackRows(prev.backpack || [], bpQty),
+                  };
+                }
+                return {
+                  ...prev,
+                  consumables: [
+                    ...list,
+                    {
+                      id: String(Date.now()),
+                      qty: String(bpQty),
+                      quantity: bpQty,
+                      name: bp.name,
+                      desc: bp.description || '',
+                      description: bp.description || '',
+                      charges: bp.charges != null ? String(bp.charges) : '',
+                      weight: bp.weight || '',
+                    },
+                  ],
+                  backpack: decrementSheetBackpackRows(prev.backpack || [], bpQty),
+                };
+              });
               consumeFromStorage(bpQty);
               toast({
                 title: `"${bp.name}" spostato in Consumabili`,
                 description: `Rimosso dall'inventario di origine.`,
               });
             } else if (pickerContext.target === 'armor') {
-              updateField('armorDetails', {
-                name: bp.name,
-                bonus: bp.damage || '',
-                desc: bp.description || bp.properties || '',
-                weight: bp.weight || '',
-              });
+              setIsDirty(true);
+              setData((prev) => ({
+                ...prev,
+                armorDetails: {
+                  name: bp.name,
+                  bonus: bp.damage || '',
+                  desc: bp.description || bp.properties || '',
+                  weight: bp.weight || '',
+                },
+                backpack: decrementSheetBackpackRows(prev.backpack || [], 1),
+              }));
               consumeFromStorage(1);
               toast({
                 title: `"${bp.name}" equipaggiato in Armatura`,
@@ -6815,13 +8427,42 @@ export function UnifiedCharacterSheet({
               });
             } else if (pickerContext.target === 'worn' && pickerContext.wornKey) {
               const slotDesc = bp.description || bp.properties || '';
-              updateField(`wornEquipment.${pickerContext.wornKey}`, {
-                name: bp.name,
-                desc: slotDesc,
-                description: slotDesc,
-                weight: bp.weight || '',
-                attuned: false,
-              });
+              const slotKey = pickerContext.wornKey;
+              setIsDirty(true);
+              if (slotKey.startsWith('__extra__:')) {
+                const extraId = slotKey.slice('__extra__:'.length);
+                setData((prev) => ({
+                  ...prev,
+                  extraWornSlots: (prev.extraWornSlots || []).map((s) =>
+                    s.id === extraId
+                      ? {
+                          ...s,
+                          name: bp.name,
+                          desc: slotDesc,
+                          description: slotDesc,
+                          weight: bp.weight || '',
+                          attuned: false,
+                        }
+                      : s
+                  ),
+                  backpack: decrementSheetBackpackRows(prev.backpack || [], 1),
+                }));
+              } else {
+                setData((prev) => ({
+                  ...prev,
+                  wornEquipment: {
+                    ...(prev.wornEquipment || {}),
+                    [slotKey]: {
+                      name: bp.name,
+                      desc: slotDesc,
+                      description: slotDesc,
+                      weight: bp.weight || '',
+                      attuned: false,
+                    },
+                  },
+                  backpack: decrementSheetBackpackRows(prev.backpack || [], 1),
+                }));
+              }
               consumeFromStorage(1);
               toast({
                 title: `"${bp.name}" equipaggiato`,
@@ -6831,6 +8472,15 @@ export function UnifiedCharacterSheet({
           }}
         />
       )}
+      <StowItemModal
+        target={stowTarget}
+        existingLocations={availableStorageLocations}
+        isSaving={isStowingItem}
+        onClose={() => {
+          if (!isStowingItem) setStowTarget(null);
+        }}
+        onConfirm={handleConfirmStow}
+      />
       <SheetInfoModal
         target={helpTarget}
         onClose={() => setHelpTarget(null)}
@@ -6838,6 +8488,8 @@ export function UnifiedCharacterSheet({
         manualRules={manualRules}
         compendia={{
           ...compendia,
+          dbSpells: mergedDbSpells,
+          skills: mergedDbSkills,
           magicWeapons: compendiumCatalog.magicWeapons,
           allItems: compendiumCatalog.allItems,
         }}
@@ -6846,6 +8498,38 @@ export function UnifiedCharacterSheet({
           void refreshManualRules();
         }}
         onCompendiaUpdated={onCompendiaUpdated}
+        onOpenAiGenerate={(req) => {
+          const norm = req.name.trim().toLowerCase();
+          if (req.kind === 'spell') {
+            const spellRowIndex = data.spellList.findIndex(
+              (s) => (s.name || '').trim().toLowerCase() === norm
+            );
+            setAiCompendiumRequest({
+              kind: 'spell',
+              name: req.name,
+              className: data.header.className,
+              spellRowIndex: spellRowIndex >= 0 ? spellRowIndex : undefined,
+              initialSpell: req.initialSpell,
+            });
+          } else {
+            const matchedFeat = featuresList.find(
+              (f) =>
+                (f.title || '').trim().toLowerCase() === norm ||
+                (f.manualRuleTitle || '').trim().toLowerCase() === norm
+            );
+            setAiCompendiumRequest({
+              kind: 'skill',
+              name: req.name,
+              className: data.header.className,
+              featureId: matchedFeat?.id,
+              initialSkill: {
+                ...req.initialSkill,
+                badge: matchedFeat?.badge,
+                level: matchedFeat ? inferFeatureLevel(matchedFeat) : level || 1,
+              },
+            });
+          }
+        }}
       />
 
       <AlertDialog open={showFirstSaveLockDialog} onOpenChange={setShowFirstSaveLockDialog}>
@@ -7246,6 +8930,101 @@ export function UnifiedCharacterSheet({
         onUpdate={handleUpdateQuiver}
         onDelete={handleDeleteQuiver}
         onTransferAmmo={handleTransferQuiverAmmo}
+      />
+
+      <AiCompendiumModal
+        request={aiCompendiumRequest}
+        campaignId={campaignId}
+        onClose={() => setAiCompendiumRequest(null)}
+        onCompendiaUpdated={onCompendiaUpdated}
+        onSavedSpell={(savedSpell, req) => {
+          setLocalAddedSpells((prev) => [
+            savedSpell,
+            ...prev.filter(
+              (s) => (s.name || '').trim().toLowerCase() !== (savedSpell.name || '').trim().toLowerCase()
+            ),
+          ]);
+          const filled = formatSpellForSheetRow(savedSpell);
+          setIsDirty(true);
+          setData((prev) => {
+            const list = [...(prev.spellList || [])];
+            const idx =
+              typeof req.spellRowIndex === 'number' && req.spellRowIndex >= 0 && req.spellRowIndex < list.length
+                ? req.spellRowIndex
+                : list.findIndex(
+                    (s) =>
+                      (s.name || '').trim().toLowerCase() === req.name.trim().toLowerCase() ||
+                      (s.name || '').trim().toLowerCase() === (savedSpell.name || '').trim().toLowerCase()
+                  );
+            if (idx >= 0) {
+              list[idx] = {
+                ...list[idx],
+                name: filled.name,
+                level: filled.level,
+                school: filled.school,
+                range: filled.range,
+                componentsTime: filled.componentsTime,
+                notes: filled.notes,
+              };
+            }
+            return { ...prev, spellList: list };
+          });
+        }}
+        onSavedSkill={(savedSkill, req) => {
+          setLocalAddedSkills((prev) => [
+            savedSkill,
+            ...prev.filter(
+              (s) => (s.name || '').trim().toLowerCase() !== (savedSkill.name || '').trim().toLowerCase()
+            ),
+          ]);
+          const normReq = req.name.trim().toLowerCase();
+          const normSaved = (savedSkill.name || '').trim().toLowerCase();
+          setIsDirty(true);
+          setData((prev) => {
+            const current = materializeClassFeatures(prev);
+            const matchIdx = req.featureId
+              ? current.findIndex((f) => f.id === req.featureId)
+              : current.findIndex(
+                  (f) =>
+                    (f.title || '').trim().toLowerCase() === normReq ||
+                    (f.title || '').trim().toLowerCase() === normSaved ||
+                    (f.manualRuleTitle || '').trim().toLowerCase() === normReq
+                );
+            if (matchIdx >= 0) {
+              const next = [...current];
+              next[matchIdx] = {
+                ...next[matchIdx],
+                title: savedSkill.name,
+                badge: savedSkill.badge || savedSkill.ability || next[matchIdx].badge || 'Abilità',
+                description: savedSkill.description || next[matchIdx].description,
+                level: savedSkill.level ?? next[matchIdx].level,
+              };
+              return syncRangerFeaturesFromList(prev, next);
+            }
+            if (req.addAsNewFeature) {
+              const newFeat: SheetFeatureItem = {
+                id: `custom-feat-${Date.now()}`,
+                level: savedSkill.level || Number(prev.header.level) || 1,
+                column: 1,
+                title: savedSkill.name,
+                badge: savedSkill.badge || savedSkill.ability || 'Abilità',
+                description: savedSkill.description || '',
+                unlocked: true,
+              };
+              return syncRangerFeaturesFromList(prev, [...current, newFeat]);
+            }
+            return prev;
+          });
+        }}
+      />
+      <SheetBackupModal
+        open={showBackupModal}
+        onOpenChange={setShowBackupModal}
+        campaignId={campaignId}
+        character={character}
+        currentData={data}
+        zainoItems={zainoItems}
+        onRestoreBackup={handleRestoreSheetBackup}
       />
     </div>
   );

@@ -64,30 +64,40 @@ export function BackpackPickerModal({
 
     if (isClientConnected) {
       const snapItems = Array.isArray(remoteSnapshot?.backpackItems)
-        ? remoteSnapshot.backpackItems.filter((item) => item.characterId === characterId)
+        ? remoteSnapshot.backpackItems.filter(
+            (item) => item.characterId === characterId && (Number(item.quantity) || 0) > 0
+          )
         : [];
       setItems(snapItems);
       return;
     }
 
     let active = true;
-    setIsLoading(true);
-    actions
-      .getCharacterBackpackItems(characterId)
-      .then((res) => {
-        if (!active) return;
-        if (res.success && Array.isArray(res.data)) {
-          setItems(res.data);
-        } else {
-          setItems([]);
-        }
-      })
-      .finally(() => {
-        if (active) setIsLoading(false);
-      });
+    const loadItems = (showLoader: boolean) => {
+      if (showLoader) setIsLoading(true);
+      actions
+        .getCharacterBackpackItems(characterId)
+        .then((res) => {
+          if (!active) return;
+          if (res.success && Array.isArray(res.data)) {
+            setItems(res.data.filter((item) => (Number(item.quantity) || 0) > 0));
+          } else {
+            setItems([]);
+          }
+        })
+        .finally(() => {
+          if (active && showLoader) setIsLoading(false);
+        });
+    };
+
+    loadItems(true);
+
+    const handleUpdated = () => loadItems(false);
+    window.addEventListener('dnd-data-updated', handleUpdated);
 
     return () => {
       active = false;
+      window.removeEventListener('dnd-data-updated', handleUpdated);
     };
   }, [isOpen, characterId, defaultCategory, isClientConnected, remoteSnapshot?.backpackItems]);
 
@@ -100,6 +110,7 @@ export function BackpackPickerModal({
     const q = search.trim().toLowerCase();
     const locFilterKey = locationFilter === 'all' ? 'all' : getStorageLocationKey(locationFilter);
     return items.filter((item) => {
+      if ((Number(item.quantity) || 0) <= 0) return false;
       if (locFilterKey !== 'all' && getStorageLocationKey(item.storageLocation) !== locFilterKey) return false;
       if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
       if (q) {

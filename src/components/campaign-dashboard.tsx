@@ -26,7 +26,7 @@ import { fetchBootstrapData } from '@/lib/platform/actions-adapter';
 import { useToast } from '@/hooks/use-toast';
 import { useRouter } from 'next/navigation';
 import { Badge } from './ui/badge';
-import { cn } from '@/lib/utils';
+import { cn, normalizeCompendiumName } from '@/lib/utils';
 import { MarkdownRenderer } from './ui/markdown-renderer';
 import { EntityOverlay } from './entity-overlay';
 import {
@@ -91,6 +91,7 @@ export function CampaignDashboard({
   const [fetchedArmor, setFetchedArmor] = useState<Armor[]>([]);
   const [fetchedMagicWeapons, setFetchedMagicWeapons] = useState<MagicItem[]>([]);
   const [fetchedMagicArmor, setFetchedMagicArmor] = useState<MagicItem[]>([]);
+  const [localItemUpdates, setLocalItemUpdates] = useState<Array<{ item: MagicItem; previousName?: string }>>([]);
   const [isLoadingEntities, setIsLoadingEntities] = useState(false);
 
   const { toast } = useToast();
@@ -99,6 +100,10 @@ export function CampaignDashboard({
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    setLocalItemUpdates([]);
+  }, [campaign.id]);
 
   // Load maps and full compendium lazily when entering fullscreen story mode
   useEffect(() => {
@@ -177,48 +182,178 @@ export function CampaignDashboard({
     };
   }, [companionOpen, companionTab]);
 
-  const handleSaveEntity = async (entity: any) => {
+  const handleSaveEntity = async (
+    entity: any,
+    options?: { isEdit?: boolean; previousName?: string }
+  ): Promise<{ success: boolean; updatedEntity?: any; error?: string }> => {
       try {
-          let result;
           if (entity.type === 'Monster') {
-              result = await actions.saveMonster({ 
-                  ...entity.stats, 
-                  name: entity.name, 
-                  description: entity.description, 
-                  campaignId: campaign.id 
+              const result = await actions.saveMonster({
+                  ...entity.stats,
+                  name: entity.name,
+                  description: entity.description,
+                  campaignId: campaign.id,
               });
-          } else if (entity.type === 'MagicItem') {
-              result = await actions.saveMagicItem({ 
-                  ...entity.stats, 
-                  name: entity.name, 
-                  description: entity.description, 
-                  campaignId: campaign.id 
-              });
-          } else if (entity.type === 'Weapon') {
-              result = await (actions as any).saveWeapon({ 
-                  ...entity.stats, 
-                  name: entity.name, 
-                  description: entity.description, 
-                  campaignId: campaign.id 
-              });
-          } else if (entity.type === 'Armor') {
-              result = await (actions as any).saveArmor({ 
-                  ...entity.stats, 
-                  name: entity.name, 
-                  description: entity.description, 
-                  campaignId: campaign.id 
-              });
+              if (result?.success) {
+                  toast({ title: "Entità salvata nel Database" });
+                  setSelectedEntity(null);
+                  if (typeof window !== 'undefined') {
+                      window.dispatchEvent(new CustomEvent('dnd-data-updated', { detail: { full: true } }));
+                  }
+                  router.refresh();
+                  return { success: true };
+              }
+              throw new Error(result?.error || "Errore durante il salvataggio.");
           }
 
-          if (result?.success) {
+          if (entity.type === 'MagicItem' || entity.type === 'Weapon' || entity.type === 'Armor') {
+              const stats = entity.stats || {};
+              const rawId = entity.id || stats.id;
+              const isSyntheticBaseId =
+                  typeof rawId === 'string' &&
+                  (rawId.startsWith('weapon:') || rawId.startsWith('armor:'));
+              const isSystemOverride =
+                  isSyntheticBaseId ||
+                  stats.source === 'base' ||
+                  stats.campaignId === 'system' ||
+                  stats.target === 'system';
+
+              const realId = isSyntheticBaseId ? undefined : rawId || undefined;
+              const targetScope = isSystemOverride ? 'system' : 'campaign';
+              const resolvedCampaignId = isSystemOverride
+                  ? 'system'
+                  : (stats.campaignId || campaign.id);
+              const previousName =
+                  options?.previousName?.trim() ||
+                  (typeof stats.name === 'string' ? stats.name.trim() : undefined) ||
+                  (typeof entity.name === 'string' ? entity.name.trim() : undefined);
+
+              const itemPayload: Record<string, any> = {
+                  ...(realId ? { id: realId } : {}),
+                  campaignId: resolvedCampaignId,
+                  target: targetScope,
+                  name: String(stats.name || entity.name || 'Oggetto').trim(),
+                  type: String(
+                      stats.type ||
+                      (entity.type === 'Weapon'
+                          ? 'Arma'
+                          : entity.type === 'Armor'
+                            ? 'Armatura'
+                            : 'Oggetto meraviglioso')
+                  ).trim(),
+                  rarity: String(stats.rarity || 'Comune').trim(),
+                  attunement: stats.attunement ?? 'No',
+                  cost: stats.cost || 'N/D',
+                  damage: stats.damage ?? stats.armorClass ?? '',
+                  weight: stats.weight || '',
+                  mastery: stats.mastery || '',
+                  properties: stats.properties || '',
+                  ...(stats.armorClass !== undefined ? { armorClass: stats.armorClass } : {}),
+                  ...(stats.strength !== undefined ? { strength: stats.strength } : {}),
+                  ...(stats.stealth !== undefined ? { stealth: stats.stealth } : {}),
+                  techType:
+                      stats.techType ||
+                      (entity.type === 'Armor' ? 'defense' : entity.type === 'Weapon' ? 'damage' : 'none'),
+                  description: String(entity.description ?? stats.description ?? '').trim(),
+                  imageUrl: stats.imageUrl ?? entity.imageUrl ?? null,
+                  thumbnailUrl: stats.thumbnailUrl ?? stats.imageUrl ?? entity.imageUrl ?? null,
+                  source: 'created',
+                  ...(previousName ? { previousName } : {}),
+              };
+
+              const result = await actions.saveMagicItem(itemPayload);
+              if (!result?.success) {
+                  throw new Error(result?.error || "Errore durante il salvataggio.");
+              }
+
+              const savedId = result?.data?.id || realId || `item_${Date.now()}`;
+              const savedItemRecord: MagicItem & Record<string, any> = {
+                  ...stats,
+                  ...itemPayload,
+                  id: savedId,
+                  source: 'created',
+              };
+
+              const prevNorm = previousName ? normalizeCompendiumName(previousName) : '';
+              const nextNorm = normalizeCompendiumName(savedItemRecord.name);
+              const matchesSavedOrPrev = (entry: any) => {
+                  if (!entry) return false;
+                  if (realId && entry.id === realId) return true;
+                  if (entry.id === savedId) return true;
+                  const entryNorm = normalizeCompendiumName(entry.name);
+                  return Boolean(entryNorm && (entryNorm === nextNorm || (prevNorm && entryNorm === prevNorm)));
+              };
+
+              const nextTypeLow = (savedItemRecord.type || '').toLowerCase();
+              const isSavedWeapon =
+                  nextTypeLow.includes('arma') ||
+                  nextTypeLow.includes('weapon') ||
+                  nextTypeLow.includes('spada') ||
+                  nextTypeLow.includes('arco');
+              const isSavedArmor =
+                  nextTypeLow.includes('armatura') ||
+                  nextTypeLow.includes('scudo') ||
+                  nextTypeLow.includes('armor') ||
+                  nextTypeLow.includes('shield');
+
+              setLocalItemUpdates((prev) => [
+                  { item: savedItemRecord as MagicItem, previousName },
+                  ...prev.filter((p) => !matchesSavedOrPrev(p.item)),
+              ]);
+
+              setFetchedItems((prev) =>
+                  prev ? [savedItemRecord as MagicItem, ...prev.filter((x) => !matchesSavedOrPrev(x))] : prev
+              );
+              setFetchedWeapons((prev) => prev.filter((x) => !matchesSavedOrPrev(x)));
+              setFetchedArmor((prev) => prev.filter((x) => !matchesSavedOrPrev(x)));
+              setFetchedMagicWeapons((prev) => {
+                  const cleaned = prev.filter((x) => !matchesSavedOrPrev(x));
+                  return isSavedWeapon ? [savedItemRecord as MagicItem, ...cleaned] : cleaned;
+              });
+              setFetchedMagicArmor((prev) => {
+                  const cleaned = prev.filter((x) => !matchesSavedOrPrev(x));
+                  return isSavedArmor ? [savedItemRecord as MagicItem, ...cleaned] : cleaned;
+              });
+
+              if (typeof window !== 'undefined') {
+                  window.dispatchEvent(
+                      new CustomEvent('dnd-equipment-propagated', {
+                          detail: { item: savedItemRecord, previousName },
+                      })
+                  );
+                  window.dispatchEvent(new CustomEvent('dnd-data-updated', { detail: { full: true } }));
+              }
+
+              if (options?.isEdit) {
+                  const nextEntityType = isSavedWeapon ? 'Weapon' : isSavedArmor ? 'Armor' : 'MagicItem';
+                  const updatedOverlayEntity = {
+                      ...entity,
+                      id: savedId,
+                      name: savedItemRecord.name,
+                      type: nextEntityType,
+                      description: savedItemRecord.description,
+                      stats: savedItemRecord,
+                  };
+                  setSelectedEntity(updatedOverlayEntity);
+                  toast({
+                      title: "Oggetto aggiornato!",
+                      description: "Le modifiche sono state salvate e applicate alle schede dei giocatori.",
+                  });
+                  router.refresh();
+                  return { success: true, updatedEntity: updatedOverlayEntity };
+              }
+
               toast({ title: "Entità salvata nel Database" });
               setSelectedEntity(null);
               router.refresh();
-          } else {
-              throw new Error(result?.error || "Errore durante il salvataggio.");
+              return { success: true };
           }
+
+          return { success: false, error: "Tipo di entità non supportato per il salvataggio." };
       } catch (e: any) {
-          toast({ variant: 'destructive', title: "Errore", description: e.message });
+          const message = e?.message || "Errore durante il salvataggio.";
+          toast({ variant: 'destructive', title: "Errore", description: message });
+          return { success: false, error: message };
       }
   };
 
@@ -283,8 +418,21 @@ export function CampaignDashboard({
       }
     });
 
-    // Add Magic Items
-    (campaign.magicItems || []).forEach(item => {
+    // Add Magic Items (merged with optimistic local edits)
+    let mergedCampaignItems = [...(campaign.magicItems || [])];
+    for (let i = localItemUpdates.length - 1; i >= 0; i--) {
+      const upd = localItemUpdates[i];
+      const prevNorm = upd.previousName ? normalizeCompendiumName(upd.previousName) : '';
+      const nextNorm = normalizeCompendiumName(upd.item.name);
+      mergedCampaignItems = mergedCampaignItems.filter((x) => {
+        if (!x) return false;
+        if (upd.item.id && x.id === upd.item.id) return false;
+        const xNorm = normalizeCompendiumName(x.name);
+        return !(xNorm && (xNorm === nextNorm || (prevNorm && xNorm === prevNorm)));
+      });
+      mergedCampaignItems.unshift(upd.item);
+    }
+    mergedCampaignItems.forEach(item => {
       ents.push({
         id: item.id,
         name: item.name,
@@ -306,11 +454,28 @@ export function CampaignDashboard({
     });
 
     return ents;
-  }, [campaign.npcs, campaign.magicItems, campaign.monsters]);
+  }, [campaign.npcs, campaign.magicItems, campaign.monsters, localItemUpdates]);
 
   const focusedSession = sessions.find(s => s.id === focusedSessionId);
   const effectiveNpcs = fetchedNpcs ?? campaign.npcs ?? [];
-  const effectiveItems = fetchedItems ?? campaign.magicItems ?? [];
+  const effectiveItems = useMemo(() => {
+    const base = fetchedItems ?? campaign.magicItems ?? [];
+    if (localItemUpdates.length === 0) return base;
+    let merged = [...base];
+    for (let i = localItemUpdates.length - 1; i >= 0; i--) {
+      const upd = localItemUpdates[i];
+      const prevNorm = upd.previousName ? normalizeCompendiumName(upd.previousName) : '';
+      const nextNorm = normalizeCompendiumName(upd.item.name);
+      merged = merged.filter((x) => {
+        if (!x) return false;
+        if (upd.item.id && x.id === upd.item.id) return false;
+        const xNorm = normalizeCompendiumName(x.name);
+        return !(xNorm && (xNorm === nextNorm || (prevNorm && xNorm === prevNorm)));
+      });
+      merged.unshift(upd.item);
+    }
+    return merged;
+  }, [fetchedItems, campaign.magicItems, localItemUpdates]);
   const linkedMapCount = useMemo(
     () =>
       focusedSession

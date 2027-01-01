@@ -428,6 +428,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
     tab: 'mappe' | 'oggetti' | 'png';
     mapCount: number;
   }>({ active: false, open: false, tab: 'mappe', mapCount: 0 });
+  const [pcSheetFocusActive, setPcSheetFocusActive] = useState<boolean>(false);
   const mainRef = useRef<HTMLElement | null>(null);
   const topBarRef = useRef<HTMLDivElement | null>(null);
   const scrollPositionsRef = useRef<Record<string, number>>({});
@@ -535,6 +536,11 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
       });
     };
 
+    const handlePcSheetFocus = (e: Event) => {
+      const active = Boolean((e as CustomEvent)?.detail?.active);
+      setPcSheetFocusActive(active);
+    };
+
     window.addEventListener('dnd-player-mode-changed', handlePlayerModeChange);
     window.addEventListener('dnd-blocked-views-changed', handleBlockedViewsChange);
     window.addEventListener('dnd-backgrounds-changed', handleBgChange);
@@ -542,6 +548,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
     window.addEventListener('dnd-data-updated', handleDataUpdated);
     window.addEventListener('dnd-navigate-view', handleNavigateView);
     window.addEventListener('dnd-story-focus-state', handleStoryFocusState);
+    window.addEventListener('dnd-pc-sheet-focus', handlePcSheetFocus);
 
     return () => {
       window.removeEventListener('dnd-player-mode-changed', handlePlayerModeChange);
@@ -551,6 +558,7 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
       window.removeEventListener('dnd-data-updated', handleDataUpdated);
       window.removeEventListener('dnd-navigate-view', handleNavigateView);
       window.removeEventListener('dnd-story-focus-state', handleStoryFocusState);
+      window.removeEventListener('dnd-pc-sheet-focus', handlePcSheetFocus);
     };
   }, [activeCampaign, onReloadData, router]);
 
@@ -676,8 +684,16 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
 
   const handleGoBack = useCallback(() => {
     if (!overlayView) return;
+    if (
+      !playerModeActive &&
+      pcSheetFocusActive &&
+      (overlayView === 'personaggi' || overlayView === 'scheda-pg')
+    ) {
+      window.dispatchEvent(new CustomEvent('dnd-pc-sheet-exit'));
+      return;
+    }
     handleCloseStackView(overlayView);
-  }, [overlayView, handleCloseStackView]);
+  }, [overlayView, handleCloseStackView, playerModeActive, pcSheetFocusActive]);
 
   const handleNewCampaign = useCallback(() => {
     if (onRequestNewCampaign) {
@@ -1067,6 +1083,11 @@ function ManagerContent(props: CampaignManagerProps & { initialView?: string; on
                               <Users className="h-3.5 w-3.5 shrink-0" />
                               <span>PNG</span>
                             </Button>
+                            <QuickLockButton
+                              variant="ghost"
+                              onOpenConfig={onOpenPinConfig}
+                              className="h-8 w-8 shrink-0"
+                            />
                           </div>
                         ) : (
                           <div className="flex items-center gap-1.5 sm:gap-2 ml-auto shrink-0">

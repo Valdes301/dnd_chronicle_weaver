@@ -1568,7 +1568,7 @@ export function StoryNarrationSidebarContent({
         k,
         it.name,
         it.rarity || 'Comune',
-        [it.type, it.cost].filter(Boolean).join(' • '),
+        [it.type, it.damage, it.cost].filter(Boolean).join(' • '),
         it.description || '',
         buildOverlayEntityFromMagicItem(it, k === 'weapon' ? 'Weapon' : k === 'armor' ? 'Armor' : 'MagicItem'),
         it.thumbnailUrl || it.imageUrl

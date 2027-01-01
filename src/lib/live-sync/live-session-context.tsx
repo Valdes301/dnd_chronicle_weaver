@@ -318,6 +318,7 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
   const hostSessionTokenRef = useRef('');
   const webrtcRetryCountRef = useRef(0);
   const snapshotVersionRef = useRef(0);
+  const recentlyDeletedBackpackRef = useRef<Map<string, number>>(new Map());
   const nearbyClientEndpointRef = useRef<string | null>(null);
   const nearbyCollectorRef = useRef(new SnapshotChunkCollector());
   const nearbyListenersRef = useRef<PluginListenerHandle[]>([]);
@@ -2343,6 +2344,19 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
         });
       }
 
+      // Escludi temporaneamente eventuali oggetti zaino eliminati di recente localmente
+      if (Array.isArray(rawData.backpackItems)) {
+        const nowTs = Date.now();
+        for (const [delId, expiresAt] of recentlyDeletedBackpackRef.current.entries()) {
+          if (expiresAt <= nowTs) recentlyDeletedBackpackRef.current.delete(delId);
+        }
+        rawData.backpackItems = rawData.backpackItems.filter(
+          (b: any) =>
+            (Number(b?.quantity) || 0) > 0 &&
+            !recentlyDeletedBackpackRef.current.has(b?.id)
+        );
+      }
+
       const snapshot = buildSanitizedSnapshotForDevice(
         rawData,
         policy,
@@ -2727,17 +2741,25 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
         cost: itemInput.cost ?? null,
         damage: itemInput.damage ?? null,
         properties: itemInput.properties ?? null,
+        weight: itemInput.weight ?? null,
+        mastery: itemInput.mastery ?? null,
         description: itemInput.description ?? null,
         imageUrl: itemInput.imageUrl ?? null,
         isEquipped: Boolean(itemInput.isEquipped),
         slot: itemInput.slot ?? null,
+        storageLocation: String(itemInput.storageLocation || '').trim() || 'zaino',
         source: itemInput.source || 'player_added',
         createdAt: itemInput.createdAt || now,
       };
 
+      recentlyDeletedBackpackRef.current.delete(itemId);
+
       setRemoteSnapshot((prev) => {
         if (!prev) return prev;
         const currentItems = Array.isArray(prev.backpackItems) ? prev.backpackItems : [];
+        if (optimisticItem.quantity <= 0) {
+          return { ...prev, backpackItems: currentItems.filter((entry) => entry.id !== itemId) };
+        }
         const exists = currentItems.some((entry) => entry.id === itemId);
         const nextItems = exists
           ? currentItems.map((entry) => (entry.id === itemId ? { ...entry, ...optimisticItem } : entry))
@@ -2808,12 +2830,28 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
         return { success: false, error: 'Non connesso al Tavolo Live.' };
       }
       const requestId = `bpdel_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      let removedEntry: CharacterBackpackItem | undefined;
+
+      recentlyDeletedBackpackRef.current.set(itemId, Date.now() + 12000);
 
       setRemoteSnapshot((prev) => {
         if (!prev) return prev;
         const currentItems = Array.isArray(prev.backpackItems) ? prev.backpackItems : [];
+        removedEntry = currentItems.find((entry) => entry.id === itemId);
         return { ...prev, backpackItems: currentItems.filter((entry) => entry.id !== itemId) };
       });
+
+      const restoreDeletedItem = () => {
+        recentlyDeletedBackpackRef.current.delete(itemId);
+        if (!removedEntry) return;
+        const restored = removedEntry;
+        setRemoteSnapshot((prev) => {
+          if (!prev) return prev;
+          const currentItems = Array.isArray(prev.backpackItems) ? prev.backpackItems : [];
+          if (currentItems.some((entry) => entry.id === itemId)) return prev;
+          return { ...prev, backpackItems: [restored, ...currentItems] };
+        });
+      };
 
       if (clientTransport === 'server-docker' && serverDockerBaseUrlRef.current) {
         const rpcRes = await platformHttpJson<any>(`${serverDockerBaseUrlRef.current}/api/action`, {
@@ -2826,6 +2864,7 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
         });
         const ok = Boolean(rpcRes.ok && rpcRes.data?.ok && rpcRes.data?.result?.success);
         if (!ok) {
+          restoreDeletedItem();
           return {
             success: false,
             error: rpcRes.data?.result?.error || rpcRes.error || 'Eliminazione sullo zaino del Server non riuscita.',
@@ -2861,11 +2900,13 @@ export function LiveSessionProvider({ children }: { children: React.ReactNode })
 
       if (!sent) {
         pendingBackpackResolversRef.current.delete(requestId);
+        restoreDeletedItem();
         return { success: false, error: 'Canale verso il Master non pronto.' };
       }
 
       const ack = await ackPromise;
       if (!ack.success) {
+        restoreDeletedItem();
         return { success: false, error: ack.error || 'Eliminazione sullo zaino del Master non riuscita.' };
       }
       return { success: true };

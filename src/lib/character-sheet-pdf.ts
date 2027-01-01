@@ -1344,6 +1344,11 @@ export async function exportCharacterSheetPdf(
       if (!attunedNames.includes(pdfSafe(w.name))) attunedNames.push(pdfSafe(w.name));
     }
   });
+  (data.extraWornSlots || []).forEach((w) => {
+    if (w && w.attuned && w.name) {
+      if (!attunedNames.includes(pdfSafe(w.name))) attunedNames.push(pdfSafe(w.name));
+    }
+  });
   for (let i = 0; i < 3; i++) {
     const ay = 258 + i * 11.5;
     const isFilled = Boolean(data.attunements?.[i] || attunedNames[i]);
@@ -1374,7 +1379,7 @@ export async function exportCharacterSheetPdf(
   doc.text('NOME OGGETTO', 110, 20.6);
   doc.text('DESCRIZIONE', 148, 20.6);
 
-  const wornSlots = [
+  const baseWornRows = [
     { key: 'face', label: 'VISO' },
     { key: 'head', label: 'TESTA' },
     { key: 'neck', label: 'COLLO' },
@@ -1386,32 +1391,47 @@ export async function exportCharacterSheetPdf(
     { key: 'ring1', fb: 'ringLeft', label: 'ANELLO (SIN)' },
     { key: 'ring2', fb: 'ringRight', label: 'ANELLO (DES)' },
     { key: 'feet', label: 'PIEDI' },
-  ];
-  wornSlots.forEach((slot, idx) => {
-    const sy = 26.2 + idx * 7.2;
-    const item =
+  ].map((slot) => ({
+    label: slot.label,
+    item:
       (data.wornEquipment as any)?.[slot.key] ||
       (slot.fb ? (data.wornEquipment as any)?.[slot.fb] : undefined) ||
-      {};
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.2);
-    doc.setTextColor(...INK);
-    doc.text(slot.label, 75, sy);
+      {},
+  }));
 
-    drawSkillPip(doc, 100, sy - 0.9, 1.5, Boolean(item.attuned), false);
+  const extraWornRows = (data.extraWornSlots || [])
+    .filter((w) => Boolean((w?.name || '').trim() || (w?.desc || w?.description || '').trim()))
+    .map((w) => ({
+      label: w.kind === 'neck' ? 'MEDAGLIONE' : 'ANELLO EXTRA',
+      item: w,
+    }));
+
+  const renderWornRows = [...baseWornRows, ...extraWornRows].slice(0, 17);
+  const rowStep = renderWornRows.length > 11 ? Math.max(4.5, 78 / renderWornRows.length) : 7.2;
+  const startY = renderWornRows.length > 11 ? 25.2 : 26.2;
+  const compactPdfRows = renderWornRows.length > 11;
+
+  renderWornRows.forEach(({ label, item }, idx) => {
+    const sy = startY + idx * rowStep;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(compactPdfRows ? 5.6 : 6.2);
+    doc.setTextColor(...INK);
+    doc.text(label, 75, sy);
+
+    drawSkillPip(doc, 100, sy - 0.9, compactPdfRows ? 1.2 : 1.5, Boolean(item.attuned), false);
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.6);
+    doc.setFontSize(compactPdfRows ? 5.9 : 6.6);
     if (item.name) {
       doc.text(pdfSafe(item.name).slice(0, 22), 110, sy);
     }
     const descVal = pdfSafe(item.desc ?? item.description);
     if (descVal) {
-      doc.setFontSize(6.1);
+      doc.setFontSize(compactPdfRows ? 5.4 : 6.1);
       doc.text(descVal.slice(0, 38), 148, sy);
     }
     doc.setDrawColor(...LIGHT_SHADE);
-    doc.line(74.5, sy + 1.6, 203, sy + 1.6);
+    doc.line(74.5, sy + Math.min(1.6, rowStep * 0.25), 203, sy + Math.min(1.6, rowStep * 0.25));
   });
 
   // Box 2: ARMATURA & ARMI (y: 108..195)

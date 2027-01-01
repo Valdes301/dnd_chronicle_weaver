@@ -1764,3 +1764,122 @@ Regole OBBLIGATORIE per il risultato JSON (tutto in ITALIANO):
     };
   }
 }
+
+export async function mobileGenerateSpellOrSkillAi(payload: {
+  kind: 'spell' | 'skill';
+  name: string;
+  hint?: string;
+  className?: string;
+  current?: Record<string, any>;
+}): Promise<{ success: boolean; data?: any; error?: string }> {
+  try {
+    const kind = payload.kind === 'skill' ? 'skill' : 'spell';
+    const name = String(payload.name || '').trim();
+    const hint = String(payload.hint || '').trim();
+    const className = String(payload.className || '').trim();
+    const current = payload.current && typeof payload.current === 'object' ? payload.current : {};
+
+    if (!name) {
+      return { success: false, error: 'Inserisci almeno il nome da generare.' };
+    }
+
+    const extractObj = (raw: any): Record<string, any> => {
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+      const cleaned = String(raw || '')
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      try {
+        return JSON.parse(cleaned);
+      } catch {
+        const s = cleaned.indexOf('{');
+        const e = cleaned.lastIndexOf('}');
+        if (s !== -1 && e > s) return JSON.parse(cleaned.slice(s, e + 1));
+        throw new Error('Risposta IA non valida.');
+      }
+    };
+
+    const systemInstruction =
+      'Sei un esperto Dungeon Master di D&D 5e (2024/2014). Rispondi ESCLUSIVAMENTE con un oggetto JSON valido in italiano.';
+
+    if (kind === 'spell') {
+      const schema = {
+        type: 'OBJECT',
+        properties: {
+          name: { type: 'STRING' },
+          level: { type: 'STRING' },
+          school: { type: 'STRING' },
+          casting_time: { type: 'STRING' },
+          range: { type: 'STRING' },
+          components: { type: 'STRING' },
+          duration: { type: 'STRING' },
+          classes: { type: 'STRING' },
+          description: { type: 'STRING' },
+        },
+        required: ['name', 'level', 'school', 'casting_time', 'range', 'components', 'duration', 'description'],
+      };
+      const prompt = `Genera o completa la scheda completa in ITALIANO per l'incantesimo D&D 5e "${name}".
+${className ? `Classe: ${className}.` : ''}
+${hint ? `Indicazioni: "${hint}".` : ''}
+${current.description ? `Note attuali: """${current.description}"""` : ''}
+Restituisci JSON con name, level ("0"-"9"), school, casting_time, range, components, duration, classes, description (regole complete e scala agli slot superiori).`;
+
+      const raw = await runMobileAi('SPELLS', prompt, systemInstruction, schema, 'SPELLS');
+      const parsed = extractObj(raw);
+      const lvlRaw = String(parsed.level ?? current.level ?? '1').toLowerCase();
+      const lvlMatch = lvlRaw.includes('trucchetto') ? '0' : (lvlRaw.match(/([0-9])/)?.[1] || '1');
+      return {
+        success: true,
+        data: {
+          name: String(parsed.name || name).trim(),
+          level: lvlMatch,
+          school: String(parsed.school || current.school || 'Invocazione').trim(),
+          casting_time: String(parsed.casting_time || current.casting_time || '1 azione').trim(),
+          range: String(parsed.range || current.range || '18m').trim(),
+          components: String(parsed.components || current.components || 'V, S').trim(),
+          duration: String(parsed.duration || current.duration || 'Istantanea').trim(),
+          classes: String(parsed.classes || className || '').trim(),
+          description: String(parsed.description || current.description || '').trim(),
+        },
+      };
+    }
+
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        name: { type: 'STRING' },
+        ability: { type: 'STRING' },
+        badge: { type: 'STRING' },
+        level: { type: 'NUMBER' },
+        description: { type: 'STRING' },
+      },
+      required: ['name', 'ability', 'description'],
+    };
+    const prompt = `Genera o completa la scheda completa in ITALIANO per l'abilità, talento o privilegio di classe D&D 5e "${name}".
+${className ? `Classe: ${className}.` : ''}
+${hint ? `Indicazioni: "${hint}".` : ''}
+${current.description ? `Note attuali: """${current.description}"""` : ''}
+Restituisci JSON con name, ability (es. "Saggezza" o "Privilegio di Classe"), badge (es. "Azione Bonus", "Passivo"), level (1-20), description (regole complete, usi e recupero).`;
+
+    const raw = await runMobileAi('SKILLS', prompt, systemInstruction, schema, 'SKILLS');
+    const parsed = extractObj(raw);
+    const parsedLevel = parseInt(String(parsed.level ?? current.level ?? '1'), 10);
+    return {
+      success: true,
+      data: {
+        name: String(parsed.name || name).trim(),
+        ability: String(parsed.ability || current.ability || 'Privilegio di Classe').trim(),
+        badge: String(parsed.badge || current.badge || '').trim(),
+        level: Number.isFinite(parsedLevel) ? Math.min(20, Math.max(1, parsedLevel)) : 1,
+        description: String(parsed.description || current.description || '').trim(),
+      },
+    };
+  } catch (e: any) {
+    return {
+      success: false,
+      error: e?.message || 'Errore durante la generazione IA.',
+    };
+  }
+}
+

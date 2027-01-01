@@ -27,6 +27,7 @@ import { logAiError } from '@/lib/ai-logger';
 import type { Session, CampaignWithRelations, Campaign, MagicItem, Monster, PlayerCharacter, Spell, Skill, LetterPreset, Shop, WorldLocation, Npc, NpcDetails, Combat, CombatDetails, GenerateCombatInput, GenerateNpcInput, GenerateShopInput, GenerateLocationInput, Reward, GenerateTreasureInput, CharacterEvent, StoryArc, HomebrewRule, ApiStats, LoreEntry, LoreVersion, GranularQuestConfig, PcXpAward, ExistenceConflictResult, BulkImportPayload } from '@/lib/types';
 import { DND5E_LEVEL_XP, getLevelFromXp } from '@/lib/dnd5e-xp';
 import { calcProficiencyBonus } from '@/lib/character-sheet-types';
+import { propagateBackpackItemToSheetData } from '@/lib/equipment-sync';
 import { randomUUID } from 'crypto';
 import { getBaseMonsters, getBaseItems, getBaseSpells, getBaseSkills } from '@/lib/compendium-data';
 import fs from 'fs';
@@ -245,7 +246,7 @@ export async function migrateOldCharacters(campaignId: string, oldData: string) 
 
 export async function getCharacterBackpackItems(characterId: string) {
     try {
-        const items = db.prepare("SELECT * FROM CharacterBackpackItem WHERE characterId = ? ORDER BY createdAt DESC").all(characterId);
+        const items = db.prepare("SELECT * FROM CharacterBackpackItem WHERE characterId = ? AND COALESCE(quantity, 0) > 0 ORDER BY createdAt DESC").all(characterId);
         return actionResponse(items);
     } catch (e: any) {
         return actionResponse(null, e.message);
@@ -257,6 +258,19 @@ export async function saveCharacterBackpackItem(item: any) {
         const id = item.id || randomUUID();
         const now = new Date().toISOString();
         const normalizedQty = Number.isFinite(Number(item.quantity)) ? Math.max(0, Number(item.quantity)) : 1;
+        if (normalizedQty <= 0) {
+            if (item.id) {
+                db.prepare("DELETE FROM CharacterBackpackItem WHERE id = ?").run(id);
+            }
+            return actionResponse({ id, success: true, deleted: true, item: null });
+        }
+        const existingRow = item.id
+            ? (db.prepare("SELECT * FROM CharacterBackpackItem WHERE id = ?").get(item.id) as any)
+            : undefined;
+        const previousName =
+            (item.previousName && String(item.previousName).trim()) ||
+            existingRow?.name ||
+            undefined;
         const storageLocation = String(item.storageLocation || '').trim() || 'zaino';
         db.prepare(`
             INSERT INTO CharacterBackpackItem (id, campaignId, characterId, name, category, rarity, quantity, charges, cost, damage, properties, weight, mastery, description, imageUrl, isEquipped, slot, storageLocation, source, createdAt)
@@ -299,7 +313,34 @@ export async function saveCharacterBackpackItem(item: any) {
             item.source || 'player_added',
             item.createdAt || now
         );
-        const saved = db.prepare("SELECT * FROM CharacterBackpackItem WHERE id = ?").get(id);
+        const saved = db.prepare("SELECT * FROM CharacterBackpackItem WHERE id = ?").get(id) as any;
+        if (saved && saved.characterId) {
+            try {
+                const pcRow = db
+                    .prepare("SELECT id, armorClass, sheetData FROM PlayerCharacter WHERE id = ?")
+                    .get(saved.characterId) as { id: string; armorClass?: string | null; sheetData?: string | null } | undefined;
+                if (pcRow?.sheetData) {
+                    const parsed = JSON.parse(pcRow.sheetData);
+                    if (parsed && typeof parsed === 'object') {
+                        const updatedSheet = propagateBackpackItemToSheetData(parsed, saved, previousName);
+                        if (updatedSheet) {
+                            const nextAc =
+                                typeof updatedSheet.armorClass === 'number' && Number.isFinite(updatedSheet.armorClass)
+                                    ? String(updatedSheet.armorClass)
+                                    : (pcRow.armorClass ?? null);
+                            db.prepare("UPDATE PlayerCharacter SET sheetData = ?, armorClass = ?, updatedAt = ? WHERE id = ?").run(
+                                JSON.stringify(updatedSheet),
+                                nextAc,
+                                now,
+                                pcRow.id
+                            );
+                        }
+                    }
+                }
+            } catch (syncErr) {
+                console.warn('[saveCharacterBackpackItem/propagate] Avviso sincronizzazione scheda:', syncErr);
+            }
+        }
         return actionResponse({ id, success: true, item: saved });
     } catch (e: any) {
         return actionResponse(null, e.message);

@@ -44,6 +44,11 @@ import {
 import { DND5E_LEVEL_XP, getLevelFromXp, resolvePcLevelAndXp } from '@/lib/dnd5e-xp';
 import { calcProficiencyBonus } from '@/lib/character-sheet-types';
 import {
+  propagateBackpackItemToSheetData,
+  propagateItemEditToBackpackRow,
+  propagateItemEditToSheetData,
+} from '@/lib/equipment-sync';
+import {
   BASTION_TURN_DAYS,
   getBastionEventForRoll,
   getDefaultStarterBasicFacilities,
@@ -815,7 +820,7 @@ export async function fetchMobileBootstrapData(activeCampaignId?: string) {
 
     const visiblePcIds = new Set(playerCharacters.map((p) => p.id));
     const backpackItems = (db.CharacterBackpackItem || [])
-      .filter((b: any) => b.campaignId === cid && visiblePcIds.has(b.characterId))
+      .filter((b: any) => b.campaignId === cid && visiblePcIds.has(b.characterId) && (Number(b.quantity) || 0) > 0)
       .sort((a: any, b: any) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))) as CharacterBackpackItem[];
 
     const customSpells = db.CustomSpell.filter(
@@ -1724,6 +1729,11 @@ export async function mobileSaveMagicItem(item: any) {
         ? String(item.attunement).trim()
         : 'No';
 
+  const previousName =
+    (item.previousName && String(item.previousName).trim()) ||
+    existing?.name ||
+    undefined;
+
   const row = {
     ...(existing || {}),
     id,
@@ -1748,7 +1758,52 @@ export async function mobileSaveMagicItem(item: any) {
   if (existing) Object.assign(existing, row);
   else db.MagicItem.push(row);
 
-  await persist('MagicItem');
+  const editedForPropagation = {
+    ...row,
+    ...(item.properties !== undefined ? { properties: item.properties } : {}),
+    ...(item.armorClass !== undefined ? { armorClass: item.armorClass } : {}),
+    ...(item.strength !== undefined ? { strength: item.strength } : {}),
+    ...(item.stealth !== undefined ? { stealth: item.stealth } : {}),
+  };
+  const isGlobalScope = !campaignId || campaignId === 'system';
+  const tablesToPersist: string[] = ['MagicItem'];
+
+  let bpChanged = false;
+  if (Array.isArray(db.CharacterBackpackItem)) {
+    for (let i = 0; i < db.CharacterBackpackItem.length; i++) {
+      const bp = db.CharacterBackpackItem[i];
+      if (!isGlobalScope && bp.campaignId !== campaignId) continue;
+      const updatedBp = propagateItemEditToBackpackRow(bp, editedForPropagation, previousName);
+      if (updatedBp) {
+        db.CharacterBackpackItem[i] = updatedBp;
+        bpChanged = true;
+      }
+    }
+  }
+  if (bpChanged) tablesToPersist.push('CharacterBackpackItem');
+
+  let pcChanged = false;
+  if (Array.isArray(db.PlayerCharacter)) {
+    for (const pc of db.PlayerCharacter) {
+      if (!isGlobalScope && pc.campaignId !== campaignId) continue;
+      if (!pc.sheetData) continue;
+      try {
+        const parsed = JSON.parse(pc.sheetData);
+        if (!parsed || typeof parsed !== 'object') continue;
+        const updatedSheet = propagateItemEditToSheetData(parsed, editedForPropagation, previousName);
+        if (!updatedSheet) continue;
+        pc.sheetData = JSON.stringify(updatedSheet);
+        if (typeof updatedSheet.armorClass === 'number' && Number.isFinite(updatedSheet.armorClass)) {
+          pc.armorClass = String(updatedSheet.armorClass);
+        }
+        pc.updatedAt = now;
+        pcChanged = true;
+      } catch {}
+    }
+  }
+  if (pcChanged) tablesToPersist.push('PlayerCharacter');
+
+  await persist(tablesToPersist.length === 1 ? tablesToPersist[0] : tablesToPersist);
   if (item.sessionId) {
     if (!Array.isArray(db.SessionLoot)) db.SessionLoot = [];
     if (!db.SessionLoot.some((l) => l.sessionId === item.sessionId && l.entityId === id)) {
@@ -4182,7 +4237,7 @@ export async function mobileResetCampaignSystemAction(
 export async function mobileGetCharacterBackpackItems(characterId: string) {
   const db = await getMobileDb();
   const list = (db.CharacterBackpackItem || [])
-    .filter((b: any) => b.characterId === characterId)
+    .filter((b: any) => b.characterId === characterId && (Number(b.quantity) || 0) > 0)
     .sort((a: any, b: any) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   return actionResponse(list);
 }
@@ -4193,8 +4248,17 @@ export async function mobileSaveCharacterBackpackItem(item: any) {
   const id = item.id || makeUuid();
   const now = new Date().toISOString();
   const normalizedQty = Number.isFinite(Number(item.quantity)) ? Math.max(0, Number(item.quantity)) : 1;
+  if (normalizedQty <= 0) {
+    db.CharacterBackpackItem = (db.CharacterBackpackItem || []).filter((b: any) => b.id !== id);
+    await persist('CharacterBackpackItem');
+    return actionResponse({ id, success: true, deleted: true, item: null });
+  }
   const idx = db.CharacterBackpackItem.findIndex((b: any) => b.id === id);
   const existing = idx > -1 ? db.CharacterBackpackItem[idx] : null;
+  const previousName =
+    (item.previousName && String(item.previousName).trim()) ||
+    existing?.name ||
+    undefined;
   const storageLocation = String(item.storageLocation ?? existing?.storageLocation ?? '').trim() || 'zaino';
   const row: CharacterBackpackItem = {
     id,
@@ -4220,7 +4284,29 @@ export async function mobileSaveCharacterBackpackItem(item: any) {
   };
   if (idx > -1) db.CharacterBackpackItem[idx] = row;
   else db.CharacterBackpackItem.unshift(row);
-  await persist('CharacterBackpackItem');
+
+  let pcUpdated = false;
+  if (row.characterId && Array.isArray(db.PlayerCharacter)) {
+    const targetPc = db.PlayerCharacter.find((p) => p.id === row.characterId);
+    if (targetPc?.sheetData) {
+      try {
+        const parsed = JSON.parse(targetPc.sheetData);
+        if (parsed && typeof parsed === 'object') {
+          const updatedSheet = propagateBackpackItemToSheetData(parsed, row, previousName);
+          if (updatedSheet) {
+            targetPc.sheetData = JSON.stringify(updatedSheet);
+            if (typeof updatedSheet.armorClass === 'number' && Number.isFinite(updatedSheet.armorClass)) {
+              targetPc.armorClass = String(updatedSheet.armorClass);
+            }
+            targetPc.updatedAt = now;
+            pcUpdated = true;
+          }
+        }
+      } catch {}
+    }
+  }
+
+  await persist(pcUpdated ? ['CharacterBackpackItem', 'PlayerCharacter'] : 'CharacterBackpackItem');
   return actionResponse({ id, success: true, item: row });
 }
 
