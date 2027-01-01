@@ -6,7 +6,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { ShieldCheck, Swords, PlusCircle, Plus, Trash2, Pencil, ChevronDown, CheckCircle, Filter, ArrowUp, X, Sword, Shield, Heart, Beaker, Zap, Trophy, Sparkles, ImagePlus, Loader2, Package, Truck, Wrench, Scale, Wand2, Dice5 } from 'lucide-react';
 import type { Weapon, Armor, MagicItem, TechType } from '@/lib/types';
-import { WEAPON_MASTERY_OPTIONS, getWeaponMasteryInfo, formatWeightKg, parseWeightKg } from '@/lib/weapon-utils';
+import { WEAPON_MASTERY_OPTIONS, getWeaponMasteryInfo, normalizeWeaponMastery, formatWeightKg, parseWeightKg } from '@/lib/weapon-utils';
+import equipmentData from '@/lib/dnd-data/equipment.json';
 import { Accordion, AccordionContent, AccordionItem } from '@/components/ui/accordion';
 import * as AccordionPrimitive from "@radix-ui/react-accordion";
 import { Badge } from './ui/badge';
@@ -64,6 +65,78 @@ async function callGenerateEquipmentAi(
   }
 
   return json;
+}
+
+const GENERIC_TYPE_DEFAULTS = new Set([
+  'arma',
+  'armatura',
+  'oggetto meraviglioso',
+  'oggetto magico',
+  'personalizzato',
+  'equipaggiamento',
+  'oggetto',
+]);
+
+function findClientBaseEquipment(rawName: string): Partial<MagicItem> | null {
+  const key = normalizeCompendiumName(rawName);
+  if (!key) return null;
+
+  const weapon = (equipmentData.weapons as Weapon[]).find(
+    (w) => normalizeCompendiumName(w.name) === key
+  );
+  if (weapon) {
+    const masteryNorm = normalizeWeaponMastery(weapon.mastery);
+    const masteryInfo = getWeaponMasteryInfo(masteryNorm);
+    const descParts = [
+      weapon.damage ? `Danno: ${weapon.damage}` : null,
+      weapon.properties && weapon.properties !== '—' ? `Proprietà: ${weapon.properties}` : null,
+      masteryNorm
+        ? `Padronanza 5e: ${masteryNorm}${masteryInfo ? ` (${masteryInfo.shortEffect})` : ''}`
+        : null,
+      weapon.weight ? `Peso: ${weapon.weight}` : null,
+      weapon.cost ? `Costo: ${weapon.cost}` : null,
+      (weapon as any).description ? `\n${String((weapon as any).description).trim()}` : null,
+    ].filter(Boolean);
+    return {
+      name: weapon.name,
+      type: weapon.type || 'Arma',
+      rarity: weapon.rarity || 'Comune',
+      attunement: 'No',
+      cost: weapon.cost || '—',
+      damage: weapon.damage && weapon.damage !== '—' ? weapon.damage : '',
+      weight: weapon.weight || '',
+      mastery: masteryNorm,
+      techType: 'damage',
+      description: descParts.join('\n'),
+    };
+  }
+
+  const armor = (equipmentData.armor as Armor[]).find(
+    (a) => normalizeCompendiumName(a.name) === key
+  );
+  if (armor) {
+    const descParts = [
+      armor.armorClass ? `Classe Armatura: ${armor.armorClass}` : null,
+      armor.strength && armor.strength !== '—' ? `Forza Richiesta: ${armor.strength}` : null,
+      armor.stealth && armor.stealth !== '—' ? `Furtività: ${armor.stealth}` : null,
+      armor.weight ? `Peso: ${armor.weight}` : null,
+      armor.cost ? `Costo: ${armor.cost}` : null,
+    ].filter(Boolean);
+    return {
+      name: armor.name,
+      type: armor.type || 'Armatura',
+      rarity: armor.rarity || 'Comune',
+      attunement: 'No',
+      cost: armor.cost || '—',
+      damage: armor.armorClass || '',
+      weight: armor.weight || '',
+      mastery: '',
+      techType: 'defense',
+      description: descParts.join('\n'),
+    };
+  }
+
+  return null;
 }
 
 const DetailItem = ({ label, value }: { label: string, value?: React.ReactNode }) => {
@@ -198,8 +271,10 @@ export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, on
         },
     });
 
+    const wasOpenRef = useRef(false);
+
     useEffect(() => {
-        if(isOpen) {
+        if (isOpen && !wasOpenRef.current) {
             form.reset({
                 id: item?.id,
                 name: item?.name ?? '',
@@ -215,6 +290,7 @@ export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, on
                 imageUrl: item?.imageUrl ?? '',
             });
         }
+        wasOpenRef.current = isOpen;
     }, [isOpen, item, form]);
 
     const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -239,38 +315,106 @@ export function MagicItemFormDialog({ item, campaignId, sectionMode, trigger, on
 
     const handleCompleteMissingWithAi = async () => {
         const currentValues = form.getValues();
-        if (!currentValues.name?.trim()) {
+        const trimmedName = currentValues.name?.trim() || '';
+        if (!trimmedName) {
             toast({
                 variant: 'destructive',
                 title: 'Nome mancante',
-                description: 'Inserisci almeno il nome dell’oggetto/arma/armatura prima di usare l’IA.',
+                description: 'Inserisci almeno il nome dell’oggetto/arma/armatura prima di completare i dati.',
             });
             return;
         }
+
+        const isEmpty = (v?: string | null) => !v || !v.trim() || v.trim() === '—' || v.trim() === '-' || v.trim().toLowerCase() === 'n/d';
+        const isGenericType = (v?: string | null) =>
+            isEmpty(v) || GENERIC_TYPE_DEFAULTS.has(String(v || '').trim().toLowerCase());
+        const dirty = form.formState.dirtyFields;
+
+        const applyCompletedData = (filled: Record<string, any>): number => {
+            let updatedCount = 0;
+            const opts = { shouldDirty: true, shouldValidate: true } as const;
+
+            if (filled.name && String(filled.name).trim() && String(filled.name).trim().toLowerCase() === trimmedName.toLowerCase()) {
+                form.setValue('name', String(filled.name).trim(), opts);
+            }
+            if (filled.type && (isGenericType(currentValues.type) || !dirty.type)) {
+                form.setValue('type', String(filled.type).trim(), opts);
+                updatedCount++;
+            }
+            if (filled.rarity && (isEmpty(currentValues.rarity) || !dirty.rarity)) {
+                form.setValue('rarity', String(filled.rarity).trim(), opts);
+                updatedCount++;
+            }
+            if (filled.attunement && (isEmpty(currentValues.attunement) || !dirty.attunement)) {
+                form.setValue('attunement', String(filled.attunement).trim(), opts);
+                updatedCount++;
+            }
+            if (filled.cost && isEmpty(currentValues.cost)) {
+                form.setValue('cost', String(filled.cost).trim(), opts);
+                updatedCount++;
+            }
+            if (filled.damage && isEmpty(currentValues.damage)) {
+                form.setValue('damage', String(filled.damage).trim(), opts);
+                updatedCount++;
+            }
+            if (filled.weight && isEmpty(currentValues.weight)) {
+                form.setValue('weight', String(filled.weight).trim(), opts);
+                updatedCount++;
+            }
+            if (filled.mastery && isEmpty(currentValues.mastery)) {
+                form.setValue('mastery', normalizeWeaponMastery(filled.mastery), opts);
+                updatedCount++;
+            }
+            if (filled.techType && (!currentValues.techType || currentValues.techType === 'none' || !dirty.techType)) {
+                form.setValue('techType', filled.techType, opts);
+                updatedCount++;
+            }
+            if (filled.description && isEmpty(currentValues.description)) {
+                form.setValue('description', String(filled.description).trim(), opts);
+                updatedCount++;
+            }
+            return updatedCount;
+        };
+
+        // Se l'utente ha scritto solo il nome di un'arma/armatura base (es. "Scimitarra"), compila subito dal compendio locale senza attendere l'IA
+        const userHasCustomDetails =
+            !isEmpty(currentValues.description) ||
+            !isEmpty(currentValues.damage) ||
+            !isEmpty(currentValues.cost) ||
+            !isEmpty(currentValues.weight) ||
+            !isEmpty(currentValues.mastery);
+        const localBase = !userHasCustomDetails ? findClientBaseEquipment(trimmedName) : null;
+        if (localBase) {
+            const count = applyCompletedData(localBase);
+            if (count > 0) {
+                toast({
+                    title: 'Dati base caricati!',
+                    description: `Compilati tutti i campi di "${localBase.name}" dal compendio 5e. Puoi modificarli liberamente prima di salvare.`,
+                });
+                return;
+            }
+        }
+
         setIsCompletingAi(true);
         try {
             const json = await callGenerateEquipmentAi({
                 mode: 'complete',
-                item: currentValues,
+                item: {
+                    ...currentValues,
+                    name: trimmedName,
+                },
             });
             if (!json?.success || !json?.data) {
                 throw new Error(json?.error || 'Impossibile completare i dati con l’IA.');
             }
-            const filled = json.data;
-            const isEmpty = (v?: string | null) => !v || !v.trim() || v.trim() === '—' || v.trim().toLowerCase() === 'n/d';
-
-            if (isEmpty(currentValues.type) && filled.type) form.setValue('type', filled.type, { shouldDirty: true });
-            if (isEmpty(currentValues.rarity) && filled.rarity) form.setValue('rarity', filled.rarity, { shouldDirty: true });
-            if (isEmpty(currentValues.attunement) && filled.attunement) form.setValue('attunement', filled.attunement, { shouldDirty: true });
-            if (isEmpty(currentValues.cost) && filled.cost) form.setValue('cost', filled.cost, { shouldDirty: true });
-            if (isEmpty(currentValues.damage) && filled.damage) form.setValue('damage', filled.damage, { shouldDirty: true });
-            if (isEmpty(currentValues.weight) && filled.weight) form.setValue('weight', filled.weight, { shouldDirty: true });
-            if (isEmpty(currentValues.mastery) && filled.mastery) form.setValue('mastery', filled.mastery, { shouldDirty: true });
-            if ((!currentValues.techType || currentValues.techType === 'none') && filled.techType) {
-                form.setValue('techType', filled.techType, { shouldDirty: true });
-            }
-            if (isEmpty(currentValues.description) && filled.description) {
-                form.setValue('description', filled.description, { shouldDirty: true });
+            const updatedCount = applyCompletedData(json.data);
+            if (updatedCount === 0) {
+                toast({
+                    variant: 'destructive',
+                    title: 'Nessun campo compilato',
+                    description: 'L’IA non ha restituito nuovi dati da inserire. Controlla i campi o riprova.',
+                });
+                return;
             }
 
             toast({
@@ -718,6 +862,16 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
   const canOpenMenusRef = useRef(false);
   const { toast } = useToast();
 
+  const defaultNewItem = useMemo<Partial<MagicItem>>(
+    () =>
+      mode === 'armory'
+        ? { type: 'Arma', rarity: 'Comune', techType: 'damage' }
+        : mode === 'magic'
+          ? { type: 'Oggetto meraviglioso', rarity: 'Comune', techType: 'none' }
+          : { type: 'Personalizzato', rarity: 'Comune', techType: 'damage' },
+    [mode]
+  );
+
   const handleLocalSaved = (saved: MagicItem) => {
     const key = normalizeCompendiumName(saved.name);
     setJustSavedItems((prev) => [
@@ -872,13 +1026,7 @@ export function EquipmentDb({ armor, weapons, magicArmor, magicWeapons, allItems
                 sectionMode={mode}
                 onSave={onSaveItem}
                 onLocalSaved={handleLocalSaved}
-                item={
-                  mode === 'armory'
-                    ? { type: 'Arma', rarity: 'Comune', techType: 'damage' }
-                    : mode === 'magic'
-                      ? { type: 'Oggetto meraviglioso', rarity: 'Comune', techType: 'none' }
-                      : { type: 'Personalizzato', rarity: 'Comune', techType: 'damage' }
-                }
+                item={defaultNewItem}
                 trigger={<Button size="icon" className="shrink-0" title="Aggiungi oggetto manuale"><Plus className="h-4 w-4" /></Button>}
             />
         </div>

@@ -6,10 +6,123 @@ import {
   safeGenerateContent,
 } from '@/ai/genai-client';
 import { runAiWithRetry } from '@/lib/actions/utils';
-import { normalizeWeaponMastery } from '@/lib/weapon-utils';
+import { getAllArmor, getAllWeapons, getBaseItems } from '@/lib/compendium-data';
+import { normalizeCompendiumName } from '@/lib/utils';
+import { getWeaponMasteryInfo, normalizeWeaponMastery } from '@/lib/weapon-utils';
 import type { TechType } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
+
+const GENERIC_TYPE_PLACEHOLDERS = new Set([
+  'arma',
+  'armatura',
+  'oggetto meraviglioso',
+  'oggetto magico',
+  'personalizzato',
+  'equipaggiamento',
+  'oggetto',
+]);
+
+function isGenericTypePlaceholder(val: unknown): boolean {
+  const s = String(val || '').trim().toLowerCase();
+  return !s || s === '—' || s === '-' || s === 'n/d' || GENERIC_TYPE_PLACEHOLDERS.has(s);
+}
+
+function findLocalCompendiumEquipment(rawName: string) {
+  const key = normalizeCompendiumName(rawName);
+  if (!key) return null;
+
+  const weapon = getAllWeapons().find((w) => normalizeCompendiumName(w.name) === key);
+  if (weapon) {
+    const masteryNorm = normalizeWeaponMastery(weapon.mastery);
+    const masteryInfo = getWeaponMasteryInfo(masteryNorm);
+    const descParts = [
+      weapon.damage ? `Danno: ${weapon.damage}` : null,
+      weapon.properties && weapon.properties !== '—' ? `Proprietà: ${weapon.properties}` : null,
+      masteryNorm
+        ? `Padronanza 5e: ${masteryNorm}${masteryInfo ? ` (${masteryInfo.shortEffect})` : ''}`
+        : null,
+      weapon.weight ? `Peso: ${weapon.weight}` : null,
+      weapon.cost ? `Costo: ${weapon.cost}` : null,
+      (weapon as any).description ? `\n${String((weapon as any).description).trim()}` : null,
+    ].filter(Boolean);
+    return {
+      name: weapon.name,
+      type: weapon.type || 'Arma',
+      rarity: weapon.rarity || 'Comune',
+      attunement: 'No',
+      cost: weapon.cost || '—',
+      damage: weapon.damage && weapon.damage !== '—' ? weapon.damage : '',
+      weight: normalizeWeightString(weapon.weight || ''),
+      mastery: masteryNorm,
+      techType: 'damage' as TechType,
+      description: descParts.join('\n'),
+    };
+  }
+
+  const armor = getAllArmor().find((a) => normalizeCompendiumName(a.name) === key);
+  if (armor) {
+    const descParts = [
+      armor.armorClass ? `Classe Armatura: ${armor.armorClass}` : null,
+      armor.strength && armor.strength !== '—' ? `Forza Richiesta: ${armor.strength}` : null,
+      armor.stealth && armor.stealth !== '—' ? `Furtività: ${armor.stealth}` : null,
+      armor.weight ? `Peso: ${armor.weight}` : null,
+      armor.cost ? `Costo: ${armor.cost}` : null,
+    ].filter(Boolean);
+    return {
+      name: armor.name,
+      type: armor.type || 'Armatura',
+      rarity: armor.rarity || 'Comune',
+      attunement: 'No',
+      cost: armor.cost || '—',
+      damage: armor.armorClass || '',
+      weight: normalizeWeightString(armor.weight || ''),
+      mastery: '',
+      techType: 'defense' as TechType,
+      description: descParts.join('\n'),
+    };
+  }
+
+  const baseItem = getBaseItems().find((it) => normalizeCompendiumName(it.name) === key);
+  if (baseItem) {
+    return {
+      name: baseItem.name,
+      type: baseItem.type || 'Equipaggiamento',
+      rarity: baseItem.rarity || 'Comune',
+      attunement: baseItem.attunement || 'No',
+      cost: baseItem.cost || '—',
+      damage: baseItem.damage || '',
+      weight: normalizeWeightString(baseItem.weight || ''),
+      mastery: normalizeWeaponMastery(baseItem.mastery),
+      techType: normalizeTechType(baseItem.techType, baseItem.type),
+      description: String(baseItem.description || '').trim(),
+    };
+  }
+
+  return null;
+}
+
+async function callGeminiWithDeadline<T>(fn: (signal: AbortSignal) => Promise<T>, timeoutMs = 45000): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      fn(controller.signal),
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(
+            new Error(
+              'Tempo scaduto durante la risposta dell’IA (evitato timeout 524). Riprova tra qualche secondo oppure seleziona un modello più veloce in Sistema → Modelli IA.'
+            )
+          );
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 const VALID_TECH_TYPES = new Set<TechType>([
   'damage',
@@ -69,8 +182,6 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const mode = body?.mode === 'complete' ? 'complete' : 'generate';
 
-    const ai = getGenAI('SHOPS');
-
     if (mode === 'complete') {
       const item = body?.item || {};
       const name = String(item?.name || '').trim();
@@ -80,6 +191,24 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
+
+      const localBaseMatch = findLocalCompendiumEquipment(name);
+      const userProvidedDetails =
+        !isMissingField(item.description) ||
+        !isMissingField(item.damage) ||
+        !isMissingField(item.cost) ||
+        !isMissingField(item.weight) ||
+        !isMissingField(item.mastery);
+
+      if (localBaseMatch && !userProvidedDetails) {
+        return NextResponse.json({
+          success: true,
+          source: 'compendium',
+          data: localBaseMatch,
+        });
+      }
+
+      const ai = getGenAI('SHOPS');
 
       const completionPrompt = `Sei un esperto game designer e Dungeon Master di D&D 5e (edizione italiana 2024).
 Devi completare i campi mancanti o vuoti per il seguente equipaggiamento di D&D 5e, mantenendo coerenti i campi già presenti.
@@ -112,51 +241,64 @@ Regole OBBLIGATORIE per il risultato JSON (tutto in ITALIANO):
 8. "techType": uno tra "damage", "defense", "cure", "alchemy", "charges", "reward", "none".
 9. "description": descrizione completa in italiano con meccaniche, tiri salvezza/CD, proprietà e lore breve (non svuotare o accorciare la descrizione se è già ricca).`;
 
-      const response = await runAiWithRetry(
-        async (modelName) =>
-          safeGenerateContent(
-            ai,
-            {
-              model: modelName,
-              contents: completionPrompt,
-              config: {
-                responseMimeType: 'application/json',
+      const response = await callGeminiWithDeadline((abortSignal) =>
+        runAiWithRetry(
+          async (modelName) =>
+            safeGenerateContent(
+              ai,
+              {
+                model: modelName,
+                contents: completionPrompt,
+                config: {
+                  responseMimeType: 'application/json',
+                  abortSignal,
+                },
               },
-            },
-            'SHOPS'
-          ),
-        undefined,
-        'SHOPS'
+              'SHOPS'
+            ),
+          undefined,
+          'SHOPS'
+        )
       );
 
       const generated = extractJsonObject(response?.text || '{}');
 
       const merged = {
-        name,
-        type: !isMissingField(item.type) ? String(item.type).trim() : String(generated.type || 'Equipaggiamento').trim(),
-        rarity: !isMissingField(item.rarity) ? String(item.rarity).trim() : String(generated.rarity || 'Comune').trim(),
+        name: localBaseMatch ? localBaseMatch.name : name,
+        type: !isGenericTypePlaceholder(item.type)
+          ? String(item.type).trim()
+          : String(generated.type || localBaseMatch?.type || item.type || 'Equipaggiamento').trim(),
+        rarity: !isMissingField(item.rarity)
+          ? String(item.rarity).trim()
+          : String(generated.rarity || localBaseMatch?.rarity || 'Comune').trim(),
         attunement: !isMissingField(item.attunement)
           ? String(item.attunement).trim()
-          : String(generated.attunement || 'No').trim(),
-        cost: !isMissingField(item.cost) ? String(item.cost).trim() : String(generated.cost || '10 mo').trim(),
-        damage: !isMissingField(item.damage) ? String(item.damage).trim() : String(generated.damage || '').trim(),
+          : String(generated.attunement || localBaseMatch?.attunement || 'No').trim(),
+        cost: !isMissingField(item.cost)
+          ? String(item.cost).trim()
+          : String(generated.cost || localBaseMatch?.cost || '10 mo').trim(),
+        damage: !isMissingField(item.damage)
+          ? String(item.damage).trim()
+          : String(generated.damage || localBaseMatch?.damage || '').trim(),
         weight: !isMissingField(item.weight)
           ? normalizeWeightString(item.weight)
-          : normalizeWeightString(generated.weight || '0,5 kg'),
+          : normalizeWeightString(generated.weight || localBaseMatch?.weight || '0,5 kg'),
         mastery: !isMissingField(item.mastery)
           ? normalizeWeaponMastery(item.mastery)
-          : normalizeWeaponMastery(generated.mastery),
+          : normalizeWeaponMastery(generated.mastery || localBaseMatch?.mastery),
         techType:
           item.techType && VALID_TECH_TYPES.has(item.techType) && item.techType !== 'none'
             ? (item.techType as TechType)
-            : normalizeTechType(generated.techType, generated.type || item.type),
+            : normalizeTechType(generated.techType || localBaseMatch?.techType, generated.type || item.type),
         description: !isMissingField(item.description)
           ? String(item.description).trim()
-          : String(generated.description || `${name}: oggetto personalizzato di D&D 5e.`).trim(),
+          : String(generated.description || localBaseMatch?.description || `${name}: oggetto personalizzato di D&D 5e.`).trim(),
       };
 
       return NextResponse.json({ success: true, data: merged });
     }
+
+    const ai = getGenAI('SHOPS');
 
     const userPrompt = String(body?.prompt || '').trim();
     const categoryHint = String(body?.categoryHint || 'random').trim().toLowerCase();
@@ -205,21 +347,24 @@ Regole OBBLIGATORIE per il risultato JSON (tutto in ITALIANO):
 10. "techType": uno tra "damage", "defense", "cure", "alchemy", "charges", "reward", "none".
 11. "description": descrizione completa in italiano con meccaniche chiare di gioco (azioni, bonus, CD, cariche) e breve spunto narrativo.`;
 
-    const response = await runAiWithRetry(
-      async (modelName) =>
-        safeGenerateContent(
-          ai,
-          {
-            model: modelName,
-            contents: genPrompt,
-            config: {
-              responseMimeType: 'application/json',
+    const response = await callGeminiWithDeadline((abortSignal) =>
+      runAiWithRetry(
+        async (modelName) =>
+          safeGenerateContent(
+            ai,
+            {
+              model: modelName,
+              contents: genPrompt,
+              config: {
+                responseMimeType: 'application/json',
+                abortSignal,
+              },
             },
-          },
-          'SHOPS'
-        ),
-      undefined,
-      'SHOPS'
+            'SHOPS'
+          ),
+        undefined,
+        'SHOPS'
+      )
     );
 
     const parsed = extractJsonObject(response?.text || '{}');

@@ -141,7 +141,7 @@ export async function runAiWithRetry<T>(
     let lastError: any = null;
     const startTime = Date.now();
     for (const model of orderedCandidates) {
-        if (Date.now() - startTime > 110000) {
+        if (Date.now() - startTime > 75000) {
             console.warn(`[runAiWithRetry] Tempo limite totale quasi raggiunto, interrompo i tentativi.`);
             break;
         }

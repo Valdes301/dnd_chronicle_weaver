@@ -1577,9 +1577,13 @@ Regole OBBLIGATORIE per il risultato JSON (tutto in ITALIANO):
       const raw = await runMobileAi('SHOPS', completionPrompt, systemInstruction, EQUIPMENT_AI_RESPONSE_SCHEMA, 'SHOPS');
       const generated = parseEquipmentObject(raw);
 
+      const isGenericType = (v: unknown) => {
+        const s = String(v || '').trim().toLowerCase();
+        return !s || isMissingEquipmentField(s) || ['arma', 'armatura', 'oggetto meraviglioso', 'oggetto magico', 'personalizzato', 'equipaggiamento', 'oggetto'].includes(s);
+      };
       const merged = {
         name,
-        type: !isMissingEquipmentField(item.type) ? String(item.type).trim() : String(generated.type || 'Equipaggiamento').trim(),
+        type: !isGenericType(item.type) ? String(item.type).trim() : String(generated.type || item.type || 'Equipaggiamento').trim(),
         rarity: !isMissingEquipmentField(item.rarity) ? String(item.rarity).trim() : String(generated.rarity || 'Comune').trim(),
         attunement: !isMissingEquipmentField(item.attunement)
           ? String(item.attunement).trim()
